@@ -51,6 +51,12 @@ For Reel collaborations, do not assume `public.posts` has `tagged_user_ids` or `
 
 **How to apply:** Verify live post columns first; create one pending invite through an owner-checked RPC, let only the invited user accept or decline, and read accepted collaborator IDs through a narrowly scoped RPC. Do not attempt a backfill from columns that do not exist.
 
+PL/pgSQL RPCs that use a table `%ROWTYPE` can be recorded as successfully migrated while still failing at runtime if the function body dereferences a column absent from the live table.
+
+**Why:** The collaboration invite RPC was marked applied, but calls failed because its preview-title expression referenced a `posts.title` field that the active schema does not contain.
+
+**How to apply:** Before relying on migration history, compare every row-field reference in critical RPC bodies with `information_schema.columns` for the active project; use a confirmed field or add a deliberate schema migration.
+
 For creator video visibility, the runtime `public.posts` table uses `video_access`; it has no `visibility` or `is_deleted` columns.
 
 **Why:** Live schema inspection for creator watch-hour aggregation confirmed those requested names are absent, so referencing them directly would fail and adding guessed columns would risk schema drift.
