@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { immediateChatPeerId } from "@/lib/chat-entry-loading";
+import { immediateChatPeerId, prefetchChatEntry } from "@/lib/chat-entry-loading";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { mediaApiUrl } from "@/lib/media-api-url";
@@ -2461,6 +2461,7 @@ export function useThreadMessages(
   const load = useCallback(async (
     conversationIdOverride?: string | null,
     hideConsumedAfterView = false,
+    prefetchedRows?: Promise<PublicMessageRow[] | null>,
   ) => {
     const requestThreadId = threadId;
     if (!pair) {
@@ -2469,7 +2470,7 @@ export function useThreadMessages(
     }
     const generation = clearGenerationRef.current;
     try {
-      const rows = await queryRows(undefined, conversationIdOverride);
+      const rows = await (prefetchedRows ?? queryRows(undefined, conversationIdOverride));
       if (threadIdRef.current !== requestThreadId || messagesThreadIdRef.current !== requestThreadId) return;
       if (rows === null) return;
       if (generation !== clearGenerationRef.current) return;
@@ -2558,6 +2559,11 @@ export function useThreadMessages(
           const id = conversation?.id ?? null;
           conversationIdRef.current = id;
           setConversationState({ threadId, id });
+          const clearGenerationAtEntry = clearGenerationRef.current;
+          const finishInitialPage = id
+            ? prefetchChatEntry(() => queryRows(undefined, id))
+            : null;
+          const cleanupDeletedMessageIds = new Set<string>();
           // Clear viewed Vanish rows on entry before hydrating either cache or
           // the server response. This is intentionally the authenticated
           // Social Chat cleanup path, not a client-side delete shortcut.
@@ -2567,6 +2573,7 @@ export function useThreadMessages(
                 data: { conversationId: id },
               });
               const deletedIds = new Set(cleanup.deletedMessageIds);
+              deletedIds.forEach((deletedId) => cleanupDeletedMessageIds.add(deletedId));
               if (deletedIds.size) {
                 const cachedRows = normalizeCachedThreadRows(
                   loadCachedThreadSync<unknown>(`social:${threadId}`) ??
@@ -2588,7 +2595,11 @@ export function useThreadMessages(
            }
           }
           if (!alive || threadIdRef.current !== threadId) return;
-          void load(id, true);
+          const cleanedRows = finishInitialPage &&
+            clearGenerationAtEntry === clearGenerationRef.current
+            ? finishInitialPage(new Set(cleanupDeletedMessageIds))
+            : undefined;
+          void load(id, true, cleanedRows);
         } else {
           conversationIdRef.current = null;
           setConversationState({ threadId, id: null });

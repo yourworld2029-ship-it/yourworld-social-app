@@ -11,3 +11,21 @@ export function immediateChatPeerId(threadId: string, me: string | null): string
     ? threadId : null;
 }
 
+/**
+ * Start the first page request alongside mandatory entry cleanup. Its rows
+ * are not released to the thread until cleanup has returned its delete list.
+ */
+export function prefetchChatEntry<T extends { id: string }>(
+  read: () => Promise<T[] | null>,
+) {
+  const result = read().then(
+    (rows) => ({ rows } as const),
+    (error: unknown) => ({ error } as const),
+  );
+  return async (deletedIds: ReadonlySet<string>): Promise<T[] | null> => {
+    const settled = await result;
+    if ("error" in settled) throw settled.error;
+    return settled.rows?.filter((row) => !deletedIds.has(row.id)) ?? null;
+  };
+}
+

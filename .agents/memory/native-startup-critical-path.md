@@ -31,7 +31,7 @@ Derive a DM participant's identity from its canonical thread key immediately; pr
 
 **Why:** Waiting for profile details kept security settings and cached chats waiting despite the already available participant identity.
 
-**How to apply:** Retain owner/thread scoping, fresh protection checks, and the existing Vanish cleanup order.
+**How to apply:** Retain owner/thread scoping, fresh protection checks, and Vanish cleanup before releasing fetched rows to the UI. The first-page network read may overlap cleanup, but exclude the server-returned deleted IDs and reject stale generations after chat clear.
 
 Fixed conversation surfaces must not inherit a scrolling transformed containing block. Both `transform` and `will-change: transform` establish that block; disabling only the former is insufficient.
 
