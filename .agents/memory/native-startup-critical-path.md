@@ -20,3 +20,21 @@ Security readiness must gate private message content, not replace the entire cha
 **Why:** Optimizing route authentication and fonts did not remove the user's reported blank chat: the Android privacy gate deliberately rendered black while awaiting shared settings. Bypassing that gate would leak protected messages.
 
 **How to apply:** Retain the exact protection/lock readiness predicates. Do not mount messages or private controls in the pending shell. Keep route-pending fallbacks explicit so lazy loading cannot replace the startup skeleton or chat shell with an empty outlet.
+
+The native splash must hand off to a committed WebView frame, not a completed document download. Keep a bounded watchdog for a broken renderer.
+
+**Why:** WebView load progress can reach 100 before React's first visible frame; releasing the splash then still exposes the black native background. Earlier loading-shell changes did not resolve the user's report.
+
+**How to apply:** Signal readiness from a committed startup shell and confirm compositor readiness before releasing the splash. Do not delay the readiness signal behind network work or require an animation frame while native pre-draw is blocked.
+
+Derive a DM participant's identity from its canonical thread key immediately; profile name/avatar requests must not gate security settings.
+
+**Why:** Waiting for profile details kept security settings and cached chats waiting despite the already available participant identity.
+
+**How to apply:** Retain owner/thread scoping, fresh protection checks, and the existing Vanish cleanup order.
+
+Fixed conversation surfaces must not inherit a scrolling transformed containing block. Both `transform` and `will-change: transform` establish that block; disabling only the former is insufficient.
+
+**Why:** An isolated browser reproduction showed that retained scroll moves the entire fixed chat offscreen, leaving a black viewport even when the chat and its loading shell are already rendered. Network-only fixes cannot correct that geometry.
+
+**How to apply:** Neutralize container promotion only for conversations. Preserve other routes' rendering and the existing chat dimensions, colors, and controls.

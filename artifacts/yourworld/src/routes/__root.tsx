@@ -551,6 +551,13 @@ function RootComponent() {
                                             hideNav ? "" : "pb-20",
                                           )}
                                           data-scroll-restoration-id={APP_SCROLL_RESTORATION_ID}
+                                          // A transformed scroller becomes the containing block
+                                          // for fixed chat screens. Its retained scrollTop can
+                                          // move the entire conversation outside the viewport.
+                                          // will-change:transform alone has the same effect.
+                                          style={isChatConversation
+                                            ? { transform: "none", willChange: "auto" }
+                                            : undefined}
                                           onTouchStart={handleTabSwipeStart}
                                           onTouchEnd={handleTabSwipeEnd}
                                           onTouchCancel={() => {

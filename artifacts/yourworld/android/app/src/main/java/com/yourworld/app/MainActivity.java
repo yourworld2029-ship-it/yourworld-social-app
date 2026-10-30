@@ -26,6 +26,7 @@ import androidx.core.view.ViewCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private volatile boolean firstWebFrameReady;
     private static volatile boolean appForeground;
     private volatile boolean videoPipActive;
     private volatile boolean videoPipPlaying;
@@ -39,16 +40,14 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // Retain the existing launch artwork until the local WebView document
-        // is loaded instead of exposing its empty black initial surface.
-        // The deadline prevents a failed page load from trapping the splash.
+        // Document progress=100 does NOT mean React has painted a frame.
+        // Keep the existing artwork until the DOM commit is acknowledged by
+        // WebView's compositor. The deadline is a failure watchdog, not a delay.
         SplashScreen splashScreen = SplashScreen.installSplashScreen(this);
-        final long splashDeadline = android.os.SystemClock.uptimeMillis() + 4000;
-        splashScreen.setKeepOnScreenCondition(() -> {
-            if (android.os.SystemClock.uptimeMillis() >= splashDeadline) return false;
-            WebView launchingWebView = getBridge() != null ? getBridge().getWebView() : null;
-            return launchingWebView == null || launchingWebView.getProgress() < 100;
-        });
+        final long splashDeadline = android.os.SystemClock.uptimeMillis() + 8000;
+        splashScreen.setKeepOnScreenCondition(() ->
+            !firstWebFrameReady && android.os.SystemClock.uptimeMillis() < splashDeadline);
+        registerPlugin(StartupBridgePlugin.class);
         registerPlugin(DeviceFingerprintPlugin.class);
         registerPlugin(PrivacyBridgePlugin.class);
         registerPlugin(CallAudioRoutingPlugin.class);
@@ -99,6 +98,18 @@ public class MainActivity extends BridgeActivity {
                     null
             );
         }
+    }
+
+    public void acknowledgeFirstWebFrame() {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null || firstWebFrameReady) return;
+        webView.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override
+            public void onComplete(long requestId) {
+                firstWebFrameReady = true;
+                webView.invalidate();
+            }
+        });
     }
 
     @Override

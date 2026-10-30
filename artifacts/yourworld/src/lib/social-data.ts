@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { immediateChatPeerId } from "@/lib/chat-entry-loading";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { mediaApiUrl } from "@/lib/media-api-url";
@@ -2545,9 +2546,10 @@ export function useThreadMessages(
     let alive = true;
     const bootstrap = async () => {
       try {
-        const { data } = await supabase.auth.getSession();
+        const sessionUserId = initialUserId ??
+          (await supabase.auth.getSession()).data.session?.user.id ?? null;
         if (!alive || threadIdRef.current !== threadId) return;
-        const id = data.session?.user.id ?? null;
+        const id = sessionUserId;
         meRef.current = id;
         setMe(id);
         if (id && pair) {
@@ -2585,6 +2587,7 @@ export function useThreadMessages(
               console.warn("[social-chat] entry Vanish cleanup failed", cause);
            }
           }
+          if (!alive || threadIdRef.current !== threadId) return;
           void load(id, true);
         } else {
           conversationIdRef.current = null;
@@ -2600,7 +2603,7 @@ export function useThreadMessages(
     return () => {
       alive = false;
     };
-  }, [threadId, pair, load]);
+  }, [threadId, pair, load, initialUserId]);
 
   useEffect(() => {
     let alive = true;
@@ -3632,23 +3635,31 @@ export async function resolveThreadPeer(
 }
 
 export function useThreadPeer(threadId: string, me: string | null) {
+  const scopeKey = JSON.stringify([threadId, me]);
+  const immediatePeerId = immediateChatPeerId(threadId, me);
   const [peer, setPeer] = useState<{
+    scopeKey: string;
     peerId: string | null;
     peerName: string;
     avatarUrl: string | null;
-  }>({ peerId: null, peerName: "", avatarUrl: null });
+  }>({ scopeKey, peerId: immediatePeerId, peerName: "", avatarUrl: null });
 
   useEffect(() => {
     let alive = true;
+    if (!immediatePeerId) return;
     void resolveThreadPeer(threadId, me).then((p) => {
-      if (alive) setPeer(p);
+      if (alive) setPeer({ scopeKey, ...p });
+    }).catch((cause) => {
+      if (alive) console.warn("[social-chat] peer profile load failed", cause);
     });
     return () => {
       alive = false;
     };
-  }, [threadId, me]);
+  }, [threadId, me, scopeKey, immediatePeerId]);
 
-  return peer;
+  return peer.scopeKey === scopeKey
+    ? { ...peer, peerId: immediatePeerId }
+    : { peerId: immediatePeerId, peerName: "", avatarUrl: null };
 }
 
 export type PostComment = {

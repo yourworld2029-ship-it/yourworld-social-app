@@ -1,4 +1,8 @@
+import { useEffect } from "react";
+import { notifyNativeStartupReady } from "@/lib/native-startup";
+
 export function StartupFeedSkeleton() {
+  useEffect(notifyNativeStartupReady, []);
   return (
     <main className="min-h-[100dvh] bg-black px-4 text-white" role="status"
       aria-label="Loading YourWorld" aria-busy="true" data-testid="startup-feed-skeleton">
