@@ -13,7 +13,13 @@ The user requires the centered Feed/Reels video to start muted without an artifi
 
 **Why:** The user explicitly rejected static thumbnail substitutes while retaining the strict decoder limit for low-memory Android phones.
 
-**How to apply:** Use a stored real thumbnail, Cloudflare's first-second image at height 720, or an authorized metadata/0.1-second frame read. Serialize missing-frame reads through the same auxiliary budget used by next-video preloading; never allocate a probe per card. Profile tiles remain non-playing images. Preserve the separate offline-download and creator-watermark paths.
+**How to apply:** Use a stored real thumbnail, Cloudflare's first-second image at height 720, or an authorized metadata/0.1-second frame read. Serialize missing-frame reads through the same auxiliary budget used by next-video preloading; never allocate a probe per card. Profile tiles remain non-playing images. On visible tiles, time out image requests that never emit load/error and advance through authentic poster/frame fallbacks; do not replace them with fabricated art. Preserve the separate offline-download and creator-watermark paths.
+
+Android WebView/CDN image requests can stall without firing either load or error, leaving a profile tile transparent indefinitely even though the video remains playable.
+
+**Why:** Repeated black profile tiles persisted for selected Videos/Reels while other media thumbnails on the same screen loaded normally.
+
+**How to apply:** Keep the poster watchdog scoped to an in-view, not-yet-loaded image; on timeout, try the next authentic poster and then the existing access-checked frame extraction path.
 
 Poster-frame extraction is a media read and must not bypass video access checks. If a surface cannot confirm the viewer’s grant, use an existing real thumbnail or explicitly report an unavailable preview instead of resolving protected source bytes or inventing a replacement image.
 

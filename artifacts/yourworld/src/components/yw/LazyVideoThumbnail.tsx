@@ -9,6 +9,7 @@ import { hasBlackVideoPoster } from "@/lib/video-poster-blank";
 
 // No fabricated image is ever supplied as a video's poster.
 export const VIDEO_POSTER_FALLBACK = undefined;
+const POSTER_IMAGE_LOAD_TIMEOUT_MS = 7_000;
 
 type Props = {
   thumbnailUrl?: string | null;
@@ -106,6 +107,18 @@ export function LazyVideoThumbnail({
     ? [cached, cloudflare, ...primary]
     : [...primary, cloudflare, cached];
   const source = sourceCandidates.find((url) => !!url && !failed.includes(url)) ?? null;
+  useEffect(() => {
+    // Some Android WebView/CDN requests stall without firing either load or
+    // error. Advance to the next authentic poster or the authorized frame
+    // fallback rather than leaving the tile transparent forever.
+    if (!source || !inView || loaded === source) return;
+    const timeout = window.setTimeout(() => {
+      setFailed((previous) =>
+        previous.includes(source) ? previous : [...previous, source],
+      );
+    }, POSTER_IMAGE_LOAD_TIMEOUT_MS);
+    return () => window.clearTimeout(timeout);
+  }, [source, inView, loaded]);
   useEffect(() => {
     if (!resolveFrameMediaSource || !mediaUrl || !inView || !allowFrameCapture ||
         source || (thumbnailUrl?.trim() && resolved?.key !== key) ||
