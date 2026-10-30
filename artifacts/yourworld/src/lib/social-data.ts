@@ -2301,8 +2301,6 @@ export function useThreadMessages(
   }, [cacheProtection, messages, messagesThreadId, threadId, threadCacheGeneration]);
 
   useEffect(() => {
-    let cancelled = false;
-    const cacheReadGeneration = clearGenerationRef.current;
     const cachedRows = normalizeCachedThreadRows(
       loadCachedThreadSync<unknown>(`social:${threadId}`) ??
         cacheGet<unknown>(`thread:${threadId}`) ??
@@ -2320,33 +2318,6 @@ export function useThreadMessages(
     setError(pair ? null : "Invalid chat address.");
     conversationIdRef.current = null;
     setConversationState({ threadId, id: null });
-
-    void loadCachedThread<unknown>(`social:${threadId}`).then((rows) => {
-      if (
-        cancelled ||
-        cacheReadGeneration !== clearGenerationRef.current ||
-        threadIdRef.current !== threadId ||
-        messagesThreadIdRef.current !== threadId ||
-        !rows?.length
-      ) return;
-      const safeRows = normalizeCachedThreadRows(rows, pair, meRef.current).slice(-PAGE_SIZE);
-      setMessages((current) => {
-        if (
-          cacheReadGeneration !== clearGenerationRef.current ||
-          threadIdRef.current !== threadId ||
-          messagesThreadIdRef.current !== threadId ||
-          current.length
-        ) return current;
-        return safeRows;
-      });
-    }).catch((cause) => {
-      if (!cancelled) {
-        console.warn("[social-chat] cached thread load failed", cause);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
   }, [pair, threadId]);
 
   useEffect(() => {
@@ -2382,6 +2353,7 @@ export function useThreadMessages(
         messagesRef.current = safeRows;
         return safeRows;
       });
+      setLoading(false);
     }).catch((cause) => {
       if (!cancelled) console.warn("[social-chat] protected cache load failed", cause);
     });
@@ -2948,7 +2920,8 @@ export function useThreadMessages(
       me,
     );
   }, [messages, messagesThreadId, threadId, pair, me]);
-  const visibleLoading = messagesThreadId === threadId ? loading : false;
+  const visibleLoading =
+    messagesThreadId === threadId ? loading : Boolean(pair && visibleMessages.length === 0);
   const visibleLoadingMore = messagesThreadId === threadId ? loadingMore : false;
   const visibleHasMore = messagesThreadId === threadId ? hasMore : false;
 

@@ -3844,6 +3844,19 @@ function NativeChatThreadPage() {
           className="chat-message-list-override relative min-h-full space-y-3.5"
           style={{ width: "100%", minWidth: "100%" }}
         >
+        {messagesLoading && messages.length === 0 ? (
+          <div
+            className="space-y-4 py-3"
+            role="status"
+            aria-label="Loading messages"
+            aria-busy="true"
+            data-testid="chat-loading-skeleton"
+          >
+            <div className="ml-auto h-10 w-2/3 animate-pulse rounded-2xl bg-zinc-800/80" />
+            <div className="h-12 w-3/4 animate-pulse rounded-2xl bg-zinc-800/80" />
+            <div className="ml-auto h-9 w-1/2 animate-pulse rounded-2xl bg-zinc-800/80" />
+          </div>
+        ) : null}
         {loadingMore ? (
           <p className="py-1 text-center text-[11px] text-zinc-500">Loading older messages…</p>
         ) : null}

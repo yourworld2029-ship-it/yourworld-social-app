@@ -221,8 +221,16 @@ const HomeVideoFeed = React.memo(function HomeVideoFeed({
         return (
           <main className="feed-post-list flex flex-col gap-[10px] max-w-lg mx-auto px-2 sm:px-4 pt-0 pb-4">
             {!hydrated || loading ? (
-              <div className="text-center py-12 text-neutral-500 text-sm">
-                Loading feed...
+              <div
+                className="space-y-3 px-4 py-4"
+                role="status"
+                aria-label="Loading feed"
+                aria-busy="true"
+                data-testid="home-feed-skeleton"
+              >
+                <div className="h-[56vh] min-h-64 max-h-[560px] animate-pulse rounded-xl bg-neutral-900" />
+                <div className="h-4 w-2/3 animate-pulse rounded bg-neutral-900" />
+                <div className="h-3 w-1/3 animate-pulse rounded bg-neutral-900" />
               </div>
             ) : null}
             {hydrated &&
