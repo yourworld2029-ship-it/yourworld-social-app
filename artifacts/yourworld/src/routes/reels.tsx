@@ -5,6 +5,7 @@ import Hls from "hls.js";
 import {
   bindHlsNetworkAwareLevelCap,
   createVideoHlsConfig,
+  isHlsRequestTimeout,
 } from "@/lib/video-hls-config";
 import { cloudflareStreamPosterUrl } from "@/lib/cloudflare-stream-media";
 import {
@@ -497,10 +498,15 @@ function ReelsList() {
   const nextMediaBucket = nextItem?.mediaBucket ?? "reels";
   useEffect(() => {
     if (active < 0 || !nextMediaUrl) return;
+    const activeVideo =
+      nodes.current[active]?.querySelector("video") ?? undefined;
+    if (!activeVideo) return;
     let alive = true;
     let dispose: (() => void) | undefined;
     void resolveMediaUrl(nextMediaUrl, nextMediaBucket).then((url) => {
-      if (alive && url) dispose = preloadNextVideo(url, nextMediaUrl);
+      if (alive && url) {
+        dispose = preloadNextVideo(url, nextMediaUrl, activeVideo);
+      }
     }).catch(() => undefined);
     return () => { alive = false; dispose?.(); };
   }, [active, nextMediaBucket, nextMediaUrl]);
@@ -936,6 +942,11 @@ export function ReelMedia({
         });
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal || !alive || !hls) return;
+          if (isHlsRequestTimeout(data.details)) {
+            hls.stopLoad();
+            handleError();
+            return;
+          }
           if (!retriedAuthorization) {
             retriedAuthorization = true;
             void resolveAuthorizedPlaybackUrl(postId, src)
@@ -967,7 +978,7 @@ export function ReelMedia({
       video.removeAttribute("src");
       video.load();
     };
-  }, [active, asImage, isHlsManifest, postId, src]);
+  }, [active, asImage, handleError, isHlsManifest, postId, src]);
 
   useEffect(() => {
     const v = videoRef.current;

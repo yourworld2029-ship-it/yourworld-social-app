@@ -1,4 +1,7 @@
-import { getHlsNetworkHeightCap } from "@/lib/video-hls-config";
+import {
+  getHlsNetworkHeightCap,
+  HLS_REQUEST_TIMEOUT_MS,
+} from "@/lib/video-hls-config";
 import { VIDEO_HLS_SEGMENT_CACHE } from "@/lib/hls-prefetch-cache";
 
 // Prefetch is limited to the next video's initial window and a strict byte cap.
@@ -386,6 +389,10 @@ async function prefetchHlsStart(url: string, controller: AbortController) {
 }
 
 async function fetchPrefetch({ url, controller, durationSeconds }: PrefetchJob) {
+  const timeoutId = window.setTimeout(
+    () => controller.abort(),
+    HLS_REQUEST_TIMEOUT_MS,
+  );
   try {
     if (controller.signal.aborted || !(await canPrefetchVideo())) return;
     if (/\.m3u8(?:$|[?#])/i.test(url)) {
@@ -482,6 +489,8 @@ async function fetchPrefetch({ url, controller, durationSeconds }: PrefetchJob) 
     }
   } catch {
     // Prefetch is opportunistic; the video element remains the source of truth.
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 }
 

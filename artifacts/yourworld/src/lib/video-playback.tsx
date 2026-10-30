@@ -69,6 +69,7 @@ import Hls from "hls.js";
 import {
   bindHlsNetworkAwareLevelCap,
   createVideoHlsConfig,
+  isHlsRequestTimeout,
   selectHlsLevelAtOrBelow,
 } from "@/lib/video-hls-config";
 import { toast } from "sonner";
@@ -1311,6 +1312,14 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
               fatal: data.fatal,
             });
             const source = { id: activeVideoId, url: activeVideoUrl };
+            if (isHlsRequestTimeout(data.details)) {
+              if (hlsRef.current === hls) hlsRef.current = null;
+              hls.destroy();
+              if (!attemptStorageFallback(source)) {
+                reportMediaError(source, attempt);
+              }
+              return;
+            }
             const shouldRetry = scheduleAutomaticPlaybackRetry(source, attempt);
             if (hlsRef.current === hls) hlsRef.current = null;
             hls.destroy();

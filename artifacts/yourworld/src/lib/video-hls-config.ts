@@ -14,6 +14,16 @@ export type HlsQualityLevel = {
   bitrate?: number | null;
 };
 
+export const HLS_REQUEST_TIMEOUT_MS = 4_000;
+
+export function isHlsRequestTimeout(details: string) {
+  return (
+    details === "manifestLoadTimeOut" ||
+    details === "levelLoadTimeOut" ||
+    details === "fragLoadTimeOut"
+  );
+}
+
 export function hlsLevelResolution(level: HlsQualityLevel) {
   const width = Number(level.width);
   const height = Number(level.height);
@@ -63,10 +73,21 @@ export function getHlsNetworkHeightCap(measuredBandwidthBps?: number | null) {
     (typeof measuredBandwidthBps === "number" &&
       Number.isFinite(measuredBandwidthBps) &&
       measuredBandwidthBps > 0 &&
-      measuredBandwidthBps < 1_000_000) ||
-    connection?.saveData ||
+      measuredBandwidthBps < 500_000) ||
     effectiveType === "slow-2g" ||
     effectiveType === "2g" ||
+    (typeof downlink === "number" && downlink > 0 && downlink < 0.5)
+  ) {
+    return 240;
+  }
+
+  if (
+    (typeof measuredBandwidthBps === "number" &&
+      Number.isFinite(measuredBandwidthBps) &&
+      measuredBandwidthBps > 0 &&
+      measuredBandwidthBps < 1_000_000) ||
+    connection?.saveData ||
+    effectiveType === "3g" ||
     networkQuality === "weak" ||
     networkQuality === "offline" ||
     (typeof downlink === "number" && downlink < 1)
@@ -126,6 +147,7 @@ function getInitialBandwidthEstimate() {
 }
 
 export function createVideoHlsConfig(startPosition = -1) {
+  const lowBandwidth = getHlsNetworkHeightCap() <= 360;
   return {
     loader: HlsPrefetchCacheLoader,
     enableWorker: true,
@@ -136,13 +158,19 @@ export function createVideoHlsConfig(startPosition = -1) {
         ? startPosition
         : -1,
     startLevel: -1,
-    maxBufferLength: 3,
-    maxMaxBufferLength: 6,
-    maxBufferSize: 6 * 1024 * 1024,
+    manifestLoadingTimeOut: HLS_REQUEST_TIMEOUT_MS,
+    manifestLoadingMaxRetry: 0,
+    levelLoadingTimeOut: HLS_REQUEST_TIMEOUT_MS,
+    levelLoadingMaxRetry: 0,
+    fragLoadingTimeOut: HLS_REQUEST_TIMEOUT_MS,
+    fragLoadingMaxRetry: 0,
+    maxBufferLength: lowBandwidth ? 1.5 : 3,
+    maxMaxBufferLength: lowBandwidth ? 3 : 6,
+    maxBufferSize: (lowBandwidth ? 3 : 6) * 1024 * 1024,
     backBufferLength: 0,
     capLevelToPlayerSize: true,
-    abrBandWidthFactor: 0.8,
-    abrBandWidthUpFactor: 0.6,
+    abrBandWidthFactor: 0.7,
+    abrBandWidthUpFactor: 0.5,
     abrEwmaDefaultEstimate: getInitialBandwidthEstimate(),
   };
 }
@@ -156,6 +184,9 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
     const cap = getHlsNetworkHeightCap(measuredBandwidthBps);
     const capIndex = selectHlsLevelIndex(hls.levels, cap);
     hls.autoLevelCapping = capIndex;
+    hls.config.maxBufferLength = cap <= 360 ? 1.5 : 3;
+    hls.config.maxMaxBufferLength = cap <= 360 ? 3 : 6;
+    hls.config.maxBufferSize = (cap <= 360 ? 3 : 6) * 1024 * 1024;
 
     // Set only the next automatic fragment. Existing buffered media and the
     // currentTime remain intact while HLS.js moves down to a smaller rendition.

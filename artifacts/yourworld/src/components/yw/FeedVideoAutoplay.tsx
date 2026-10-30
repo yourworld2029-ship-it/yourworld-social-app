@@ -130,7 +130,11 @@ export function FeedVideoAutoplayProvider({
   const nextOrderRef = useRef(0);
   const suppressedCandidateRef = useRef<string | null>(null);
   const reconcileRef = useRef<() => void>(() => {});
-  const preloadRef = useRef<{ key: string; dispose: () => void } | null>(null);
+  const preloadRef = useRef<{
+    key: string;
+    activeVideo: HTMLVideoElement;
+    dispose: () => void;
+  } | null>(null);
 
   mutedRef.current = muted;
   disabledRef.current = disabled;
@@ -271,7 +275,13 @@ export function FeedVideoAutoplayProvider({
     if (!candidate || candidate.video === player) return;
     releaseListVideo(candidate.video);
     candidate.video = player;
-    if (player && activeCandidateRef.current === candidate) startCandidate(candidate);
+    if (player && activeCandidateRef.current === candidate) {
+      startCandidate(candidate);
+      reconcileRef.current();
+    } else if (!player && activeCandidateRef.current === candidate) {
+      preloadRef.current?.dispose();
+      preloadRef.current = null;
+    }
   }, [startCandidate]);
 
   reconcileRef.current = () => {
@@ -307,13 +317,20 @@ export function FeedVideoAutoplayProvider({
     if (!nextUrl || nextUrl === selected.url) {
       preloadRef.current?.dispose(); preloadRef.current = null; return;
     }
-    if (preloadRef.current?.key === nextUrl) return;
+    const activeVideo = selected.video;
+    if (!activeVideo) {
+      preloadRef.current?.dispose(); preloadRef.current = null; return;
+    }
+    if (
+      preloadRef.current?.key === nextUrl &&
+      preloadRef.current.activeVideo === activeVideo
+    ) return;
     preloadRef.current?.dispose();
-    const request = { key: nextUrl, dispose: () => {} };
+    const request = { key: nextUrl, activeVideo, dispose: () => {} };
     preloadRef.current = request;
     void resolveLongVideoUrl(nextUrl).then((url) => {
       if (preloadRef.current !== request || disabledRef.current || !isPageVisible() || !url) return;
-      request.dispose = preloadNextVideo(url, nextUrl);
+      request.dispose = preloadNextVideo(url, nextUrl, activeVideo);
     }).catch(() => {
       if (preloadRef.current === request) preloadRef.current = null;
     });

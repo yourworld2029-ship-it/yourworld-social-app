@@ -1,6 +1,35 @@
-export const NEXT_VIDEO_PRELOAD_SECONDS = 2;
+export const NEXT_VIDEO_PRELOAD_SECONDS = 1.5;
+export const ACTIVE_VIDEO_HEADSTART_SECONDS = 1.5;
 
 export type BufferedRanges = Pick<TimeRanges, "length" | "start" | "end">;
+
+export function hasActiveVideoHeadstart(
+  ranges: BufferedRanges,
+  currentTime: number,
+  paused: boolean,
+  readyState: number,
+): boolean {
+  if (
+    paused ||
+    readyState < 2 ||
+    !Number.isFinite(currentTime) ||
+    currentTime < 0
+  ) {
+    return false;
+  }
+
+  const targetEnd = currentTime + ACTIVE_VIDEO_HEADSTART_SECONDS;
+  for (let index = 0; index < ranges.length; index += 1) {
+    if (
+      ranges.start(index) <= currentTime + 0.25 &&
+      ranges.end(index) >= targetEnd
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 export function hasNextVideoPrebuffer(
   ranges: BufferedRanges,
