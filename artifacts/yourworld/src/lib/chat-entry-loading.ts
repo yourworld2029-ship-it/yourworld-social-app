@@ -11,6 +11,18 @@ export function immediateChatPeerId(threadId: string, me: string | null): string
     ? threadId : null;
 }
 
+/** Routing metadata only: never cache an allow/unlock/protection decision here. */
+export function chatConversationHintKey(threadId: string, ownerId: string | null) {
+  return immediateChatPeerId(threadId, ownerId)
+    ? `chat-conversation-id:${ownerId}:${threadId}` : null;
+}
+
+export function nativeChatBackDestination(pathname: string): "/chat" | "/" | null {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  if (path === "/chat") return "/";
+  return path.startsWith("/chat/") ? "/chat" : null;
+}
+
 /**
  * Start the first page request alongside mandatory entry cleanup. Its rows
  * are not released to the thread until cleanup has returned its delete list.

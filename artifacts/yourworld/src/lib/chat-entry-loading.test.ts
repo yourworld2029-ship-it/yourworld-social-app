@@ -1,11 +1,56 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { canPersistChatSnapshot, immediateChatPeerId, prefetchChatEntry } from "./chat-entry-loading";
+import { canPersistChatSnapshot, chatConversationHintKey, immediateChatPeerId, nativeChatBackDestination, prefetchChatEntry } from "./chat-entry-loading";
+import { runInNewContext } from "node:vm";
 
 const me = "11111111-1111-4111-8111-111111111111";
 const them = "22222222-2222-4222-8222-222222222222";
 const other = "33333333-3333-4333-8333-333333333333";
+
+test("conversation lookup hints are participant and account scoped, not security decisions", () => {
+  const thread = `dm_${me}_${them}`;
+  assert.equal(chatConversationHintKey(thread, null), null);
+  assert.equal(chatConversationHintKey(thread, other), null);
+  assert.notEqual(chatConversationHintKey(thread, me), chatConversationHintKey(thread, them));
+  assert.equal(chatConversationHintKey(thread, me), `chat-conversation-id:${me}:${thread}`);
+});
+
+test("native chat Back goes to the inbox, then Home, without leaving the app", () => {
+  assert.equal(nativeChatBackDestination("/chat/dm_one_two"), "/chat");
+  assert.equal(nativeChatBackDestination("/chat/dm_one_two/"), "/chat");
+  assert.equal(nativeChatBackDestination("/chat"), "/");
+  assert.equal(nativeChatBackDestination("/chat/"), "/");
+  assert.equal(nativeChatBackDestination("/profile"), null);
+  assert.equal(nativeChatBackDestination("/chat-settings"), null);
+});
+
+test("the actual Android Back script does not mutate router history or exit from a chat", () => {
+  const activity = readFileSync(new URL("../../android/app/src/main/java/com/yourworld/app/MainActivity.java", import.meta.url), "utf8");
+  const scriptSource = activity.split('webView.evaluateJavascript(').at(-1)!.split("result ->")[0]!;
+  const script = [...scriptSource.matchAll(/"(?:\\.|[^"\\])*"/g)]
+    .map(([literal]) => JSON.parse(literal)).join("");
+  for (const path of ["/chat", "/chat/", "/chat/dm_one_two"]) {
+    const events: string[] = [];
+    const result = runInNewContext(script, {
+      Event: class { constructor(public type: string) {} },
+      window: {
+        location: { pathname: path },
+        history: {
+          length: 1,
+          back: () => assert.fail("Must not delegate chat Back to WebView history"),
+          replaceState: () => assert.fail("Must not corrupt TanStack history state"),
+        },
+        dispatchEvent: (event: { type: string }) => events.push(event.type),
+      },
+    });
+    assert.equal(result, "chat");
+    assert.deepEqual(events, ["yw-native-chat-back"]);
+  }
+  assert.equal(runInNewContext(script, {
+    window: { location: { pathname: "/" }, history: { length: 1 } },
+  }), "exit", "Home behavior outside chat remains unchanged");
+});
 
 const readableSnapshot = {
   phase: "plain" as const,

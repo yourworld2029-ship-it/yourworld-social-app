@@ -347,10 +347,9 @@ public class MainActivity extends BridgeActivity {
         webView.evaluateJavascript(
                 "(function() {"
                         + "var path = window.location.pathname.replace(/\\/$/, '') || '/';"
-                        + "if (path.indexOf('/chat/') === 0) {"
-                        + "window.history.replaceState(window.history.state, '', '/chat');"
-                        + "window.dispatchEvent(new PopStateEvent('popstate', {state: window.history.state}));"
-                        + "return 'home';"
+                        + "if (path === '/chat' || path.indexOf('/chat/') === 0) {"
+                        + "window.dispatchEvent(new Event('yw-native-chat-back', {cancelable: true}));"
+                        + "return 'chat';"
                         + "}"
                         + "if (window.history.length > 1) {"
                         + "window.history.back();"

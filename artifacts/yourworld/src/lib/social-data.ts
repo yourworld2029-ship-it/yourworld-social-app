@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { canPersistChatSnapshot, immediateChatPeerId, prefetchChatEntry } from "@/lib/chat-entry-loading";
+import { canPersistChatSnapshot, chatConversationHintKey, immediateChatPeerId, prefetchChatEntry } from "@/lib/chat-entry-loading";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { mediaApiUrl } from "@/lib/media-api-url";
@@ -2258,6 +2258,15 @@ export function useThreadMessages(
 ) {
   const initialUserId = _opts.initialUserId ?? null;
   const pair = useMemo(() => dmThreadPair(threadId), [threadId]);
+  // A conversation ID is a lookup hint, not an authorization/settings cache.
+  // Fresh settings can start alongside the conversation lookup on repeat opens.
+  const entryConversationId = useMemo(() => {
+    const key = chatConversationHintKey(threadId, initialUserId);
+    const value = key ? cacheGet<unknown>(key) : null;
+    return typeof value === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+      ? value : null;
+  }, [threadId, initialUserId]);
   const cacheProtection = useThreadCachePolicy(threadId);
   const initialCachedMessagesRef = useRef<DbMessage[] | null>(null);
   if (initialCachedMessagesRef.current === null) {
@@ -2276,9 +2285,9 @@ export function useThreadMessages(
   threadIdRef.current = threadId;
   const [conversationState, setConversationState] = useState<{ threadId: string; id: string | null }>({
     threadId,
-    id: null,
+    id: entryConversationId,
   });
-  const conversationId = conversationState.threadId === threadId ? conversationState.id : null;
+  const conversationId = conversationState.threadId === threadId ? conversationState.id : entryConversationId;
   const conversationIdRef = useRef<string | null>(conversationId);
   conversationIdRef.current = conversationId;
   const [me, setMe] = useState<string | null>(initialUserId);
@@ -2574,14 +2583,23 @@ export function useThreadMessages(
         meRef.current = id;
         setMe(id);
         if (id && pair) {
+          const clearGenerationAtEntry = clearGenerationRef.current;
+          const earlyPage = entryConversationId
+            ? prefetchChatEntry(() => queryRows(undefined, entryConversationId))
+            : null;
           const conversation = await ensureThreadConversation(threadId, pair);
           if (!alive || threadIdRef.current !== threadId) return;
           const id = conversation?.id ?? null;
+          const hintKey = chatConversationHintKey(threadId, sessionUserId);
+          if (hintKey) {
+            if (id) cacheSet(hintKey, id);
+            else cacheDelete(hintKey);
+          }
           conversationIdRef.current = id;
           setConversationState({ threadId, id });
-          const clearGenerationAtEntry = clearGenerationRef.current;
           const finishInitialPage = id
-            ? prefetchChatEntry(() => queryRows(undefined, id))
+            ? (id === entryConversationId && earlyPage) ||
+              prefetchChatEntry(() => queryRows(undefined, id))
             : null;
           const cleanupDeletedMessageIds = new Set<string>();
           // Clear viewed Vanish rows on entry before hydrating either cache or
@@ -2638,7 +2656,7 @@ export function useThreadMessages(
     return () => {
       alive = false;
     };
-  }, [threadId, pair, load, initialUserId]);
+  }, [threadId, pair, load, initialUserId, entryConversationId, queryRows]);
 
   useEffect(() => {
     let alive = true;

@@ -9,6 +9,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.provider.MediaStore;
 import android.view.WindowManager;
 
@@ -44,6 +45,8 @@ public class PrivacyBridgePlugin extends Plugin {
     private boolean screenshotMonitoringEnabled = false;
     private boolean recordingMonitoringEnabled = false;
     private Api34ScreenCaptureCallback screenCaptureCallback;
+    private Activity screenshotActivity;
+    private WindowManager recordingWindowManager;
     private ContentObserver legacyScreenshotObserver;
     private long lastScreenshotEventAt = 0L;
     private final Consumer<Integer> screenRecordingCallback = state -> {
@@ -140,26 +143,43 @@ public class PrivacyBridgePlugin extends Plugin {
 
     private void stopCaptureMonitoring() {
         captureMonitoringEnabled = false;
-        Activity activity = getActivity();
-
-        if (screenshotMonitoringEnabled) {
-            if (Build.VERSION.SDK_INT >= 34 && screenCaptureCallback != null) {
-                screenCaptureCallback.unregister(activity);
-            } else if (legacyScreenshotObserver != null) {
-                getContext().getContentResolver().unregisterContentObserver(
-                    legacyScreenshotObserver
-                );
-                legacyScreenshotObserver = null;
+        // Clear ownership BEFORE unregistering. Teardown may run repeatedly
+        // during quick chat switches or after Android has removed a callback.
+        Activity registeredActivity = screenshotActivity;
+        screenshotActivity = null;
+        boolean hadScreenshotMonitoring = screenshotMonitoringEnabled;
+        screenshotMonitoringEnabled = false;
+        if (hadScreenshotMonitoring && Build.VERSION.SDK_INT >= 34 &&
+                screenCaptureCallback != null && registeredActivity != null) {
+            try {
+                screenCaptureCallback.unregister(registeredActivity);
+            } catch (RuntimeException error) {
+                Log.w("YourWorldPrivacy", "Screenshot callback teardown failed.", error);
             }
-            screenshotMonitoringEnabled = false;
+        }
+        if (legacyScreenshotObserver != null) {
+            ContentObserver observer = legacyScreenshotObserver;
+            legacyScreenshotObserver = null;
+            try {
+                getContext().getContentResolver().unregisterContentObserver(
+                    observer
+                );
+            } catch (RuntimeException error) {
+                Log.w("YourWorldPrivacy", "Legacy capture observer teardown failed.", error);
+            }
         }
 
-        if (recordingMonitoringEnabled && Build.VERSION.SDK_INT >= 35) {
-            WindowManager windowManager = activity.getWindowManager();
-            if (windowManager != null) {
-                windowManager.removeScreenRecordingCallback(screenRecordingCallback);
+        WindowManager registeredWindowManager = recordingWindowManager;
+        recordingWindowManager = null;
+        boolean hadRecordingMonitoring = recordingMonitoringEnabled;
+        recordingMonitoringEnabled = false;
+        if (hadRecordingMonitoring && Build.VERSION.SDK_INT >= 35 &&
+                registeredWindowManager != null) {
+            try {
+                registeredWindowManager.removeScreenRecordingCallback(screenRecordingCallback);
+            } catch (RuntimeException error) {
+                Log.w("YourWorldPrivacy", "Recording callback teardown failed.", error);
             }
-            recordingMonitoringEnabled = false;
         }
     }
 
@@ -233,20 +253,34 @@ public class PrivacyBridgePlugin extends Plugin {
             return;
         }
 
-        getActivity().runOnUiThread(() -> {
-            if (enabled) {
-                getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            } else {
-                getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        Activity activity = getActivity();
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            call.reject("Android chat window is unavailable.");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                if (activity.isFinishing() || activity.isDestroyed()) {
+                    call.reject("Android chat window is unavailable.");
+                    return;
+                }
+                if (enabled) {
+                    activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                } else {
+                    activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                }
+                boolean secureFlagApplied =
+                    (activity.getWindow().getAttributes().flags
+                        & WindowManager.LayoutParams.FLAG_SECURE) != 0;
+                if (secureFlagApplied != enabled) {
+                    call.reject("Android did not apply the requested chat capture protection.");
+                    return;
+                }
+                call.resolve();
+            } catch (RuntimeException error) {
+                Log.w("YourWorldPrivacy", "Chat window security update failed.", error);
+                call.reject("Android chat capture protection could not be applied.");
             }
-            boolean secureFlagApplied =
-                (getActivity().getWindow().getAttributes().flags
-                    & WindowManager.LayoutParams.FLAG_SECURE) != 0;
-            if (secureFlagApplied != enabled) {
-                call.reject("Android did not apply the requested chat capture protection.");
-                return;
-            }
-            call.resolve();
         });
     }
 
@@ -258,7 +292,12 @@ public class PrivacyBridgePlugin extends Plugin {
             return;
         }
 
-        getActivity().runOnUiThread(() -> {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Android capture window is unavailable.");
+            return;
+        }
+        activity.runOnUiThread(() -> {
             if (!enabled) {
                 stopCaptureMonitoring();
                 call.resolve();
@@ -266,15 +305,20 @@ public class PrivacyBridgePlugin extends Plugin {
             }
 
             try {
+                if (activity.isFinishing() || activity.isDestroyed()) {
+                    call.reject("Android capture window is unavailable.");
+                    return;
+                }
                 captureMonitoringEnabled = true;
-                Executor mainExecutor = command -> getActivity().runOnUiThread(command);
+                Executor mainExecutor = activity::runOnUiThread;
 
                 if (!screenshotMonitoringEnabled) {
                     if (Build.VERSION.SDK_INT >= 34) {
                         if (screenCaptureCallback == null) {
                             screenCaptureCallback = new Api34ScreenCaptureCallback(this);
                         }
-                        screenCaptureCallback.register(getActivity(), mainExecutor);
+                        screenCaptureCallback.register(activity, mainExecutor);
+                        screenshotActivity = activity;
                     } else {
                         startLegacyScreenshotMonitoring();
                     }
@@ -282,7 +326,7 @@ public class PrivacyBridgePlugin extends Plugin {
                 }
 
                 if (Build.VERSION.SDK_INT >= 35 && !recordingMonitoringEnabled) {
-                    WindowManager windowManager = getActivity().getWindowManager();
+                    WindowManager windowManager = activity.getWindowManager();
                     if (windowManager == null) {
                         call.reject("Screen recording monitoring is unavailable.");
                         stopCaptureMonitoring();
@@ -293,6 +337,7 @@ public class PrivacyBridgePlugin extends Plugin {
                         screenRecordingCallback
                     );
                     recordingMonitoringEnabled = true;
+                    recordingWindowManager = windowManager;
                     if (initialState == WindowManager.SCREEN_RECORDING_STATE_VISIBLE) {
                         screenRecordingCallback.accept(initialState);
                     }
@@ -308,7 +353,11 @@ public class PrivacyBridgePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        stopCaptureMonitoring();
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            stopCaptureMonitoring();
+        } else {
+            new Handler(Looper.getMainLooper()).post(this::stopCaptureMonitoring);
+        }
         super.handleOnDestroy();
     }
 }

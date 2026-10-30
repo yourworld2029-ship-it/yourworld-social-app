@@ -51,6 +51,7 @@ import {
   type AppNotificationAction,
 } from "@/lib/call-push-native";
 import { dmThreadId } from "@/lib/social-data";
+import { nativeChatBackDestination } from "@/lib/chat-entry-loading";
 import { supabase } from "@/integrations/supabase/client";
 
 function NotFoundComponent() {
@@ -235,9 +236,23 @@ function shouldIgnoreTabSwipeTarget(
 }
 
 function RootComponent() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    const onNativeChatBack = (event: Event) => {
+      const destination = nativeChatBackDestination(window.location.pathname);
+      if (!destination) return;
+      event.preventDefault();
+      // Keep TanStack's location keys/index in sync; a fabricated popstate with
+      // the old history state can leave the visible chat and URL disagreeing.
+      void navigate({ to: destination, replace: true }).catch((cause) => {
+        console.warn("[chat-navigation] Native Back could not complete", cause);
+      });
+    };
+    window.addEventListener("yw-native-chat-back", onNativeChatBack);
+    return () => window.removeEventListener("yw-native-chat-back", onNativeChatBack);
+  }, [navigate]);
   const { queryClient } = Route.useRouteContext();
   const { pathname } = useLocation();
-  const navigate = useNavigate();
   const tabSwipeStart = useRef<{
     x: number;
     y: number;

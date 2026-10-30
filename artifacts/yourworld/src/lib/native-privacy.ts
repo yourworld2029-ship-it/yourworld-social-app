@@ -103,6 +103,29 @@ function queueScreenSecurityUpdate(enabled: boolean) {
   return update;
 }
 
+/** Old chat teardown must finish before the next chat starts monitoring. */
+export function createCaptureMonitoringQueue(apply: (enabled: boolean) => Promise<void>) {
+  let queue: Promise<void> = Promise.resolve();
+  return (enabled: boolean, isCurrent: () => boolean = () => true) => {
+    const update = queue.catch(() => {}).then(() => {
+      if (enabled && !isCurrent()) return;
+      return apply(enabled);
+    });
+    queue = update.catch(() => {});
+    return update;
+  };
+}
+
+const queueCaptureMonitoring = createCaptureMonitoringQueue(
+  (enabled) => privacyBridge.setCaptureMonitoring({ enabled }),
+);
+
+function removeCaptureListener(listener: PluginListenerHandle | null) {
+  if (listener) void listener.remove().catch((cause) => {
+    console.warn("[privacy-bridge] Capture listener teardown failed", cause);
+  });
+}
+
 export function listenForAndroidCaptureEvents(
   onCapture: (kind: "screenshot" | "recording") => void,
 ) {
@@ -126,12 +149,14 @@ export function listenForAndroidCaptureEvents(
         return;
       }
       listener = registeredListener;
-      await privacyBridge.setCaptureMonitoring({ enabled: true });
+      await queueCaptureMonitoring(true, () => !disposed);
     } catch (error: unknown) {
       const registeredListener = listener;
       listener = null;
-      if (registeredListener) void registeredListener.remove();
-      void privacyBridge.setCaptureMonitoring({ enabled: false }).catch(() => {});
+      removeCaptureListener(registeredListener);
+      // Cleanup already queued the old stop if this effect was disposed.
+      // A late rejection must not enqueue another stop after the new chat starts.
+      if (!disposed) void queueCaptureMonitoring(false).catch(() => {});
       console.error("[privacy-bridge] Could not monitor Android screen recording", error);
     }
   })();
@@ -140,8 +165,8 @@ export function listenForAndroidCaptureEvents(
     disposed = true;
     const registeredListener = listener;
     listener = null;
-    if (registeredListener) void registeredListener.remove();
-    void privacyBridge.setCaptureMonitoring({ enabled: false }).catch((error: unknown) => {
+    removeCaptureListener(registeredListener);
+    void queueCaptureMonitoring(false).catch((error: unknown) => {
       console.error("[privacy-bridge] Could not stop Android capture monitoring", error);
     });
   };

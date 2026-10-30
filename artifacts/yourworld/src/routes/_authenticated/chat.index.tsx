@@ -16,6 +16,7 @@ import { useSecretChats } from "@/lib/secret-chats";
 import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
 import { ProtectedCanvasText } from "@/components/yw/ProtectedCanvasContent";
 import { formatChatRelativeTime } from "@/lib/chat-time";
+import { chatConversationHintKey } from "@/lib/chat-entry-loading";
 
 export const Route = createFileRoute("/_authenticated/chat/")({
   pendingComponent: ChatOpeningPending,
@@ -186,7 +187,7 @@ function NativeChatListPage() {
         // ids are derived from the authenticated user and the other endpoint.
         const { data, error } = await supabase
           .from("messages" as never)
-          .select("id,sender_id,receiver_id,content,media_url,voice_note_url,is_read,created_at" as never)
+          .select("id,sender_id,receiver_id,conversation_id,content,media_url,voice_note_url,is_read,created_at" as never)
           .or(`sender_id.eq.${me},receiver_id.eq.${me}`)
           .order("created_at", { ascending: false })
           .limit(50);
@@ -202,6 +203,11 @@ function NativeChatListPage() {
             const peerId = senderId === me ? receiverId : senderId;
             const id = dmThreadId(me, peerId);
             const existing = map.get(id);
+            // Prime only the newest routing hint, never lock/protection decisions.
+            if (!existing && typeof msg.conversation_id === "string") {
+              const hintKey = chatConversationHintKey(id, me);
+              if (hintKey) cacheSet(hintKey, msg.conversation_id);
+            }
             const unread =
               (existing?.unreadCount ?? 0) + (msg.is_read !== true && senderId !== me ? 1 : 0);
             if (!existing) {

@@ -44,3 +44,9 @@ An empty mounting/loading state is not an authoritative cached conversation.
 **Why:** Writing the initial empty array before IndexedDB hydration replaced saved history and forced repeat visits to wait for the network, despite earlier route/network optimizations.
 
 **How to apply:** Finish the scoped cache read before persisting render state. During cleanup, distinguish unavailable/protection-gated cache from a genuinely empty snapshot. Preserve generation checks without restarting a disk read merely because Clear Chat invalidated an in-flight read.
+
+An Android “keeps stopping” dialog is evidence of a native/process failure, not proof of a slow network or a React loading problem.
+
+**Why:** Browser cache checks passed while the user's subsequent device recording still showed both a loading gap and an Android crash dialog.
+
+**How to apply:** Treat loading and native lifecycle failures separately. Browser/unit checks can verify logic, but cannot establish the device's fatal exception or justify a “permanently fixed” claim without native crash evidence.
