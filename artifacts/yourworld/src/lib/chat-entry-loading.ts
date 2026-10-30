@@ -29,3 +29,21 @@ export function prefetchChatEntry<T extends { id: string }>(
   };
 }
 
+/** An opening/loading placeholder is not an authoritative history snapshot. */
+export function canPersistChatSnapshot(input: {
+  phase: "pending" | "transition" | "plain" | "protected";
+  cacheOwnerId: string | null;
+  viewerId: string | null;
+  hydrationComplete: boolean;
+  loading: boolean;
+  messageCount: number;
+}) {
+  return (
+    (input.phase === "plain" || input.phase === "protected") &&
+    input.viewerId !== null &&
+    input.cacheOwnerId === input.viewerId &&
+    input.hydrationComplete &&
+    (!input.loading || input.messageCount > 0)
+  );
+}
+

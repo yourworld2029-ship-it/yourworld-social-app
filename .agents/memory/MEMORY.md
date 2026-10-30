@@ -90,3 +90,4 @@
 - [jsPDF Indian rupee glyph](jspdf-rupee-glyph.md) — embed a Unicode font for ₹; Helvetica/WinAnsi maps it to ¹.
 - [Reel canvas resolution](reel-canvas-resolution.md) — size protected Reel canvases in device pixels, with a strict memory cap, to avoid blurry Android playback.
 - [Native startup critical path](native-startup-critical-path.md) — preserve typography locally and keep client navigation separate from server authorization.
+- [Supabase browser test isolation](supabase-browser-test-isolation.md) — block external traffic and stub transport rather than methods on the lazy SDK facade.

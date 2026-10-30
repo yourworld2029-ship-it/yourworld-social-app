@@ -38,3 +38,9 @@ Fixed conversation surfaces must not inherit a scrolling transformed containing 
 **Why:** An isolated browser reproduction showed that retained scroll moves the entire fixed chat offscreen, leaving a black viewport even when the chat and its loading shell are already rendered. Network-only fixes cannot correct that geometry.
 
 **How to apply:** Neutralize container promotion only for conversations. Preserve other routes' rendering and the existing chat dimensions, colors, and controls.
+
+An empty mounting/loading state is not an authoritative cached conversation.
+
+**Why:** Writing the initial empty array before IndexedDB hydration replaced saved history and forced repeat visits to wait for the network, despite earlier route/network optimizations.
+
+**How to apply:** Finish the scoped cache read before persisting render state. During cleanup, distinguish unavailable/protection-gated cache from a genuinely empty snapshot. Preserve generation checks without restarting a disk read merely because Clear Chat invalidated an in-flight read.

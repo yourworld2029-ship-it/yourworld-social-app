@@ -1,11 +1,42 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { immediateChatPeerId, prefetchChatEntry } from "./chat-entry-loading";
+import { canPersistChatSnapshot, immediateChatPeerId, prefetchChatEntry } from "./chat-entry-loading";
 
 const me = "11111111-1111-4111-8111-111111111111";
 const them = "22222222-2222-4222-8222-222222222222";
 const other = "33333333-3333-4333-8333-333333333333";
+
+const readableSnapshot = {
+  phase: "plain" as const,
+  cacheOwnerId: me,
+  viewerId: me,
+  hydrationComplete: true,
+  loading: false,
+  messageCount: 2,
+};
+
+test("opening placeholders cannot erase history before IndexedDB hydration", () => {
+  let disk = ["cached message"];
+  const opening = { ...readableSnapshot, hydrationComplete: false, loading: true, messageCount: 0 };
+  if (canPersistChatSnapshot(opening)) disk = [];
+  assert.deepEqual(disk, ["cached message"]);
+  // Even a fast server response must not race ahead of the pending disk read.
+  assert.equal(canPersistChatSnapshot({ ...opening, loading: false }), false);
+  assert.equal(canPersistChatSnapshot({ ...opening, hydrationComplete: true }), false);
+});
+
+test("only the resolved owner's hydrated history can be persisted", () => {
+  for (const phase of ["pending", "transition"] as const) {
+    assert.equal(canPersistChatSnapshot({ ...readableSnapshot, phase }), false);
+  }
+  assert.equal(canPersistChatSnapshot({ ...readableSnapshot, viewerId: null }), false);
+  assert.equal(canPersistChatSnapshot({ ...readableSnapshot, cacheOwnerId: other }), false);
+  assert.equal(canPersistChatSnapshot(readableSnapshot), true);
+  assert.equal(canPersistChatSnapshot({ ...readableSnapshot, phase: "protected" }), true);
+  // A completed, empty conversation is still allowed to remove old cached rows.
+  assert.equal(canPersistChatSnapshot({ ...readableSnapshot, messageCount: 0 }), true);
+});
 
 test("peer identity is available without fetching the profile in either participant order", () => {
   assert.equal(immediateChatPeerId(`dm_${me}_${them}`, me), them);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { immediateChatPeerId, prefetchChatEntry } from "@/lib/chat-entry-loading";
+import { canPersistChatSnapshot, immediateChatPeerId, prefetchChatEntry } from "@/lib/chat-entry-loading";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { mediaApiUrl } from "@/lib/media-api-url";
@@ -2293,6 +2293,10 @@ export function useThreadMessages(
   const deletionChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const clearGenerationRef = useRef(0);
   const threadCacheGeneration = clearGenerationRef.current;
+  const cacheHydrationKey = JSON.stringify([
+    threadId, cacheProtection.ownerId, cacheProtection.phase,
+  ]);
+  const [hydratedCacheKey, setHydratedCacheKey] = useState<string | null>(null);
   const afterViewTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const exitCleanupTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => {
@@ -2302,10 +2306,21 @@ export function useThreadMessages(
       threadIdRef.current !== threadId
     ) return;
     messagesRef.current = messages;
+    // Mount/reset starts with [] while IndexedDB and protection resolve.
+    // Never let that placeholder overwrite the history we are about to read.
+    if (!canPersistChatSnapshot({
+      phase: cacheProtection.phase,
+      cacheOwnerId: cacheProtection.ownerId,
+      viewerId: meRef.current,
+      hydrationComplete: hydratedCacheKey === cacheHydrationKey,
+      loading,
+      messageCount: messages.length,
+    })) return;
     const retained = messages.filter((m) => !m.id.startsWith("tmp-")).slice(-PAGE_SIZE);
     cacheSet(`thread:${threadId}`, retained);
     saveCachedThread(`social:${threadId}`, retained);
-  }, [cacheProtection, messages, messagesThreadId, threadId, threadCacheGeneration]);
+  }, [cacheProtection, messages, messagesThreadId, threadId, threadCacheGeneration,
+    hydratedCacheKey, cacheHydrationKey, loading]);
 
   useEffect(() => {
     const cachedRows = normalizeCachedThreadRows(
@@ -2363,11 +2378,16 @@ export function useThreadMessages(
       setLoading(false);
     }).catch((cause) => {
       if (!cancelled) console.warn("[social-chat] protected cache load failed", cause);
+    }).finally(() => {
+      if (
+        !cancelled &&
+        threadIdRef.current === threadId
+      ) setHydratedCacheKey(cacheHydrationKey);
     });
     return () => {
       cancelled = true;
     };
-  }, [cacheProtection, pair, threadId]);
+  }, [cacheProtection, pair, threadId, cacheHydrationKey]);
 
   const belongs = useCallback((row: PublicMessageRow) => !!pair &&
     ((row.sender_id === pair[0] && row.receiver_id === pair[1]) || (row.sender_id === pair[1] && row.receiver_id === pair[0])), [pair]);
@@ -2575,14 +2595,18 @@ export function useThreadMessages(
               const deletedIds = new Set(cleanup.deletedMessageIds);
               deletedIds.forEach((deletedId) => cleanupDeletedMessageIds.add(deletedId));
               if (deletedIds.size) {
-                const cachedRows = normalizeCachedThreadRows(
+                const cachedSnapshot =
                   loadCachedThreadSync<unknown>(`social:${threadId}`) ??
-                    cacheGet<unknown>(`thread:${threadId}`) ??
-                    [],
-                  pair,
-                ).filter((message) => !deletedIds.has(message.id));
-                cacheSet(`thread:${threadId}`, cachedRows);
-                saveCachedThread(`social:${threadId}`, cachedRows);
+                    cacheGet<unknown>(`thread:${threadId}`);
+                // A pending protection policy can hide the cache temporarily.
+                // Missing/unread history must not be mistaken for an empty one.
+                if (cachedSnapshot != null) {
+                  const cachedRows = normalizeCachedThreadRows(
+                    cachedSnapshot, pair,
+                  ).filter((message) => !deletedIds.has(message.id));
+                  cacheSet(`thread:${threadId}`, cachedRows);
+                  saveCachedThread(`social:${threadId}`, cachedRows);
+                }
                 if (messagesThreadIdRef.current === threadId) {
                   messagesRef.current = messagesRef.current.filter(
                     (message) => !deletedIds.has(message.id),
