@@ -16,6 +16,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.splashscreen.SplashScreen;
 import androidx.core.graphics.Insets;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -38,6 +39,16 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Retain the existing launch artwork until the local WebView document
+        // is loaded instead of exposing its empty black initial surface.
+        // The deadline prevents a failed page load from trapping the splash.
+        SplashScreen splashScreen = SplashScreen.installSplashScreen(this);
+        final long splashDeadline = android.os.SystemClock.uptimeMillis() + 4000;
+        splashScreen.setKeepOnScreenCondition(() -> {
+            if (android.os.SystemClock.uptimeMillis() >= splashDeadline) return false;
+            WebView launchingWebView = getBridge() != null ? getBridge().getWebView() : null;
+            return launchingWebView == null || launchingWebView.getProgress() < 100;
+        });
         registerPlugin(DeviceFingerprintPlugin.class);
         registerPlugin(PrivacyBridgePlugin.class);
         registerPlugin(CallAudioRoutingPlugin.class);

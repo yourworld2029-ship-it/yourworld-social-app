@@ -89,3 +89,4 @@
 - [Android WebView select menus](android-webview-select-options.md) — use the app-styled selector for dark-theme dropdowns; native option popups can render unreadable text.
 - [jsPDF Indian rupee glyph](jspdf-rupee-glyph.md) — embed a Unicode font for ₹; Helvetica/WinAnsi maps it to ¹.
 - [Reel canvas resolution](reel-canvas-resolution.md) — size protected Reel canvases in device pixels, with a strict memory cap, to avoid blurry Android playback.
+- [Native startup critical path](native-startup-critical-path.md) — preserve typography locally and keep client navigation separate from server authorization.
