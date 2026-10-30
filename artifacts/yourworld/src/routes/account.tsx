@@ -71,6 +71,12 @@ type Session = {
   kind: "phone" | "laptop" | "desktop";
 };
 
+type SessionGroup = {
+  session: Session;
+  sessionIds: string[];
+  duplicateCount: number;
+};
+
 function sessionFromRow(row: ActiveUserSession): Session {
   const label = row.device_name || "Unknown device";
   const isPhone = /iphone|ipad|android/i.test(label);
@@ -92,6 +98,31 @@ function sessionFromRow(row: ActiveUserSession): Session {
     isCurrent: row.is_current,
     kind: isPhone ? "phone" : isLaptop ? "laptop" : "desktop",
   };
+}
+
+function groupSessions(sessions: Session[]): SessionGroup[] {
+  const groups = new Map<string, Session[]>();
+  for (const session of sessions) {
+    const key =
+      session.ip === "IP unavailable"
+        ? `session:${session.id}`
+        : `${session.label.trim().toLowerCase()}|${session.ip.trim().toLowerCase()}`;
+    const group = groups.get(key);
+    if (group) group.push(session);
+    else groups.set(key, [session]);
+  }
+
+  return Array.from(groups.values(), (group) => ({
+    session:
+      group.length > 1
+        ? {
+            ...(group.find((session) => session.isCurrent) ?? group[0]),
+            label: `${(group.find((session) => session.isCurrent) ?? group[0]).label} (${group.length} sessions)`,
+          }
+        : group[0],
+    sessionIds: group.filter((session) => !session.isCurrent).map((session) => session.id),
+    duplicateCount: group.length - 1,
+  }));
 }
 
 function normalizePhoneNumber(value: string) {
@@ -337,7 +368,7 @@ function ToggleRow({
 /* ══════════════════ PASSWORD GATE DIALOG ══════════════════ */
 
 type PendingAction =
-  | { kind: "remove-one"; sessionId: string }
+  | { kind: "remove-one"; sessionIds: string[]; keepCurrent: boolean }
   | { kind: "remove-all" };
 
 function PasswordGateDialog({
@@ -358,6 +389,12 @@ function PasswordGateDialog({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const isRemoveAll = pending?.kind === "remove-all";
+  const duplicateSessionCount =
+    pending?.kind === "remove-one" ? pending.sessionIds.length : 1;
+  const isRemoveDuplicates =
+    !isRemoveAll &&
+    pending?.kind === "remove-one" &&
+    (pending.keepCurrent || duplicateSessionCount > 1);
 
   async function handleConfirm() {
     if (submitting) return;
@@ -397,12 +434,20 @@ function PasswordGateDialog({
           </div>
 
           <h2 className="text-center font-ui text-[17px] font-semibold text-foreground">
-            {isRemoveAll ? "Log Out All Other Devices" : "Remove Device"}
+            {isRemoveAll
+              ? "Log Out All Other Devices"
+              : isRemoveDuplicates
+                ? "Remove Duplicate Sessions"
+                : "Remove Device"}
           </h2>
           <p className="mt-1.5 text-center font-ui text-[13px] leading-relaxed text-muted-foreground">
             {isRemoveAll
               ? "Enter your password to sign out of all other active sessions."
-              : "Enter your password to remove this device from your account."}
+              : isRemoveDuplicates
+                ? pending?.kind === "remove-one" && pending.keepCurrent
+                  ? `Enter your password to sign out of ${duplicateSessionCount} duplicate session${duplicateSessionCount === 1 ? "" : "s"} and keep this device signed in.`
+                  : `Enter your password to sign out of all ${duplicateSessionCount} sessions matching this device and IP.`
+                : "Enter your password to remove this device from your account."}
           </p>
 
           <div className="mt-5">
@@ -483,7 +528,10 @@ function ActiveSessionsSheet({
   const [pwdOpen, setPwdOpen] = useState(false);
   const [removedId, setRemovedId] = useState<string | null>(null);
 
-  const others = sessions.filter((s) => !s.isCurrent);
+  const sessionGroups = groupSessions(sessions);
+  const currentGroups = sessionGroups.filter((group) => group.session.isCurrent);
+  const otherGroups = sessionGroups.filter((group) => !group.session.isCurrent);
+  const displayedDeviceCount = sessionGroups.length;
 
   useEffect(() => {
     if (!open) return;
@@ -504,8 +552,8 @@ function ActiveSessionsSheet({
     };
   }, [open]);
 
-  function requestRemoveOne(id: string) {
-    setPending({ kind: "remove-one", sessionId: id });
+  function requestRemoveOne(sessionIds: string[], keepCurrent = false) {
+    setPending({ kind: "remove-one", sessionIds, keepCurrent });
     setPwdOpen(true);
   }
 
@@ -525,11 +573,21 @@ function ActiveSessionsSheet({
     if (passwordError) throw new Error("Current password is incorrect");
 
     if (pending.kind === "remove-one") {
-      await revokeUserSession(pending.sessionId);
-      setRemovedId(pending.sessionId);
-      setSessions((prev) => prev.filter((s) => s.id !== pending.sessionId));
+      try {
+        await Promise.all(pending.sessionIds.map((id) => revokeUserSession(id)));
+      } catch (error) {
+        const freshRows = await listActiveUserSessions().catch(() => null);
+        if (freshRows) setSessions(freshRows.map(sessionFromRow));
+        throw error;
+      }
+      setRemovedId(pending.sessionIds[0] ?? null);
+      setSessions((prev) => prev.filter((session) => !pending.sessionIds.includes(session.id)));
       setTimeout(() => setRemovedId(null), 350);
-      toast.success("Device session removed");
+      toast.success(
+        pending.keepCurrent || pending.sessionIds.length > 1
+          ? "Duplicate sessions removed"
+          : "Device session removed",
+      );
     } else {
       await revokeOtherUserSessions();
       setSessions((prev) => prev.filter((session) => session.isCurrent));
@@ -566,7 +624,7 @@ function ActiveSessionsSheet({
               <p className="font-ui text-[12px] text-muted-foreground">
                 {loading
                   ? "Checking signed-in devices…"
-                  : `${sessions.length} device${sessions.length !== 1 ? "s" : ""} signed in`}
+                  : `${displayedDeviceCount} device${displayedDeviceCount !== 1 ? "s" : ""} signed in`}
               </p>
             </div>
             <button
@@ -578,46 +636,8 @@ function ActiveSessionsSheet({
           </div>
 
           <div className="max-h-[60vh] overflow-y-auto pb-8">
-            {sessions.filter((s) => s.isCurrent).map((s) => (
-              <div key={s.id} className="px-5 py-1">
-                <p className="mb-2 font-ui text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/50">
-                  This device
-                </p>
-                <SessionCard session={s} onRemove={null} isRemoving={false} />
-              </div>
-            ))}
-
-            {others.length > 0 && (
-              <div className="px-5 pt-3">
-                <div className="mb-2 flex items-center justify-between">
-                  <p className="font-ui text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/50">
-                    Other devices ({others.length})
-                  </p>
-                </div>
-                <div className="space-y-2.5">
-                  {others.map((s) => (
-                    <SessionCard
-                      key={s.id}
-                      session={s}
-                      onRemove={() => requestRemoveOne(s.id)}
-                      isRemoving={removedId === s.id}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {others.length === 0 && (
-              <div className="flex flex-col items-center gap-2 py-8 text-center">
-                <ShieldCheck className="h-8 w-8 text-green-400/60" strokeWidth={1.4} />
-                <p className="font-ui text-[13px] text-muted-foreground">
-                  No other active sessions
-                </p>
-              </div>
-            )}
-
-            {others.length > 0 && (
-              <div className="px-5 pt-5">
+            {otherGroups.length > 0 && (
+              <div className="px-5 pb-3">
                 <button
                   type="button"
                   onClick={requestRemoveAll}
@@ -628,6 +648,51 @@ function ActiveSessionsSheet({
                 </button>
               </div>
             )}
+
+            {currentGroups.map(({ session, sessionIds, duplicateCount }) => (
+              <div key={session.id} className="px-5 py-1">
+                <p className="mb-2 font-ui text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/50">
+                  This device
+                </p>
+                <SessionCard
+                  session={session}
+                  onRemove={sessionIds.length > 0 ? () => requestRemoveOne(sessionIds, true) : null}
+                  isRemoving={sessionIds.includes(removedId ?? "")}
+                  removeLabel={duplicateCount > 0 ? "Remove duplicates" : undefined}
+                />
+              </div>
+            ))}
+
+            {otherGroups.length > 0 && (
+              <div className="px-5 pt-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <p className="font-ui text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/50">
+                    Other devices ({otherGroups.length})
+                  </p>
+                </div>
+                <div className="space-y-2.5">
+                  {otherGroups.map(({ session, sessionIds, duplicateCount }) => (
+                    <SessionCard
+                      key={sessionIds.join(":")}
+                      session={session}
+                      onRemove={() => requestRemoveOne(sessionIds)}
+                      isRemoving={sessionIds.includes(removedId ?? "")}
+                      removeLabel={duplicateCount > 0 ? "Remove group" : undefined}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {otherGroups.length === 0 && (
+              <div className="flex flex-col items-center gap-2 py-8 text-center">
+                <ShieldCheck className="h-8 w-8 text-green-400/60" strokeWidth={1.4} />
+                <p className="font-ui text-[13px] text-muted-foreground">
+                  No other active sessions
+                </p>
+              </div>
+            )}
+
           </div>
         </SheetContent>
       </Sheet>
@@ -646,10 +711,12 @@ function SessionCard({
   session,
   onRemove,
   isRemoving,
+  removeLabel = "Remove",
 }: {
   session: Session;
   onRemove: (() => void) | null;
   isRemoving: boolean;
+  removeLabel?: string;
 }) {
   return (
     <div
@@ -701,10 +768,10 @@ function SessionCard({
         <button
           type="button"
           onClick={onRemove}
-          aria-label={`Remove ${session.label}`}
+          aria-label={`${removeLabel} ${session.label}`}
           className="mt-0.5 shrink-0 rounded-[10px] bg-[color-mix(in_oklab,var(--foreground)_8%,transparent)] px-2.5 py-1.5 font-ui text-[11px] font-semibold text-muted-foreground/80 transition-all duration-150 hover:bg-destructive/15 hover:text-destructive active:scale-95"
         >
-          Remove
+          {removeLabel}
         </button>
       )}
     </div>

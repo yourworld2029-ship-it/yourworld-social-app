@@ -141,10 +141,11 @@ export function TwoFactorSetupModal({
 
           {step === "confirm" ? (
             <div className="space-y-4">
-              <div className="flex min-w-0 items-start gap-3 rounded-[14px] border border-white/10 bg-white/[0.04] p-3.5">
+              <div className="flex min-w-0 items-start gap-3 rounded-[14px] border border-white/10 bg-white/[0.04] p-3">
                 <Mail className="h-4 w-4 shrink-0 text-pink-300" />
-                <p className="min-w-0 flex-1 whitespace-normal break-words font-ui text-[13px] leading-relaxed text-muted-foreground">
-                  A verification code will be sent to <span className="break-all text-foreground">{email}</span>
+                <p className="min-w-0 flex-1 whitespace-normal break-words font-ui text-[12px] leading-relaxed text-muted-foreground">
+                  A verification code will be sent to{" "}
+                  <span className="whitespace-nowrap text-[11px] text-foreground">{email}</span>
                 </p>
               </div>
               <Button
