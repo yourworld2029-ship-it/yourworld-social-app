@@ -27,11 +27,11 @@ The native splash must hand off to a committed WebView frame, not a completed do
 
 **How to apply:** Signal readiness from a committed startup shell and confirm compositor readiness before releasing the splash. Do not delay the readiness signal behind network work or require an animation frame while native pre-draw is blocked.
 
-Derive a DM participant's identity from its canonical thread key immediately; profile name/avatar requests must not gate security settings.
+Derive a DM participant's identity from its canonical thread key immediately; profile name/avatar requests must not gate security settings. Start the first-page message read and known-thread Vanish cleanup while conversation lookup is in flight, but do not release fetched rows until cleanup IDs have been filtered.
 
-**Why:** Waiting for profile details kept security settings and cached chats waiting despite the already available participant identity.
+**Why:** Waiting for profile details kept security settings and cached chats waiting despite the already available participant identity; serializing conversation lookup and Vanish cleanup added avoidable delay before chat history appeared.
 
-**How to apply:** Retain owner/thread scoping, fresh protection checks, and Vanish cleanup before releasing fetched rows to the UI. The first-page network read may overlap cleanup, but exclude the server-returned deleted IDs and reject stale generations after chat clear.
+**How to apply:** Retain owner/thread scoping, fresh protection checks, and Vanish cleanup before releasing fetched rows to the UI. Use the cached conversation ID only as a routing hint (or query by the authenticated participant pair when absent); preserve server authorization, filter server-returned deleted IDs, and reject stale generations after chat clear.
 
 Fixed conversation surfaces must not inherit a scrolling transformed containing block. Both `transform` and `will-change: transform` establish that block; disabling only the former is insufficient.
 

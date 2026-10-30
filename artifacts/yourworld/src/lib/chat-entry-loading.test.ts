@@ -115,6 +115,26 @@ test("prefetch rethrows fetch failures to the regular chat loader", async () => 
   await assert.rejects(finishPage(new Set()), cause);
 });
 
+test("chat entry starts the first page and known-thread cleanup before conversation lookup", () => {
+  const chatRoute = readFileSync(
+    new URL("./social-data.ts", import.meta.url),
+    "utf8",
+  );
+  const earlyPage = chatRoute.indexOf("const earlyPage = prefetchChatEntry");
+  const earlyCleanup = chatRoute.indexOf("const earlyCleanup", earlyPage);
+  const conversationLookup = chatRoute.indexOf(
+    "const conversation = await ensureThreadConversation",
+    earlyPage,
+  );
+
+  assert.ok(earlyPage >= 0 && earlyPage < conversationLookup);
+  assert.ok(earlyCleanup >= 0 && earlyCleanup < conversationLookup);
+  assert.match(
+    chatRoute.slice(earlyPage, conversationLookup),
+    /queryRows\(undefined, entryConversationId\)/,
+  );
+});
+
 test("native splash waits for the committed WebView frame, not document progress", () => {
   const activity = readFileSync(new URL("../../android/app/src/main/java/com/yourworld/app/MainActivity.java", import.meta.url), "utf8");
   assert.match(activity, /!firstWebFrameReady &&/);

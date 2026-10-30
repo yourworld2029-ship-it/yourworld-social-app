@@ -2584,8 +2584,21 @@ export function useThreadMessages(
         setMe(id);
         if (id && pair) {
           const clearGenerationAtEntry = clearGenerationRef.current;
-          const earlyPage = entryConversationId
-            ? prefetchChatEntry(() => queryRows(undefined, entryConversationId))
+          // Start the first page immediately. With a cached conversation hint,
+          // use the indexed path; otherwise query the authenticated participant
+          // pair while conversation lookup runs instead of serializing both.
+          const earlyPage = prefetchChatEntry(() =>
+            queryRows(undefined, entryConversationId),
+          );
+          // Reopening a known thread can clean Vanish rows while the
+          // conversation lookup and first page are already in flight.
+          const earlyCleanup = entryConversationId
+            ? deleteViewedSocialMessagesOnExit({
+                data: { conversationId: entryConversationId },
+              }).catch((cause) => {
+                console.warn("[social-chat] entry Vanish cleanup failed", cause);
+                return null;
+              })
             : null;
           const conversation = await ensureThreadConversation(threadId, pair);
           if (!alive || threadIdRef.current !== threadId) return;
@@ -2598,8 +2611,9 @@ export function useThreadMessages(
           conversationIdRef.current = id;
           setConversationState({ threadId, id });
           const finishInitialPage = id
-            ? (id === entryConversationId && earlyPage) ||
-              prefetchChatEntry(() => queryRows(undefined, id))
+            ? entryConversationId === null || id === entryConversationId
+              ? earlyPage
+              : prefetchChatEntry(() => queryRows(undefined, id))
             : null;
           const cleanupDeletedMessageIds = new Set<string>();
           // Clear viewed Vanish rows on entry before hydrating either cache or
@@ -2607,9 +2621,12 @@ export function useThreadMessages(
           // Social Chat cleanup path, not a client-side delete shortcut.
           if (id) {
             try {
-              const cleanup = await deleteViewedSocialMessagesOnExit({
-                data: { conversationId: id },
-              });
+              const cleanup = earlyCleanup && id === entryConversationId
+                ? await earlyCleanup
+                : await deleteViewedSocialMessagesOnExit({
+                    data: { conversationId: id },
+                  });
+              if (!cleanup) throw new Error("Vanish cleanup did not complete.");
               const deletedIds = new Set(cleanup.deletedMessageIds);
               deletedIds.forEach((deletedId) => cleanupDeletedMessageIds.add(deletedId));
               if (deletedIds.size) {
