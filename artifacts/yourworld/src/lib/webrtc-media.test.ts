@@ -4,6 +4,7 @@ import {
   callVideoScaleTo240p,
   classifyCallNetwork,
   collectCallPacketLoss,
+  preferHardwareFriendlyCallVideoCodecs,
   prioritizeCallAudioSender,
   setCallVideoTransmissionPaused,
   tuneCallVideoSender,
@@ -77,6 +78,42 @@ test("weak-network video is capped at 150kbps and 15fps with lower transport pri
   assert.equal(encoding.maxFramerate, 15);
   assert.equal(encoding.priority, "low");
   assert.ok((encoding.scaleResolutionDownBy ?? 0) >= 3);
+});
+
+test("call video prefers H.264 and VP8 while retaining compatibility codecs", () => {
+  const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, "RTCRtpSender");
+  const selected: string[] = [];
+  Object.defineProperty(globalThis, "RTCRtpSender", {
+    configurable: true,
+    value: {
+      getCapabilities: () => ({
+        codecs: [
+          { mimeType: "video/VP9" },
+          { mimeType: "video/H264" },
+          { mimeType: "video/rtx" },
+          { mimeType: "video/VP8" },
+        ],
+      }),
+    },
+  });
+  try {
+    const peer = {
+      getTransceivers: () => [{
+        sender: { track: { kind: "video" } },
+        setCodecPreferences: (codecs: Array<{ mimeType: string }>) => {
+          selected.push(...codecs.map((codec) => codec.mimeType));
+        },
+      }],
+    } as unknown as RTCPeerConnection;
+    preferHardwareFriendlyCallVideoCodecs(peer);
+  } finally {
+    if (originalDescriptor) {
+      Object.defineProperty(globalThis, "RTCRtpSender", originalDescriptor);
+    } else {
+      delete (globalThis as { RTCRtpSender?: unknown }).RTCRtpSender;
+    }
+  }
+  assert.deepEqual(selected, ["video/H264", "video/VP8", "video/VP9", "video/rtx"]);
 });
 
 test("audio remains high priority at 10kbps and returns to uncapped adaptive bitrate", async () => {

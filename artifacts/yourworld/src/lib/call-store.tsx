@@ -50,6 +50,7 @@ import {
   classifyCallNetwork,
   collectCallPacketLoss,
   prioritizeCallAudioSender,
+  preferHardwareFriendlyCallVideoCodecs,
   setCallVideoTransmissionPaused,
   tuneCallVideoSender,
   type CallRtpStatsSample,
@@ -1156,6 +1157,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       });
       pcRef.current = pc;
       stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+      preferHardwareFriendlyCallVideoCodecs(pc);
       for (const sender of pc.getSenders()) {
         if (sender.track?.kind === "video") {
           void tuneCallVideoSender(sender, lowBandwidthCallRef.current);
@@ -1226,11 +1228,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
           if (tier === "degraded" || tier === "critical") {
             poorSamples += 1;
             healthySamples = 0;
-            if (poorSamples >= 2) {
+            if (poorSamples >= 1) {
               void applyNetworkProfile(true).catch(() => {});
             }
             criticalSamples = tier === "critical" ? criticalSamples + 1 : 0;
-            if (criticalSamples >= 2) setIncomingVideoPaused(true);
+            if (criticalSamples >= 1) setIncomingVideoPaused(true);
           } else if (tier === "healthy") {
             healthySamples += 1;
             poorSamples = 0;

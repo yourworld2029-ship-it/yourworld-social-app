@@ -320,6 +320,34 @@ export async function tuneCallVideoSender(
   }
 }
 
+/**
+ * Prefer widely hardware-accelerated H.264/VP8 when the runtime supports
+ * codec preferences, while retaining every other codec as a compatibility
+ * fallback. Actual hardware selection remains browser/device managed.
+ */
+export function preferHardwareFriendlyCallVideoCodecs(
+  peerConnection: RTCPeerConnection,
+): void {
+  const capabilities = globalThis.RTCRtpSender?.getCapabilities?.("video");
+  if (!capabilities?.codecs?.length) return;
+
+  const preferred = capabilities.codecs.filter((codec) =>
+    /^video\/(h264|vp8)$/i.test(codec.mimeType),
+  );
+  if (!preferred.length) return;
+  const preferredSet = new Set(preferred);
+  const codecs = [...preferred, ...capabilities.codecs.filter((codec) => !preferredSet.has(codec))];
+
+  for (const transceiver of peerConnection.getTransceivers()) {
+    if (transceiver.sender.track?.kind !== "video") continue;
+    try {
+      transceiver.setCodecPreferences(codecs);
+    } catch {
+      // Keep the browser's negotiated codec order if this runtime rejects it.
+    }
+  }
+}
+
 export async function prioritizeCallAudioSender(
   sender: RTCRtpSender,
   lowBandwidth = false,

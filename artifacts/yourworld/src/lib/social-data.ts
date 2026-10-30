@@ -44,6 +44,12 @@ import { optimizeVideoBlob } from "@/lib/video-compression";
 import { generateVideoThumbnail } from "@/lib/video-frames";
 import { uploadVideoThumbnail } from "@/lib/video-thumbnails";
 import { flagChatMessage } from "@/lib/chat-compliance";
+import {
+  createChatClientMessageId,
+  enqueueChatSendRetry,
+  isRetryableChatSendError,
+  withChatSendTimeout,
+} from "@/lib/chat-send-queue";
 import type { User } from "@/lib/yw-data";
 import { missingColumn, normalizePostRow, postKind, writeCompat } from "@/lib/supabase-compat";
 import { registerUniqueView } from "@/lib/unique-views";
@@ -2601,6 +2607,7 @@ export function useThreadMessages(
     let retry: ReturnType<typeof setTimeout> | null = null;
     let channel: ReturnType<typeof supabase.channel> | null = null;
     let retryCount = 0;
+    let hasSubscribedBefore = false;
     const scheduleRetry = () => {
       if (!alive || retry) return;
       const delay = Math.min(15_000, 1000 * 2 ** Math.min(retryCount, 4));
@@ -2669,7 +2676,10 @@ export function useThreadMessages(
           if (!alive || channel !== nextChannel) return;
           try {
             if (status === "SUBSCRIBED") {
+              const shouldReloadAfterReconnect = hasSubscribedBefore;
+              hasSubscribedBefore = true;
               retryCount = 0;
+              if (shouldReloadAfterReconnect) void loadRef.current();
               return;
             }
             if (!["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(status)) return;
@@ -2935,6 +2945,11 @@ export function useThreadMessages(
     autoDeleteSetting?: AutoDeleteSetting;
     autoDeleteMode?: AutoDeleteSetting;
     isSystemMessage?: boolean;
+    __retryInfo?: {
+      clientMessageId: string;
+      tempId: string;
+      optimistic: DbMessage;
+    };
   }) => {
     if (!me || !pair || !pair.includes(me)) return { error: "You are not authorized for this chat." };
     if (!conversationId) return { error: "Chat is still syncing. Try again in a moment." };
@@ -2950,6 +2965,7 @@ export function useThreadMessages(
         ? "after_view"
         : payload.autoDeleteMode ?? payload.autoDeleteSetting ?? "off";
     const initialMode = normalizeAutoDeleteSetting(initialSetting);
+    const clientMessageId = payload.__retryInfo?.clientMessageId ?? createChatClientMessageId();
     const makeMetadata = (setting: unknown) => {
       const next: Record<string, unknown> = { ...(payload.metadata ?? {}) };
       delete next.vanish_delay_seconds;
@@ -2961,8 +2977,8 @@ export function useThreadMessages(
     };
     let metadata = makeMetadata(initialSetting);
     const createdAt = new Date().toISOString();
-    const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const optimistic = toDbMessage({
+    const tempId = payload.__retryInfo?.tempId ?? `tmp-${clientMessageId}`;
+    const optimistic = payload.__retryInfo?.optimistic ?? toDbMessage({
       id: tempId,
       sender_id: me,
       receiver_id: receiverId,
@@ -2981,7 +2997,7 @@ export function useThreadMessages(
       is_system_message: payload.isSystemMessage === true,
       conversation_id: conversationId,
     });
-    if (isCurrentThread()) {
+    if (!payload.__retryInfo && isCurrentThread()) {
       messagesRef.current = [...messagesRef.current, optimistic];
       setMessages((prev) => isCurrentThread() ? [...prev, optimistic] : prev);
     }
@@ -2990,17 +3006,36 @@ export function useThreadMessages(
       messagesRef.current = messagesRef.current.filter((message) => message.id !== tempId);
       setMessages((prev) => isCurrentThread() ? prev.filter((message) => message.id !== tempId) : prev);
     };
+    const deferTransientFailure = (cause: unknown) => {
+      if (!isRetryableChatSendError(cause)) return null;
+      const message = cause instanceof Error ? cause.message : "Network interrupted; retrying message.";
+      if (payload.__retryInfo) return { error: message, retryable: true as const };
+      const retryInfo = { clientMessageId, tempId, optimistic };
+      const queued = enqueueChatSendRetry(clientMessageId, async () => {
+        const result = await send({ ...payload, __retryInfo: retryInfo });
+        return {
+          error: result.error,
+          retryable: "retryable" in result && result.retryable === true,
+        };
+      });
+      return queued ? { error: null, queued: true as const } : null;
+    };
 
     try {
-      const { data: canStartMessage, error: permissionError } = await supabase.rpc(
-        "can_start_social_message" as never,
-        {
-          p_sender_id: me,
-          p_receiver_id: receiverId,
-          p_conversation_id: conversationId,
-        } as never,
+      const permissionResult = await withChatSendTimeout((signal) =>
+        supabase.rpc(
+          "can_start_social_message" as never,
+          {
+            p_sender_id: me,
+            p_receiver_id: receiverId,
+            p_conversation_id: conversationId,
+          } as never,
+        ).abortSignal(signal),
       ) as unknown as { data: boolean | null; error: { message: string } | null };
+      const { data: canStartMessage, error: permissionError } = permissionResult;
       if (permissionError) {
+        const queued = deferTransientFailure(permissionError);
+        if (queued) return queued;
         rollbackOptimistic();
         return { error: permissionError.message };
       }
@@ -3009,13 +3044,23 @@ export function useThreadMessages(
         return { error: "This person only accepts messages from people they follow." };
       }
 
-      const { data: blockRow, error: blockError } = await supabase
-        .from("user_blocks" as never)
-        .select("blocker_id" as never)
-        .or(`and(blocker_id.eq.${me},blocked_id.eq.${receiverId}),and(blocker_id.eq.${receiverId},blocked_id.eq.${me})` as never)
-        .limit(1)
-        .maybeSingle();
+      const [blockResult, conversationResult] = await Promise.all([
+        supabase
+          .from("user_blocks" as never)
+          .select("blocker_id" as never)
+          .or(`and(blocker_id.eq.${me},blocked_id.eq.${receiverId}),and(blocker_id.eq.${receiverId},blocked_id.eq.${me})` as never)
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from("conversations" as never)
+          .select("auto_delete_setting" as never)
+          .eq("id" as never, conversationId)
+          .maybeSingle(),
+      ]);
+      const { data: blockRow, error: blockError } = blockResult;
       if (blockError) {
+        const queued = deferTransientFailure(blockError);
+        if (queued) return queued;
         rollbackOptimistic();
         return { error: blockError.message };
       }
@@ -3024,12 +3069,9 @@ export function useThreadMessages(
         return { error: "This conversation is blocked." };
       }
 
-      const conversationResult = await supabase
-        .from("conversations" as never)
-        .select("auto_delete_setting" as never)
-        .eq("id" as never, conversationId)
-        .maybeSingle();
       if (conversationResult.error || !conversationResult.data) {
+        const queued = deferTransientFailure(conversationResult.error);
+        if (queued) return queued;
         rollbackOptimistic();
         return { error: conversationResult.error?.message ?? "Could not read chat settings." };
       }
@@ -3065,27 +3107,57 @@ export function useThreadMessages(
           : prev);
       }
 
-      const { data, error: insertError } = await supabase.from("messages" as never).insert({
-        sender_id: me,
-        receiver_id: receiverId,
-        content: readyOptimistic.content,
-        media_url: readyOptimistic.media_url,
-        voice_note_url: readyOptimistic.voice_note_url,
-        metadata,
-        conversation_id: conversationId,
-        is_system_message: payload.isSystemMessage === true,
-        auto_delete_setting: autoDeleteMode,
-        auto_delete_mode: autoDeleteMode,
-        expires_at: expiresAt,
-        is_deleted: false,
-      } as never).select("id,created_at").maybeSingle();
+      const insertResult = await withChatSendTimeout((signal) =>
+        supabase.from("messages" as never).insert({
+          id: clientMessageId,
+          sender_id: me,
+          receiver_id: receiverId,
+          content: readyOptimistic.content,
+          media_url: readyOptimistic.media_url,
+          voice_note_url: readyOptimistic.voice_note_url,
+          metadata,
+          conversation_id: conversationId,
+          is_system_message: payload.isSystemMessage === true,
+          auto_delete_setting: autoDeleteMode,
+          auto_delete_mode: autoDeleteMode,
+          expires_at: expiresAt,
+          is_deleted: false,
+        } as never).abortSignal(signal).select("id,created_at,sender_id,receiver_id,conversation_id").maybeSingle(),
+      ) as unknown as {
+        data: { id: string; created_at?: string | null; sender_id?: string | null; receiver_id?: string | null; conversation_id?: string | null } | null;
+        error: { message: string; code?: string } | null;
+      };
+      let savedData = insertResult.data;
+      let insertError = insertResult.error;
+      if (insertError?.code === "23505") {
+        const duplicateResult = await supabase
+          .from("messages" as never)
+          .select("id,created_at,sender_id,receiver_id,conversation_id" as never)
+          .eq("id" as never, clientMessageId)
+          .maybeSingle();
+        const existing = duplicateResult.data as unknown as typeof savedData;
+        if (
+          !duplicateResult.error &&
+          existing?.id === clientMessageId &&
+          existing.sender_id === me &&
+          existing.receiver_id === receiverId &&
+          existing.conversation_id === conversationId
+        ) {
+          savedData = existing;
+          insertError = null;
+        } else if (duplicateResult.error) {
+          insertError = duplicateResult.error;
+        }
+      }
       if (insertError) {
+        const queued = deferTransientFailure(insertError);
+        if (queued) return queued;
         rollbackOptimistic();
         if (isCurrentThread()) setError(insertError.message);
         return { error: insertError.message };
       }
-      if (isCurrentThread() && data) {
-        const saved = data as { id: string; created_at?: string | null };
+      if (isCurrentThread() && savedData) {
+        const saved = savedData as { id: string; created_at?: string | null };
         merge([{
           ...readyOptimistic,
           id: saved.id,
@@ -3093,7 +3165,7 @@ export function useThreadMessages(
         } as unknown as PublicMessageRow]);
       }
       rollbackOptimistic();
-      const persistedMessageId = (data as { id?: string } | null)?.id;
+      const persistedMessageId = savedData?.id;
       if (persistedMessageId && payload.isSystemMessage !== true) {
         void requestChatMessagePush(persistedMessageId).catch(() => {
           // The message is already saved; notification delivery is best-effort.
@@ -3103,10 +3175,12 @@ export function useThreadMessages(
         surface: "social",
         text: payload.content,
         threadId: requestThreadId,
-        messageId: (data as PublicMessageRow | null)?.id ?? null,
+        messageId: persistedMessageId ?? null,
       });
       return { error: null };
     } catch (cause) {
+      const queued = deferTransientFailure(cause);
+      if (queued) return queued;
       rollbackOptimistic();
       const message = cause instanceof Error ? cause.message : "Could not send this message.";
       if (isCurrentThread()) setError(message);
