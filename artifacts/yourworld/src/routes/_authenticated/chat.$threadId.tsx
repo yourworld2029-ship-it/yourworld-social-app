@@ -48,7 +48,6 @@ import { useChatNames, setChatNameLocal } from "@/lib/chat-names";
 import { setAndroidActiveChatConversation } from "@/lib/call-push-native";
 import { useChatSettings } from "@/lib/chat-settings";
 import { setThreadCacheProtection } from "@/lib/chat-cache-security";
-import { chatWatermarkPattern } from "@/lib/chat-watermark";
 import {
   consumeSecretChatUnlock,
   hasSecretChatUnlock,
@@ -954,7 +953,7 @@ function NativeChatThreadPage() {
   const { profile: myProfile } = useMyProfile();
   const { moments, addMoment } = useMoments();
   const currentUserName = myProfile.display_name || myProfile.username || "YourWorld user";
-  const watermarkUsername = myProfile.username?.trim() || "user";
+  const watermarkUsername = myProfile.username?.trim().replace(/^@+/, "") || "user";
   const navigate = useNavigate();
   const router = useRouter();
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
@@ -4135,6 +4134,14 @@ function NativeChatThreadPage() {
                 )
               )}
             </span>
+            {protectChatEnabled && currentUserId ? (
+              <span
+                className="mt-0.5 max-w-full truncate px-1 text-[8px] leading-3 text-zinc-500/80"
+                title={`${currentUserName} · @${watermarkUsername}`}
+              >
+                {currentUserName} · @{watermarkUsername}
+              </span>
+            ) : null}
             </div>
           </div>
           )}
@@ -4156,18 +4163,6 @@ function NativeChatThreadPage() {
          ) : null}
           <div ref={messagesEndRef} />
         </div>
-        {protectChatEnabled && currentUserId ? (
-          <div
-            aria-hidden="true"
-            data-testid="chat-anti-leak-watermark"
-            className="pointer-events-none absolute inset-0 z-20"
-            style={{
-              backgroundImage: chatWatermarkPattern(watermarkUsername),
-              backgroundRepeat: "repeat",
-              backgroundSize: "260px 150px",
-            }}
-          />
-        ) : null}
       </div>
 
       {/* LONG-PRESS ACTION SHEET */}
