@@ -325,6 +325,11 @@ public class MainActivity extends BridgeActivity {
         webView.evaluateJavascript(
                 "(function() {"
                         + "var path = window.location.pathname.replace(/\\/$/, '') || '/';"
+                        + "if (path.indexOf('/chat/') === 0) {"
+                        + "window.history.replaceState(window.history.state, '', '/chat');"
+                        + "window.dispatchEvent(new PopStateEvent('popstate', {state: window.history.state}));"
+                        + "return 'home';"
+                        + "}"
                         + "if (window.history.length > 1) {"
                         + "window.history.back();"
                         + "return 'back';"

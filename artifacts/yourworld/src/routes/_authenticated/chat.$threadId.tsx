@@ -66,7 +66,6 @@ import {
   normalizeAutoDeleteSetting,
   vanishDelaySecondsFromMetadata,
 } from "@/lib/auto-delete";
-import { historyBackOr } from "@/lib/navigation";
 import { useAppLanguage, type AppLanguage } from "@/lib/app-language";
 import { translateComment } from "@/lib/translate-comment";
 import {
@@ -3385,7 +3384,7 @@ function NativeChatThreadPage() {
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <button
-            onClick={() => historyBackOr(() => void navigate({ to: "/chat" }))}
+            onClick={() => void navigate({ to: "/chat", replace: true })}
             aria-label="Back to Chat"
             className="grid h-9 w-8 shrink-0 place-items-center rounded-full text-zinc-300 hover:text-white"
           >
