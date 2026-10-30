@@ -20,3 +20,9 @@ A rollback can restore Gradle metadata to a lower version than the APKs already 
 **Why:** A fresh build must still be installable over the most recently distributed APK after a code rollback.
 
 **How to apply:** Before choosing the next version, compare Gradle metadata with the highest staged APK version and increment above both.
+
+Share the attachment download endpoint rather than the bare `/downloads/<filename>.apk` URL.
+
+**Why:** The static URL returned HTTP 200 with an empty Content-Type, but the user could not download it. The attachment endpoint supplies the Android APK MIME type and Content-Disposition.
+
+**How to apply:** Use `/download-apk` with a unique build query, then verify the public response's headers, APK version, and bytes against the staged file.
