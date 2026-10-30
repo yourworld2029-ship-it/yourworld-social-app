@@ -11,7 +11,7 @@ test("does not resolve protection until the real conversation ID and settings ar
   assert.equal(isChatProtectionDecisionReady("user-a", "user-b", "conversation-1", true), true);
 });
 
-test("Android protected chat stays black until its setting and FLAG_SECURE are ready", () => {
+test("Android message content stays hidden until its setting and FLAG_SECURE are ready", () => {
   assert.equal(shouldHideAndroidChatUntilSecure(true, false, false, false), true);
   assert.equal(shouldHideAndroidChatUntilSecure(true, true, true, false), true);
   assert.equal(shouldHideAndroidChatUntilSecure(true, true, true, true), false);

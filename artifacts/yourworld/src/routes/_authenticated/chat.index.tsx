@@ -1,4 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { ChatOpeningPending } from "@/components/yw/ChatOpeningShell";
 import { useState, useEffect, useRef } from "react";
 import { Search, SquarePen, MessageSquare, X, Check, Trash2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-store";
@@ -17,6 +18,9 @@ import { ProtectedCanvasText } from "@/components/yw/ProtectedCanvasContent";
 import { formatChatRelativeTime } from "@/lib/chat-time";
 
 export const Route = createFileRoute("/_authenticated/chat/")({
+  pendingComponent: ChatOpeningPending,
+  pendingMs: 0,
+  pendingMinMs: 0,
   component: ChatListPage,
 });
 

@@ -1,4 +1,5 @@
 import React from "react";
+import { StartupFeedSkeleton } from "@/components/yw/StartupFeedSkeleton";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FeedVideoShelfPreview } from "@/components/yw/FeedVideoShelfPreview";
@@ -131,6 +132,9 @@ const FeedTopBar = React.memo(function FeedTopBar({
 });
 
 export const Route = createFileRoute("/")({
+  pendingComponent: StartupFeedSkeleton,
+  pendingMs: 0,
+  pendingMinMs: 0,
   component: HomePage,
   head: () => ({
     meta: [

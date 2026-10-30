@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from "react";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
+import { ChatOpeningShell, ChatOpeningPending } from "@/components/yw/ChatOpeningShell";
 import { AppLauncher } from "@capacitor/app-launcher";
 import { Capacitor } from "@capacitor/core";
 import {
@@ -82,6 +83,9 @@ import {
 } from "@/lib/storage-upload";
 
 export const Route = createFileRoute("/_authenticated/chat/$threadId")({
+  pendingComponent: ChatOpeningPending,
+  pendingMs: 0,
+  pendingMinMs: 0,
   component: ChatThreadPage,
   errorComponent: ChatThreadErrorFallback,
 });
@@ -3351,8 +3355,7 @@ function NativeChatThreadPage() {
     }
   };
 
-  // On Android, fail closed while the shared conversation setting is unresolved.
-  // If enabled, keep the conversation black until FLAG_SECURE is applied natively.
+  // Fail closed for message content, not for the public header/loading shell.
   if (
     shouldHideAndroidChatUntilSecure(
       isNativeAndroid(),
@@ -3362,9 +3365,9 @@ function NativeChatThreadPage() {
     )
   ) {
     return (
-      <div
-        aria-hidden="true"
-        className="fixed inset-0 z-[10000] h-[100dvh] w-screen bg-black"
+      <ChatOpeningShell
+        name={peer.peerName || "Chat"}
+        onBack={() => void navigate({ to: "/chat", replace: true })}
       />
     );
   }

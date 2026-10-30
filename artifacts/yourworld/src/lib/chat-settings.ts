@@ -112,8 +112,8 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
 
     void (async () => {
       try {
-        const { data: auth } = await supabase.auth.getUser();
-        const me = auth?.user?.id ?? null;
+        const { data: auth } = await supabase.auth.getSession();
+        const me = auth.session?.user?.id ?? null;
         meRef.current = me;
         if (!alive) return;
         if (!me) {
@@ -121,7 +121,7 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
           setReady(true);
           return;
         }
-        const [preferenceResult, { data: blockedData }] = await Promise.all([
+        const [preferenceResult, { data: blockedData }, conversationResult] = await Promise.all([
           conversationId
             ? supabase
                 .from("conversation_preferences")
@@ -136,6 +136,15 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
             .eq("blocker_id" as never, me)
             .eq("blocked_id" as never, peerId)
             .maybeSingle(),
+          conversationId
+            ? supabase
+                .from("conversations" as never)
+                .select(
+                  "auto_delete_setting, protect_chat_enabled, protect_chat_enabled_by" as never,
+                )
+                .eq("id" as never, conversationId)
+                .maybeSingle()
+            : Promise.resolve({ data: null, error: null }),
         ]);
         if (!alive) return;
         if (preferenceResult.error) throw preferenceResult.error;
@@ -146,13 +155,6 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
           protect_chat_enabled_by?: string | null;
         } | null = null;
         if (conversationId) {
-          const conversationResult = await supabase
-            .from("conversations" as never)
-            .select(
-              "auto_delete_setting, protect_chat_enabled, protect_chat_enabled_by" as never,
-            )
-            .eq("id" as never, conversationId)
-            .maybeSingle();
           if (!conversationResult.error && conversationResult.data) {
             const conversation = conversationResult.data as {
               auto_delete_setting?: unknown;
