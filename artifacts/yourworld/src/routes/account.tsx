@@ -29,6 +29,7 @@ import { useAuth } from "@/lib/auth-store";
 import { supabase } from "@/integrations/supabase/client";
 import { deleteMyAccount } from "@/lib/account.functions";
 import { YwAvatar } from "@/components/yw/Avatar";
+import { ProfilePhotoCropper } from "@/components/yw/ProfilePhotoCropper";
 import { PasswordSecurityModal } from "@/components/yw/PasswordSecurityModal";
 import { TwoFactorSetupModal } from "@/components/yw/TwoFactorSetupModal";
 import {
@@ -93,6 +94,9 @@ function sessionFromRow(row: ActiveUserSession): Session {
   };
 }
 
+function normalizePhoneNumber(value: string) {
+  return value.trim().replace(/[().\s-]/g, "");
+}
 
 /* ══════════════════ SMALL HELPERS ══════════════════ */
 
@@ -721,6 +725,13 @@ function AccountPage() {
   const [bio, setBio] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [avatarCropFile, setAvatarCropFile] = useState<File | null>(null);
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [avatarPreviewUrl, setAvatarPreviewUrl] = useState<string | null>(null);
+  const [phoneVerification, setPhoneVerification] = useState<string | null>(null);
+  const [phoneOtp, setPhoneOtp] = useState("");
+  const [phoneOtpBusy, setPhoneOtpBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [twoFa, setTwoFa] = useState(false);
   const [saved, setSaved] = useState(false);
   const [sessionsOpen, setSessionsOpen] = useState(false);
@@ -728,6 +739,8 @@ function AccountPage() {
   const [twoFactorSetupOpen, setTwoFactorSetupOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const avatarPreviewRef = useRef<string | null>(null);
 
   useEffect(() => {
     setName(profile.display_name);
@@ -736,6 +749,13 @@ function AccountPage() {
     setEmail(user?.email ?? "");
     setPhone(user?.phone ?? "");
   }, [profile, user]);
+
+  useEffect(
+    () => () => {
+      if (avatarPreviewRef.current) URL.revokeObjectURL(avatarPreviewRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!user?.id) {
@@ -787,17 +807,116 @@ function AccountPage() {
   };
 
   const handleSave = async () => {
-    await save({
-      name,
-      username,
-      bio,
-      category: profile.category,
-      normalCategories: profile.normal_categories,
-      location: profile.location,
-      website: profile.website,
+    if (saving) return;
+    const nextEmail = email.trim().toLowerCase();
+    const currentEmail = user?.email?.trim().toLowerCase() ?? "";
+    const nextPhone = normalizePhoneNumber(phone);
+    const currentPhone = normalizePhoneNumber(user?.phone ?? "");
+    const emailChanged = nextEmail !== currentEmail;
+    const phoneChanged = nextPhone !== currentPhone;
+
+    if (!nextEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+      toast.error("Enter a valid email address");
+      return;
+    }
+    if (phoneChanged && !/^\+[1-9]\d{7,14}$/.test(nextPhone)) {
+      toast.error("Enter a phone number with country code, such as +919876543210.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await save({
+        name,
+        username,
+        bio,
+        category: profile.category,
+        normalCategories: profile.normal_categories,
+        location: profile.location,
+        website: profile.website,
+        avatarFile: avatarFile ?? undefined,
+      });
+
+      if (emailChanged || phoneChanged) {
+        const { error } = await supabase.auth.updateUser({
+          ...(emailChanged ? { email: nextEmail } : {}),
+          ...(phoneChanged ? { phone: nextPhone } : {}),
+        });
+        if (error) throw new Error(error.message);
+        if (emailChanged) setEmail(nextEmail);
+        if (phoneChanged) {
+          setPhone(nextPhone);
+          setPhoneOtp("");
+          setPhoneVerification(nextPhone);
+        }
+        toast.success(
+          emailChanged && phoneChanged
+            ? "Confirm the email link and enter the SMS code to finish updating your contact details."
+            : emailChanged
+              ? "Check your new email and confirm the change."
+              : "A verification code was sent to your new phone number.",
+        );
+      } else {
+        toast.success("Account details saved");
+      }
+
+      setAvatarFile(null);
+      setAvatarPreviewUrl(null);
+      if (avatarPreviewRef.current) {
+        URL.revokeObjectURL(avatarPreviewRef.current);
+        avatarPreviewRef.current = null;
+      }
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save account details");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleVerifyPhone = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!phoneVerification || phoneOtpBusy) return;
+    const token = phoneOtp.replace(/\D/g, "");
+    if (token.length !== 6) {
+      toast.error("Enter the 6-digit verification code");
+      return;
+    }
+
+    setPhoneOtpBusy(true);
+    const { error } = await supabase.auth.verifyOtp({
+      phone: phoneVerification,
+      token,
+      type: "phone_change",
     });
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    if (error) {
+      setPhoneOtpBusy(false);
+      toast.error("That verification code is invalid or expired");
+      return;
+    }
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    setPhoneOtpBusy(false);
+    if (userError || !userData.user?.phone) {
+      toast.error("The verified phone number could not be confirmed");
+      return;
+    }
+    setPhone(userData.user.phone);
+    setPhoneVerification(null);
+    setPhoneOtp("");
+    toast.success("Phone number updated");
+  };
+
+  const resendPhoneOtp = async () => {
+    if (!phoneVerification || phoneOtpBusy) return;
+    setPhoneOtpBusy(true);
+    const { error } = await supabase.auth.updateUser({ phone: phoneVerification });
+    setPhoneOtpBusy(false);
+    if (error) {
+      toast.error(error.message || "Could not resend the phone verification code");
+      return;
+    }
+    toast.success("A new verification code was sent");
   };
 
   const handleDeleteAccount = async () => {
@@ -835,15 +954,21 @@ function AccountPage() {
           Account Settings
         </h1>
         <button
+          type="button"
           onClick={handleSave}
+          disabled={saving}
           className={cn(
             "flex h-8 items-center gap-1.5 rounded-[10px] px-3.5 font-ui text-[13px] font-semibold transition-all duration-300 active:scale-95",
-            saved
+            saving
+              ? "bg-primary/60 text-primary-foreground"
+              : saved
               ? "bg-green-500/20 text-green-400"
               : "bg-primary text-primary-foreground",
           )}
         >
-          {saved ? (
+          {saving ? (
+            <><Loader2 className="h-3.5 w-3.5 animate-spin" />Saving</>
+          ) : saved ? (
             <><Check className="h-3.5 w-3.5" strokeWidth={2.5} />Saved</>
           ) : (
             "Save"
@@ -856,17 +981,36 @@ function AccountPage() {
         {/* ── avatar hero ── */}
         <div className="flex flex-col items-center pb-1 pt-2">
           <div className="relative">
-            {avatarSrc ? (
-              <img src={avatarSrc} alt="" className="h-20 w-20 rounded-full object-cover" />
+            {avatarPreviewUrl || avatarSrc ? (
+              <img src={avatarPreviewUrl || avatarSrc || ""} alt="" className="h-20 w-20 rounded-full object-cover" />
             ) : (
               <YwAvatar user={avatarUser} size={80} />
             )}
             <button
+              type="button"
               aria-label="Change photo"
+              onClick={() => avatarInputRef.current?.click()}
+              disabled={saving}
               className="absolute -bottom-1 -right-1 grid h-7 w-7 place-items-center rounded-full bg-primary shadow-[0_2px_8px_oklch(0_0_0/0.5)] ring-2 ring-background transition-transform duration-200 active:scale-90"
             >
               <Camera className="h-3.5 w-3.5 text-primary-foreground" strokeWidth={2} />
             </button>
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                if (!file.type.startsWith("image/")) {
+                  toast.error("Choose an image for your profile photo");
+                  return;
+                }
+                setAvatarCropFile(file);
+              }}
+            />
           </div>
           <p className="mt-3 font-ui text-[15px] font-semibold text-foreground">{name}</p>
           <p className="font-ui text-[13px] text-muted-foreground">@{username}</p>
@@ -942,6 +1086,64 @@ function AccountPage() {
         onOpenChange={setTwoFactorSetupOpen}
         onEnabled={() => setTwoFa(true)}
       />
+
+      <ProfilePhotoCropper
+        open={Boolean(avatarCropFile)}
+        file={avatarCropFile}
+        onOpenChange={(open) => {
+          if (!open) setAvatarCropFile(null);
+        }}
+        onComplete={({ file, previewUrl }) => {
+          if (avatarPreviewRef.current) URL.revokeObjectURL(avatarPreviewRef.current);
+          avatarPreviewRef.current = previewUrl;
+          setAvatarPreviewUrl(previewUrl);
+          setAvatarFile(file);
+          setAvatarCropFile(null);
+        }}
+      />
+
+      <Dialog
+        open={Boolean(phoneVerification)}
+        onOpenChange={(open) => {
+          if (!phoneOtpBusy && !open) setPhoneVerification(null);
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-none rounded-[22px] border-border bg-card sm:max-w-md">
+          <DialogTitle className="font-ui text-[18px]">Verify phone number</DialogTitle>
+          <p className="break-words font-ui text-[14px] leading-relaxed text-muted-foreground">
+            Enter the 6-digit code sent to <span className="break-all text-foreground">{phoneVerification}</span>.
+          </p>
+          <form onSubmit={(event) => void handleVerifyPhone(event)} className="space-y-3">
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={phoneOtp}
+              onChange={(event) => setPhoneOtp(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              placeholder="000000"
+              aria-label="6-digit phone verification code"
+              required
+              className="h-12 w-full rounded-[13px] border border-border bg-background px-3 text-center font-mono text-xl tracking-[0.4em] text-foreground"
+            />
+            <button
+              type="submit"
+              disabled={phoneOtpBusy || phoneOtp.length !== 6}
+              className="w-full rounded-[13px] bg-primary py-3 font-ui text-sm font-semibold text-primary-foreground disabled:opacity-50"
+            >
+              {phoneOtpBusy ? "Verifying…" : "Verify phone"}
+            </button>
+          </form>
+          <button
+            type="button"
+            onClick={() => void resendPhoneOtp()}
+            disabled={phoneOtpBusy}
+            className="w-full font-ui text-[13px] font-semibold text-primary disabled:opacity-50"
+          >
+            Resend code
+          </button>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={deleteOpen}

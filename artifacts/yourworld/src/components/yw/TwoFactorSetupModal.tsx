@@ -112,12 +112,12 @@ export function TwoFactorSetupModal({
 
   return (
     <Dialog open={open} onOpenChange={(value) => !busy && onOpenChange(value)}>
-      <DialogContent className="mx-auto max-w-[calc(100%-2rem)] overflow-hidden rounded-[26px] border border-white/10 bg-[color-mix(in_oklab,var(--card)_88%,#090b18)] p-0 text-foreground shadow-2xl backdrop-blur-3xl sm:max-w-md [&>button]:hidden">
+      <DialogContent className="w-[calc(100vw-2rem)] max-h-[calc(100dvh-2rem)] max-w-none overflow-x-hidden overflow-y-auto rounded-[26px] border border-white/10 bg-[color-mix(in_oklab,var(--card)_88%,#090b18)] p-0 text-foreground shadow-2xl backdrop-blur-3xl sm:max-w-md [&>button]:hidden">
         <DialogTitle className="sr-only">Enable two-factor authentication</DialogTitle>
         <DialogDescription className="sr-only">
           Confirm your email before enabling two-factor authentication.
         </DialogDescription>
-        <div className="relative p-6">
+        <div className="relative p-5 sm:p-6">
           <button
             type="button"
             onClick={() => onOpenChange(false)}
@@ -127,24 +127,24 @@ export function TwoFactorSetupModal({
           >
             <span className="text-lg leading-none">×</span>
           </button>
-          <div className="mb-5 flex items-start gap-3 pr-8">
+          <div className="mb-5 flex min-w-0 items-start gap-3 pr-8">
             <span className="grid h-12 w-12 shrink-0 place-items-center rounded-[16px] bg-green-500/15 text-green-300">
               <ShieldCheck className="h-6 w-6" strokeWidth={1.7} />
             </span>
-            <div>
+            <div className="min-w-0 flex-1">
               <h2 className="font-ui text-[18px] font-semibold">Enable 2FA</h2>
-              <p className="mt-1 font-ui text-[12px] leading-relaxed text-muted-foreground">
-                A 6-digit OTP will be required whenever signing in from a new device.
+              <p className="mt-1 break-words font-ui text-[12px] leading-relaxed text-muted-foreground">
+                A 6-digit code will be required when signing in.
               </p>
             </div>
           </div>
 
           {step === "confirm" ? (
             <div className="space-y-4">
-              <div className="flex items-center gap-3 rounded-[14px] border border-white/10 bg-white/[0.04] p-3.5">
+              <div className="flex min-w-0 items-start gap-3 rounded-[14px] border border-white/10 bg-white/[0.04] p-3.5">
                 <Mail className="h-4 w-4 shrink-0 text-pink-300" />
-                <p className="min-w-0 truncate font-ui text-[13px] text-muted-foreground">
-                  A test code will be sent to <span className="text-foreground">{email}</span>
+                <p className="min-w-0 flex-1 whitespace-normal break-words font-ui text-[13px] leading-relaxed text-muted-foreground">
+                  A verification code will be sent to <span className="break-all text-foreground">{email}</span>
                 </p>
               </div>
               <Button
@@ -154,7 +154,7 @@ export function TwoFactorSetupModal({
                 className="h-11 w-full rounded-[13px] bg-gradient-to-r from-pink-500 to-purple-600 font-ui text-sm font-semibold"
               >
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                {busy ? "Sending code…" : "Send test OTP"}
+                {busy ? "Sending code…" : "Send verification code"}
               </Button>
             </div>
           ) : (
