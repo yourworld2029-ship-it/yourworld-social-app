@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { fitImageToScreen, imageHeaderDimensions } from "./screen-image-sizing";
+import {
+  canCachePublicScreenImage,
+  screenImageBlobCache,
+} from "./screen-image-cache";
 
 // A single decoder job bounds peak memory while a new feed window appears.
 let decodeQueue: Promise<unknown> = Promise.resolve();
@@ -16,11 +20,16 @@ export function screenImageBounds() {
   };
 }
 
-async function resizeImage(source: string, signal: AbortSignal): Promise<Blob> {
+async function fetchImage(source: string, signal: AbortSignal): Promise<Blob> {
   signal.throwIfAborted();
   const response = await fetch(source, { signal });
   if (!response.ok) throw new Error(`Thumbnail fetch failed (${response.status})`);
   const blob = await response.blob();
+  signal.throwIfAborted();
+  return blob;
+}
+
+async function resizeImageBlob(blob: Blob, signal: AbortSignal): Promise<Blob> {
   signal.throwIfAborted();
   const bounds = screenImageBounds();
   const dimensions = imageHeaderDimensions(await blob.slice(0, 128 * 1024).arrayBuffer());
@@ -75,12 +84,23 @@ export function useScreenImage(source: string | null | undefined, eager = false)
     if (!source || !visible || source.startsWith("data:image/svg")) return;
     const controller = new AbortController();
     let objectUrl: string | null = null;
-    void serializeDecode(async () => {
-      const blob = await resizeImage(source, controller.signal);
+    const cacheable = canCachePublicScreenImage(source);
+    void (async () => {
+      const cachedBlob = cacheable ? screenImageBlobCache.get(source) : null;
+      const blob = cachedBlob ?? await (async () => {
+        // Fetch concurrently, then serialize just the heavyweight decode/encode
+        // stage so scrolling cannot fan out full-resolution bitmap allocations.
+        const original = await fetchImage(source, controller.signal);
+        const resized = await serializeDecode(() =>
+          resizeImageBlob(original, controller.signal),
+        );
+        if (cacheable) screenImageBlobCache.set(source, resized);
+        return resized;
+      })();
       if (controller.signal.aborted) return;
       objectUrl = URL.createObjectURL(blob);
       setResult({ key: source, url: objectUrl, error: false, signal: controller.signal });
-    }).catch((error: unknown) => {
+    })().catch((error: unknown) => {
       if (!controller.signal.aborted) {
         console.warn("[Thumbnail] Unable to prepare screen-sized image", error);
         setResult({ key: source, url: null, error: true, signal: controller.signal });

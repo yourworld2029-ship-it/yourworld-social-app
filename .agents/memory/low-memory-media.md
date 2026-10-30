@@ -15,6 +15,12 @@ Screen-sized image object URLs and canvas buffers are temporary display resource
 
 **How to apply:** keep display-buffer lifetimes separate from persistent file/cache ownership. Preserve protected Reel canvas rendering; optimize frame scheduling and buffer dimensions rather than bypassing that protection.
 
+App-level image reuse may cache only clearly public thumbnails in a small byte-bounded RAM LRU; never cache signed/private media there. Let HTTP cache headers govern persistence.
+
+**Why:** public thumbnails benefit from instant revisits, while signed media may be user-scoped and larger persistent caches compete with video playback and offline downloads on low-RAM phones.
+
+**How to apply:** use conservative device-memory caps, exclude tokenized URLs, and do not add speculative multi-video stream buffers.
+
 Do not claim steady 60 FPS or crash-free low-end behavior from a successful web build or browser simulation.
 
 **Why:** actual Android decoder limits, thermal throttling, GPU behavior, and 4G conditions require physical-device profiling.

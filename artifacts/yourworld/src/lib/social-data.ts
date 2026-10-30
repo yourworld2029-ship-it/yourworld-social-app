@@ -427,6 +427,19 @@ export async function loadSocialPosts(
 
   const likeRows = (likes ?? []) as Array<{ post_id: string; user_id: string }>;
   const commentRows = (comments ?? []) as Array<{ post_id: string }>;
+  const likesByPost = new Map<string, number>();
+  const likedPostIds = new Set<string>();
+  const commentsByPost = new Map<string, number>();
+  for (const like of likeRows) {
+    likesByPost.set(like.post_id, (likesByPost.get(like.post_id) ?? 0) + 1);
+    if (uid && like.user_id === uid) likedPostIds.add(like.post_id);
+  }
+  for (const comment of commentRows) {
+    commentsByPost.set(
+      comment.post_id,
+      (commentsByPost.get(comment.post_id) ?? 0) + 1,
+    );
+  }
   const next: SocialPost[] = visiblePosts.map((p) => ({
     ...(normalizePostRow(p) as DbPost),
     views: Number(
@@ -439,14 +452,14 @@ export async function loadSocialPosts(
     likeCount:
       postKind(p) === "reel"
         ? Number(p.likes_count ?? 0)
-        : likeRows.filter((like) => like.post_id === p.id).length,
+        : likesByPost.get(p.id) ?? 0,
     commentCount:
       postKind(p) === "reel"
         ? Number(p.comments_count ?? 0)
-        : commentRows.filter((comment) => comment.post_id === p.id).length,
+        : commentsByPost.get(p.id) ?? 0,
     shareCount: postKind(p) === "reel" ? Number(p.shares_count ?? 0) : 0,
     repostCount: postKind(p) === "reel" ? Number(p.reposts_count ?? 0) : 0,
-    likedByMe: !!uid && likeRows.some((like) => like.post_id === p.id && like.user_id === uid),
+    likedByMe: likedPostIds.has(p.id),
   }));
 
   return {
@@ -848,7 +861,10 @@ export function useSocialPosts(
       pendingLikes.current.add(postId);
       muteUntil.current = Date.now() + 1500;
       const current = rows.find((row) => row.id === postId);
-      if (!current) return;
+      if (!current) {
+        pendingLikes.current.delete(postId);
+        return;
+      }
       const wasLiked = current.likedByMe;
       updateRows((row) =>
         row.id === postId
@@ -2462,7 +2478,7 @@ export function useThreadMessages(
       console.error("[social-chat] message fetch threw", cause);
       throw cause;
     }
-  }, [pair]);
+  }, [pair, threadId]);
   const load = useCallback(async (
     conversationIdOverride?: string | null,
     hideConsumedAfterView = false,
@@ -2954,18 +2970,6 @@ export function useThreadMessages(
       threadIdRef.current === requestThreadId &&
       messagesThreadIdRef.current === requestThreadId;
     const receiverId = pair.find((id) => id !== me)!;
-    const { data: canStartMessage, error: permissionError } = await supabase.rpc(
-      "can_start_social_message" as never,
-      {
-        p_sender_id: me,
-        p_receiver_id: receiverId,
-        p_conversation_id: conversationId,
-      } as never,
-    ) as unknown as { data: boolean | null; error: { message: string } | null };
-    if (permissionError) return { error: permissionError.message };
-    if (canStartMessage !== true) {
-      return { error: "This person only accepts messages from people they follow." };
-    }
     const expiringMedia = Boolean(payload.expiringMedia || payload.viewOnce);
     const initialSetting = payload.isSystemMessage
       ? "off"
@@ -3015,6 +3019,23 @@ export function useThreadMessages(
     };
 
     try {
+      const { data: canStartMessage, error: permissionError } = await supabase.rpc(
+        "can_start_social_message" as never,
+        {
+          p_sender_id: me,
+          p_receiver_id: receiverId,
+          p_conversation_id: conversationId,
+        } as never,
+      ) as unknown as { data: boolean | null; error: { message: string } | null };
+      if (permissionError) {
+        rollbackOptimistic();
+        return { error: permissionError.message };
+      }
+      if (canStartMessage !== true) {
+        rollbackOptimistic();
+        return { error: "This person only accepts messages from people they follow." };
+      }
+
       const { data: blockRow, error: blockError } = await supabase
         .from("user_blocks" as never)
         .select("blocker_id" as never)
@@ -3084,13 +3105,20 @@ export function useThreadMessages(
         auto_delete_mode: autoDeleteMode,
         expires_at: expiresAt,
         is_deleted: false,
-      } as never).select("*").maybeSingle();
+      } as never).select("id,created_at").maybeSingle();
       if (insertError) {
         rollbackOptimistic();
         if (isCurrentThread()) setError(insertError.message);
         return { error: insertError.message };
       }
-      if (isCurrentThread() && data) merge([data as unknown as PublicMessageRow]);
+      if (isCurrentThread() && data) {
+        const saved = data as { id: string; created_at?: string | null };
+        merge([{
+          ...readyOptimistic,
+          id: saved.id,
+          created_at: saved.created_at ?? readyOptimistic.created_at,
+        } as unknown as PublicMessageRow]);
+      }
       rollbackOptimistic();
       const persistedMessageId = (data as { id?: string } | null)?.id;
       if (persistedMessageId && payload.isSystemMessage !== true) {
@@ -3636,101 +3664,120 @@ export function usePostComments(postId: string | null) {
   const [me, setMe] = useState<string | null>(null);
   const [postOwnerId, setPostOwnerId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const loadRevisionRef = useRef(0);
 
   const load = useCallback(async () => {
-    if (!postId) {
-      setComments([]);
-      setLoading(false);
-      return;
-    }
-    const { data: sessionData } = await supabase.auth.getSession();
-    const uid = sessionData.session?.user.id ?? null;
-    setMe(uid);
+    const revision = ++loadRevisionRef.current;
+    const isCurrent = () => loadRevisionRef.current === revision;
+    try {
+      if (!postId) {
+        setComments([]);
+        setLoading(false);
+        return;
+      }
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!isCurrent()) return;
+      const uid = sessionData.session?.user.id ?? null;
+      setMe(uid);
 
-    const { data: postRow } = await supabase
-      .from("posts")
-      .select("user_id")
-      .eq("id", postId)
-      .maybeSingle();
-    setPostOwnerId(postRow?.user_id ?? null);
+      const { data: postRow } = await supabase
+        .from("posts")
+        .select("user_id")
+        .eq("id", postId)
+        .maybeSingle();
+      if (!isCurrent()) return;
+      setPostOwnerId(postRow?.user_id ?? null);
 
-    let { data: rows, error: commentsError } = await liveSocialTable(supabase, "comments")
-      .select("id,post_id,user_id,content,created_at,parent_comment_id,likes_count")
-      .eq("post_id", postId)
-      .order("created_at", { ascending: true });
-    if (missingColumn(commentsError)) {
-      const fallback = await liveSocialTable(supabase, "comments")
-        .select("id,post_id,user_id,content,created_at")
+      let { data: rows, error: commentsError } = await liveSocialTable(supabase, "comments")
+        .select("id,post_id,user_id,content,created_at,parent_comment_id,likes_count")
         .eq("post_id", postId)
         .order("created_at", { ascending: true });
-      rows = fallback.data as typeof rows;
-      commentsError = fallback.error;
-    }
-    if (commentsError) {
-      console.error("[usePostComments] unable to load comments", commentsError);
+      if (missingColumn(commentsError)) {
+        const fallback = await liveSocialTable(supabase, "comments")
+          .select("id,post_id,user_id,content,created_at")
+          .eq("post_id", postId)
+          .order("created_at", { ascending: true });
+        rows = fallback.data as typeof rows;
+        commentsError = fallback.error;
+      }
+      if (!isCurrent()) return;
+      if (commentsError) {
+        console.error("[usePostComments] unable to load comments", commentsError);
+        setComments([]);
+        setLoading(false);
+        return;
+      }
+
+      const commentRows = (rows ?? []) as Array<{
+        id: string;
+        user_id: string;
+        content: string;
+        created_at: string;
+        parent_comment_id?: string | null;
+        likes_count?: number | null;
+      }>;
+      if (!commentRows.length) {
+        setComments([]);
+        setLoading(false);
+        return;
+      }
+
+      const authorIds = [...new Set(commentRows.map((row) => row.user_id))];
+      const [{ data: profiles }, likesResult] = await Promise.all([
+        supabase.rpc("get_public_profiles", { ids: authorIds }),
+        liveCommentLikesTable(supabase)
+          .select("comment_id,user_id")
+          .in("comment_id", commentRows.map((row) => row.id)),
+      ]);
+      if (!isCurrent()) return;
+      const likeRows = (likesResult.data ?? []) as Array<{ comment_id: string; user_id: string }>;
+      if (likesResult.error) {
+        console.error("[usePostComments] unable to load comment likes", likesResult.error);
+      }
+      const profileById = new Map(
+        ((profiles ?? []) as DbProfile[]).map((p) => [p.id, p]),
+      );
+      const likesByComment = new Map<string, number>();
+      const likedCommentIds = new Set<string>();
+      for (const like of likeRows) {
+        likesByComment.set(like.comment_id, (likesByComment.get(like.comment_id) ?? 0) + 1);
+        if (uid && like.user_id === uid) likedCommentIds.add(like.comment_id);
+      }
+
+      const mapped: PostComment[] = commentRows.map((r) => {
+        const p = profileById.get(r.user_id);
+        return {
+          id: r.id,
+          userId: r.user_id,
+          username: p?.username ?? `user${r.user_id.slice(0, 4)}`,
+          displayName: p?.display_name ?? p?.username ?? "YourWorld user",
+          avatarUrl: p?.avatar_url ?? null,
+          body: r.content,
+          createdAt: r.created_at,
+          pinned: false,
+          pinnedAt: null,
+          parentCommentId: r.parent_comment_id ?? null,
+          likesCount: likesByComment.get(r.id) || Number(r.likes_count ?? 0),
+          likedByMe: likedCommentIds.has(r.id),
+        };
+      });
+
+      // Pinned comments always float to the top, oldest pin first.
+      mapped.sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        if (a.pinned && b.pinned) return (a.pinnedAt ?? "").localeCompare(b.pinnedAt ?? "");
+        return a.createdAt.localeCompare(b.createdAt);
+      });
+
+      if (!isCurrent()) return;
+      setComments(mapped);
+      setLoading(false);
+    } catch (error) {
+      if (!isCurrent()) return;
+      console.error("[usePostComments] comment load failed", error);
       setComments([]);
       setLoading(false);
-      return;
     }
-
-    const commentRows = (rows ?? []) as Array<{
-      id: string;
-      user_id: string;
-      content: string;
-      created_at: string;
-      parent_comment_id?: string | null;
-      likes_count?: number | null;
-    }>;
-    if (!commentRows.length) {
-      setComments([]);
-      setLoading(false);
-      return;
-    }
-
-    const authorIds = [...new Set(commentRows.map((row) => row.user_id))];
-    const [{ data: profiles }, likesResult] = await Promise.all([
-      supabase.rpc("get_public_profiles", { ids: authorIds }),
-      liveCommentLikesTable(supabase)
-        .select("comment_id,user_id")
-        .in("comment_id", commentRows.map((row) => row.id)),
-    ]);
-    const likeRows = (likesResult.data ?? []) as Array<{ comment_id: string; user_id: string }>;
-    if (likesResult.error) {
-      console.error("[usePostComments] unable to load comment likes", likesResult.error);
-    }
-    const profileById = new Map(
-      ((profiles ?? []) as DbProfile[]).map((p) => [p.id, p]),
-    );
-
-    const mapped: PostComment[] = commentRows.map((r) => {
-      const p = profileById.get(r.user_id);
-      return {
-        id: r.id,
-        userId: r.user_id,
-        username: p?.username ?? `user${r.user_id.slice(0, 4)}`,
-        displayName: p?.display_name ?? p?.username ?? "YourWorld user",
-        avatarUrl: p?.avatar_url ?? null,
-         body: r.content,
-        createdAt: r.created_at,
-        pinned: false,
-        pinnedAt: null,
-        parentCommentId: r.parent_comment_id ?? null,
-        likesCount:
-          likeRows.filter((like) => like.comment_id === r.id).length ||
-          Number(r.likes_count ?? 0),
-        likedByMe: !!uid && likeRows.some((like) => like.comment_id === r.id && like.user_id === uid),
-      };
-    });
-
-    // Pinned comments always float to the top, oldest pin first.
-    mapped.sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      if (a.pinned && b.pinned) return (a.pinnedAt ?? "").localeCompare(b.pinnedAt ?? "");
-      return a.createdAt.localeCompare(b.createdAt);
-    });
-
-    setComments(mapped);
-    setLoading(false);
   }, [postId]);
 
   useEffect(() => {
@@ -3759,6 +3806,7 @@ export function usePostComments(postId: string | null) {
       console.error("[usePostComments] realtime unavailable", err);
     }
     return () => {
+      loadRevisionRef.current += 1;
       const ch = channel;
       channel = null;
       if (ch) setTimeout(() => void supabase.removeChannel(ch), 0);
@@ -3788,9 +3836,15 @@ export function usePostComments(postId: string | null) {
           likedByMe: false,
         },
       ]);
-      const { error } = await createPostComment(postId, me, text, supabase, parentCommentId);
-      if (error) {
+      try {
+        const { error } = await createPostComment(postId, me, text, supabase, parentCommentId);
+        if (error) {
+          setComments((prev) => prev.filter((c) => c.id !== tempId));
+          return false;
+        }
+      } catch (error) {
         setComments((prev) => prev.filter((c) => c.id !== tempId));
+        console.error("[usePostComments] comment send failed", error);
         return false;
       }
       void load();
@@ -3821,12 +3875,22 @@ export function usePostComments(postId: string | null) {
             : comment,
         ),
       );
-      const result = wasLiked
-        ? await liveCommentLikesTable(supabase).delete().eq("comment_id", id).eq("user_id", me)
-        : await liveCommentLikesTable(supabase).upsert(
-            { comment_id: id, user_id: me },
-            { onConflict: "comment_id,user_id", ignoreDuplicates: true },
-          );
+      let result: { error: { message: string } | null };
+      try {
+        result = wasLiked
+          ? await liveCommentLikesTable(supabase).delete().eq("comment_id", id).eq("user_id", me)
+          : await liveCommentLikesTable(supabase).upsert(
+              { comment_id: id, user_id: me },
+              { onConflict: "comment_id,user_id", ignoreDuplicates: true },
+            );
+      } catch (error) {
+        console.error("[usePostComments] comment like failed", error);
+        result = {
+          error: {
+            message: error instanceof Error ? error.message : "Couldn't update comment like.",
+          },
+        };
+      }
       if (result.error) {
         setComments((prev) =>
           prev.map((comment) =>
@@ -3852,11 +3916,24 @@ export function usePostComments(postId: string | null) {
   /** Delete my own comment, or — as the post owner — any comment on my post. */
   const remove = useCallback(
     async (id: string) => {
-      const snapshot = comments;
+      const target = comments.find((comment) => comment.id === id);
+      if (!target) return true;
+      const originalIndex = comments.findIndex((comment) => comment.id === id);
       setComments((prev) => prev.filter((c) => c.id !== id));
-      const { error } = await deletePostComment(id);
-      if (error) setComments(snapshot);
-      return !error;
+      try {
+        const { error } = await deletePostComment(id);
+        if (error) throw new Error(error.message);
+        return true;
+      } catch (error) {
+        console.error("[usePostComments] comment delete failed", error);
+        setComments((prev) => {
+          if (prev.some((comment) => comment.id === id)) return prev;
+          const next = [...prev];
+          next.splice(Math.min(originalIndex, next.length), 0, target);
+          return next;
+        });
+        return false;
+      }
     },
     [comments],
   );

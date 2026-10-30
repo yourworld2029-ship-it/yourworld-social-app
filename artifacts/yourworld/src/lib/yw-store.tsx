@@ -126,22 +126,27 @@ export function YwStoreProvider({ children }: { children: ReactNode }) {
         revert(false);
         return;
       }
-      const me = meRef.current ?? (await supabase.auth.getUser()).data.user?.id ?? null;
-      meRef.current = me;
-      if (!me) {
+      try {
+        const me = meRef.current ?? (await supabase.auth.getUser()).data.user?.id ?? null;
+        meRef.current = me;
+        if (!me) {
+          revert(!on);
+          toast.error("Sign in to continue");
+          return;
+        }
+        const { error } = on
+          ? await interactionDb.from(table).upsert(
+              { post_id: postId, user_id: me },
+              { onConflict: "post_id,user_id", ignoreDuplicates: true },
+            )
+          : await (interactionDb.from(table).delete().eq("post_id", postId).eq("user_id", me) as unknown as Promise<MutationResult>);
+        if (error && !(on && error.code === "23505")) {
+          revert(!on);
+          toast.error(error.message);
+        }
+      } catch (error) {
         revert(!on);
-        toast.error("Sign in to continue");
-        return;
-      }
-      const { error } = on
-        ? await interactionDb.from(table).upsert(
-            { post_id: postId, user_id: me },
-            { onConflict: "post_id,user_id", ignoreDuplicates: true },
-          )
-        : await (interactionDb.from(table).delete().eq("post_id", postId).eq("user_id", me) as unknown as Promise<MutationResult>);
-      if (error && !(on && error.code === "23505")) {
-        revert(!on);
-        toast.error(error.message);
+        toast.error(error instanceof Error ? error.message : "Couldn't save this change");
       }
     },
     [],

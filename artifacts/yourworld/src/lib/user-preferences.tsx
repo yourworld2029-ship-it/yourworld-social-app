@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
 export type MessagePermission = "everyone" | "following";
@@ -226,6 +226,9 @@ export function useUserPreferences(userId?: string | null) {
   const [preferences, setPreferences] = useState(() => getUserPreferences(userId));
   const [loading, setLoading] = useState(Boolean(userId));
   const normalizedUserId = userId || "guest";
+  const preferenceRevisionRef = useRef(new Map<string, number>());
+  const confirmedPreferenceRef = useRef(new Map<string, unknown>());
+  const preferenceWriteQueueRef = useRef(new Map<string, Promise<void>>());
 
   useEffect(() => {
     let active = true;
@@ -248,7 +251,13 @@ export function useUserPreferences(userId?: string | null) {
     window.addEventListener("storage", onStorage);
 
     if (userId) {
+      let refreshInFlight: Promise<void> | null = null;
+      let lastRefreshAt = 0;
       const refreshRemote = async () => {
+        if (refreshInFlight) return refreshInFlight;
+        if (Date.now() - lastRefreshAt < 4_000) return;
+        lastRefreshAt = Date.now();
+        refreshInFlight = (async () => {
         try {
           const result = await callSettingsRpc<UserSettingsRow[]>("get_my_user_settings");
           if (result.error) throw new Error(result.error.message);
@@ -265,6 +274,12 @@ export function useUserPreferences(userId?: string | null) {
           console.error("[settings] Could not load account preferences", error);
         } finally {
           if (active) setLoading(false);
+        }
+        })();
+        try {
+          await refreshInFlight;
+        } finally {
+          refreshInFlight = null;
         }
       };
       const refreshWhenVisible = () => {
@@ -295,7 +310,8 @@ export function useUserPreferences(userId?: string | null) {
 
   const savePreference = useCallback(
     async <K extends UserPreferenceKey>(key: K, value: UserPreferences[K]): Promise<boolean> => {
-      const next = normalizeUserPreferences({ ...preferences, [key]: value });
+      const previous = getUserPreferences(userId);
+      const next = normalizeUserPreferences({ ...previous, [key]: value });
       const remotePatch: Record<string, unknown> = {};
       if (key === "whoCanMessage") remotePatch.who_can_message = value;
       if (key === "readReceipts") remotePatch.read_receipts_enabled = value;
@@ -304,23 +320,59 @@ export function useUserPreferences(userId?: string | null) {
         remotePatch.notification_preferences = value;
       }
 
+      setPreferences(saveUserPreferences(userId, next));
       if (userId && Object.keys(remotePatch).length) {
-        try {
+        const mutationKey = `${normalizedUserId}:${key}`;
+        const revision = (preferenceRevisionRef.current.get(mutationKey) ?? 0) + 1;
+        preferenceRevisionRef.current.set(mutationKey, revision);
+        if (!confirmedPreferenceRef.current.has(mutationKey)) {
+          confirmedPreferenceRef.current.set(mutationKey, previous[key]);
+        }
+        const previousWrite =
+          preferenceWriteQueueRef.current.get(mutationKey) ?? Promise.resolve();
+        const operation = previousWrite.catch(() => undefined).then(async () => {
           const result = await saveSettingsPatch(remotePatch);
           if (result.error) throw new Error(result.error.message);
           const row = firstSettingsRow(result.data);
-          setPreferences(saveUserPreferences(userId, row ? fromSettingsRow(row, next) : next));
+          const serverPreferences = row ? fromSettingsRow(row, next) : next;
+          const confirmedValue = serverPreferences[key];
+          confirmedPreferenceRef.current.set(mutationKey, confirmedValue);
+          if (preferenceRevisionRef.current.get(mutationKey) === revision) {
+            const latest = getUserPreferences(userId);
+            setPreferences(saveUserPreferences(userId, {
+              ...latest,
+              [key]: confirmedValue,
+            }));
+          }
+        });
+        const queueTail = operation.then(() => undefined, () => undefined);
+        preferenceWriteQueueRef.current.set(mutationKey, queueTail);
+        try {
+          await operation;
           return true;
         } catch (error) {
           console.error("[settings] Could not save account preference", error);
+          if (preferenceRevisionRef.current.get(mutationKey) === revision) {
+            const latest = getUserPreferences(userId);
+            const confirmedValue = confirmedPreferenceRef.current.has(mutationKey)
+              ? confirmedPreferenceRef.current.get(mutationKey)
+              : previous[key];
+            setPreferences(saveUserPreferences(userId, {
+              ...latest,
+              [key]: confirmedValue,
+            }));
+          }
           return false;
+        } finally {
+          if (preferenceWriteQueueRef.current.get(mutationKey) === queueTail) {
+            preferenceWriteQueueRef.current.delete(mutationKey);
+          }
         }
       }
 
-      setPreferences(saveUserPreferences(userId, next));
       return true;
     },
-    [preferences, userId],
+    [normalizedUserId, userId],
   );
 
   return { preferences, savePreference, loading };
