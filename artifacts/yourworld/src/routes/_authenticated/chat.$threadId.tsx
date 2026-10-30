@@ -127,6 +127,13 @@ type Message = {
   replyTo?: ReplyPreview;
 };
 
+const SOCIAL_USER_REPORT_REASONS = [
+  "Spam",
+  "Harassment",
+  "Inappropriate Content",
+  "Scams",
+] as const;
+
 type ReplyPreview = {
   id: string;
   author?: string;
@@ -2103,6 +2110,38 @@ function NativeChatThreadPage() {
   const muted = settings.muted;
   const blocked = settings.blocked;
   const [reported, setReported] = useState(false);
+  const [blockConfirmOpen, setBlockConfirmOpen] = useState(false);
+  const [blockSubmitting, setBlockSubmitting] = useState(false);
+  const [reportUserOpen, setReportUserOpen] = useState(false);
+  const [reportReason, setReportReason] = useState<(typeof SOCIAL_USER_REPORT_REASONS)[number] | "">("");
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setReported(false);
+    if (!currentUserId || !peer.peerId) return;
+
+    void (async () => {
+      const { data: existingReport, error: reportError } = await supabase
+        .from("user_reports")
+        .select("id")
+        .eq("reporter_id", currentUserId)
+        .eq("reported_user_id", peer.peerId)
+        .eq("surface", "social")
+        .is("reported_content_id", null)
+        .maybeSingle();
+      if (!active) return;
+      if (reportError) {
+        console.error("[chat] Could not load report status", reportError);
+      } else {
+        setReported(Boolean(existingReport));
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [currentUserId, peer.peerId]);
 
   const pushSystem = useCallback(async (text: string) => {
     if (currentUserId) {
@@ -2140,6 +2179,62 @@ function NativeChatThreadPage() {
     }
     toast.success(successMessage);
     return true;
+  };
+
+  const confirmBlockUser = async () => {
+    if (blockSubmitting) return;
+    if (!currentUserId || !peer.peerId) {
+      toast.error("Could not identify this user.");
+      return;
+    }
+
+    setBlockSubmitting(true);
+    try {
+      const saved = await updateSetting({ blocked: true }, "User blocked");
+      if (saved) setBlockConfirmOpen(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not block this user.");
+    } finally {
+      setBlockSubmitting(false);
+    }
+  };
+
+  const unblockUser = async () => {
+    if (!currentUserId || !peer.peerId) {
+      toast.error("Could not identify this user.");
+      return;
+    }
+    try {
+      const saved = await updateSetting({ blocked: false }, "User unblocked");
+      if (saved) await pushSystem(`${displayName} unblocked`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not unblock this user.");
+    }
+  };
+
+  const submitUserReport = async () => {
+    if (reportSubmitting) return;
+    if (!currentUserId || !peer.peerId || !reportReason) {
+      toast.error("Choose a reason before submitting the report.");
+      return;
+    }
+
+    setReportSubmitting(true);
+    try {
+      const error = await reportSocialUser(currentUserId, peer.peerId, threadId, reportReason);
+      if (error) {
+        toast.error(error);
+        return;
+      }
+      setReported(true);
+      setReportUserOpen(false);
+      setReportReason("");
+      toast.success("Report submitted. Our team will review it.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not submit the report.");
+    } finally {
+      setReportSubmitting(false);
+    }
   };
 
   const showChatActionNotice = (
@@ -3482,35 +3577,131 @@ function NativeChatThreadPage() {
                 setClearConfirmOpen(true);
                 setShowOptionsMenu(false);
               }} />
-              <MenuItem danger icon={<UserX size={16} className="text-red-400" />} label={blocked ? "Unblock User" : "Block User"} state={blocked} onClick={() => {
-                void (async () => {
-                  if (!currentUserId || !peer.peerId) return;
-                  const nextBlocked = !blocked;
-                  const saved = await updateSetting(
-                    { blocked: nextBlocked },
-                    nextBlocked ? "User blocked" : "User unblocked",
-                  );
-                  if (saved && !nextBlocked) await pushSystem(`${displayName} unblocked`);
-                })();
-                setShowOptionsMenu(false);
-              }} />
-              <MenuItem danger icon={<Flag size={16} className="text-red-400" />} label={reported ? "Reported" : "Report User"} state={reported} onClick={() => {
-                if (!reported) void (async () => {
-                  if (!currentUserId || !peer.peerId) return;
-                  const error = await reportSocialUser(currentUserId, peer.peerId, threadId);
-                  if (error) {
-                    toast.error(error);
+              <MenuItem
+                danger
+                icon={<UserX size={16} className="text-red-400" />}
+                label={blocked ? "Unblock User" : "Block User"}
+                onClick={() => {
+                  setShowOptionsMenu(false);
+                  if (blocked) void unblockUser();
+                  else setBlockConfirmOpen(true);
+                }}
+              />
+              <MenuItem
+                danger
+                icon={<Flag size={16} className="text-red-400" />}
+                label={reported ? "Reported" : "Report User"}
+                onClick={() => {
+                  setShowOptionsMenu(false);
+                  if (reported) {
+                    toast.info("You have already reported this user.");
                     return;
                   }
-                  setReported(true);
-                  toast.success("Report submitted. Our team will review it.");
-                })();
-                setShowOptionsMenu(false);
-              }} />
+                  setReportReason("");
+                  setReportUserOpen(true);
+                }}
+              />
             </div>
           </>
         )}
       </div>
+
+      {blockConfirmOpen && (
+        <div
+          className="fixed inset-0 z-[150] grid place-items-center bg-black/75 px-5"
+          onClick={() => !blockSubmitting && setBlockConfirmOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="block-user-title"
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900 p-5 shadow-2xl"
+          >
+            <h2 id="block-user-title" className="text-base font-bold text-white">
+              Are you sure you want to block this user?
+            </h2>
+            <div className="mt-5 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setBlockConfirmOpen(false)}
+                disabled={blockSubmitting}
+                className="flex-1 rounded-xl border border-zinc-700 px-4 py-2.5 text-sm font-semibold text-zinc-200 disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void confirmBlockUser()}
+                disabled={blockSubmitting}
+                className="flex-1 rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {blockSubmitting ? "Blocking…" : "Block"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {reportUserOpen && (
+        <div
+          className="fixed inset-0 z-[150] grid place-items-center bg-black/75 px-5"
+          onClick={() => !reportSubmitting && setReportUserOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="report-user-title"
+            onClick={(event) => event.stopPropagation()}
+            className="max-h-[85dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-900 p-4 shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <h2 id="report-user-title" className="text-base font-bold text-white">
+                Report User
+              </h2>
+              <button
+                type="button"
+                aria-label="Close report dialog"
+                onClick={() => setReportUserOpen(false)}
+                disabled={reportSubmitting}
+                className="rounded-full p-2 text-zinc-400 hover:bg-zinc-800 disabled:opacity-50"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div role="radiogroup" aria-label="Report reason" className="space-y-2">
+              {SOCIAL_USER_REPORT_REASONS.map((reason) => {
+                const selected = reportReason === reason;
+                return (
+                  <button
+                    key={reason}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setReportReason(reason)}
+                    className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-3 text-left text-sm ${
+                      selected
+                        ? "border-purple-500 bg-purple-500/10 text-white"
+                        : "border-zinc-800 bg-zinc-950/60 text-zinc-200"
+                    }`}
+                  >
+                    <span>{reason}</span>
+                    {selected && <Check size={16} className="text-purple-300" />}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => void submitUserReport()}
+              disabled={reportSubmitting || !reportReason}
+              className="mt-4 w-full rounded-xl bg-purple-600 px-4 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {reportSubmitting ? "Submitting…" : "Submit"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {autoDeleteOpen && (
         <div className="fixed inset-0 z-[130] grid place-items-center bg-black/70 px-6" onClick={() => setAutoDeleteOpen(false)}>

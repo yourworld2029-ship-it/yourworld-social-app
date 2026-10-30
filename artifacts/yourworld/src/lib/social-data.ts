@@ -1363,7 +1363,12 @@ export async function setUserBlock(blockerId: string, blockedId: string, blocked
   return result.error?.message ?? null;
 }
 
-export async function reportSocialUser(reporterId: string, reportedUserId: string, threadId: string) {
+export async function reportSocialUser(
+  reporterId: string,
+  reportedUserId: string,
+  threadId: string,
+  reason: string,
+) {
   const { data: existing, error: lookupError } = await supabase
     .from("user_reports")
     .select("id")
@@ -1383,7 +1388,7 @@ export async function reportSocialUser(reporterId: string, reportedUserId: strin
     reported_user_id: reportedUserId,
     surface: "social",
     thread_id: threadId,
-    reason: "User report",
+    reason,
   });
   return result.error?.message ?? null;
 }
