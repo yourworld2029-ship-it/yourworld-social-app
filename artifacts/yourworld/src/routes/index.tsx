@@ -19,6 +19,7 @@ import { setVideoQueue } from "@/lib/video-queue";
 import { Search, Heart, Plus } from "lucide-react";
 import { useMoments } from "@/lib/moment-context";
 import { useAlertsCount } from "@/lib/alerts-count";
+import { useNotifications } from "@/lib/notifications-store";
 import { useAuth } from "@/lib/auth-store";
 import { useActiveLiveStreams } from "@/lib/live-data";
 import ywLogo from "@/assets/yw-logo.png";
@@ -83,8 +84,10 @@ function isVerticalLongVideo(video: LongVideo) {
 
 const FeedTopBar = React.memo(function FeedTopBar({
   alertCount,
+  onOpenNotifications,
 }: {
   alertCount: number;
+  onOpenNotifications: () => void;
 }) {
   return (
     <header
@@ -111,6 +114,7 @@ const FeedTopBar = React.memo(function FeedTopBar({
         </Link>
         <Link
           to="/notifications"
+          onClick={onOpenNotifications}
           aria-label={alertCount > 0 ? `Notifications, ${alertCount} unread` : "Notifications"}
           className="relative grid size-10 place-items-center rounded-full text-neutral-200 transition-colors hover:bg-neutral-900"
         >
@@ -410,6 +414,7 @@ function HomePage() {
   const { user } = useAuth();
   const { streams: liveStreams } = useActiveLiveStreams();
   const { count: alertCount } = useAlertsCount();
+  const { markAllRead } = useNotifications();
   const prepareContinuePlayback = React.useCallback(
     (item: ContinueWatchingItem) => {
       void queryClient.prefetchQuery(
@@ -738,7 +743,7 @@ function HomePage() {
         event.currentTarget.style.transform = "translate3d(0, 0, 0)";
       }}
     >
-      <FeedTopBar alertCount={alertCount} />
+      <FeedTopBar alertCount={alertCount} onOpenNotifications={markAllRead} />
       <ContinueWatchingShelf
         items={visibleContinueWatchingItems}
         onPrepare={prepareContinuePlayback}

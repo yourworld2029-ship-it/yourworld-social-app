@@ -1,6 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
-import { markAlertsSeen } from "@/lib/alerts-count";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   Check,
@@ -73,15 +72,17 @@ function getActivityGroup(timestamp: number, now = new Date()): ActivityGroup {
 }
 
 function NotificationsPage() {
-  useEffect(() => {
-    markAlertsSeen();
-  }, []);
-
   const {
     items: allItems,
     markRead,
+    markAllRead,
   } =
     useNotifications();
+  const markOpenedNotificationsRead = useRef(markAllRead);
+  markOpenedNotificationsRead.current = markAllRead;
+  useEffect(() => {
+    markOpenedNotificationsRead.current();
+  }, []);
   const { following, toggleFollow } = useYw();
   const { moments, addMoment } = useMoments();
   const [filter, setFilter] = useState<NotificationFilter>("all");

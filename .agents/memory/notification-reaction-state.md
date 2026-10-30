@@ -10,3 +10,9 @@ Notification comment rows should receive the current user's liked state as part 
 **Why:** The user wants every visible notification filter to show its matching live activity, and reported a visible delay where comment actions first showed “Like” then changed to “Liked.”
 
 **How to apply:** Keep filter mappings aligned with notification kinds and live data sources. Resolve `comment_likes` for displayed comment IDs during hydration, attach the state to each item, and refresh on follow and comment-like Realtime changes.
+
+Opening Notifications must clear the heart badge immediately and persist viewed status per account. A notification being viewed must not mark the underlying chat message as read or change read receipts.
+
+**Why:** The feed mixes stored notification rows with activity derived from likes, comments, follows, and messages. Updating only stored rows leaves derived activity unread; changing source message read flags would alter unrelated chat behavior.
+
+**How to apply:** Use one shared read state for the badge and feed, preserve the opening-time cutoff for late-arriving fetch responses, and keep genuinely newer activity unread. Keep notification viewing separate from chat read/view-once tracking.

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -24,6 +25,15 @@ import { STORAGE_BUCKETS } from "@/lib/storage-upload";
 import { resolveMediaUrl } from "@/lib/social-data";
 import { useAuth } from "@/lib/auth-store";
 import { useUserPreferences, type NotificationSettings } from "@/lib/user-preferences";
+import {
+  NOTIFICATION_SEEN_METADATA_KEY,
+  markNotificationStateSeen,
+  notificationIsRead,
+  readNotificationState,
+  syncNotificationReadState,
+  writeNotificationState,
+  type NotificationReadState,
+} from "@/lib/notification-read-state";
 const liveDb = supabase as unknown as {
   from: (table: "likes" | "comments" | "posts" | "messages" | "moments" | "follows") => ReturnType<typeof supabase.from>;
 };
@@ -85,6 +95,8 @@ export type KindMeta = {
   /** tailwind-safe token classes only */
   tint: string;
 };
+
+type NotificationEvent = Omit<NotificationItem, "read"> & { serverRead?: boolean };
 
 export const NOTIFICATION_KINDS: KindMeta[] = [
   { id: "like", label: "Likes", emoji: "", icon: Heart, tint: "text-rose-400" },
@@ -172,7 +184,7 @@ function normalizeNotificationKind(value: string): NotificationKind {
 }
 
 /** Builds the whole notification feed from real database activity. */
-async function fetchEvents(): Promise<Omit<NotificationItem, "read">[]> {
+async function fetchEvents(): Promise<NotificationEvent[]> {
   const { data: auth } = await supabase.auth.getUser();
   const me = auth.user?.id;
   if (!me) return [];
@@ -608,7 +620,7 @@ async function fetchEvents(): Promise<Omit<NotificationItem, "read">[]> {
     }
   }
 
-  const out: Omit<NotificationItem, "read">[] = [];
+  const out: NotificationEvent[] = [];
 
   const likesByPost = new Map<string, typeof rows.likes>();
   for (const row of rows.likes) {
@@ -765,6 +777,7 @@ async function fetchEvents(): Promise<Omit<NotificationItem, "read">[]> {
             : undefined;
     out.push({
       id: `notification-${r.id}`,
+      serverRead: r.read === true,
       kind,
       title:
         isMomentMention
@@ -840,9 +853,44 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     savePreference,
     loading: preferencesLoading,
   } = useUserPreferences(user?.id);
-  const [events, setEvents] = useState<Omit<NotificationItem, "read">[]>([]);
+  const [events, setEvents] = useState<NotificationEvent[]>([]);
+  const [eventsOwner, setEventsOwner] = useState(user?.id ?? "");
   const [live, setLive] = useState(true);
-  const [readIds, setReadIds] = useState<string[]>([]);
+  const [readState, setReadState] = useState<NotificationReadState>(() =>
+    readNotificationState(user?.id ?? "", user?.user_metadata?.[NOTIFICATION_SEEN_METADATA_KEY]),
+  );
+  const userId = user?.id ?? "";
+  const currentUserId = useRef(userId);
+  currentUserId.current = userId;
+  const syncQueue = useRef<Promise<void>>(Promise.resolve());
+  const loadGeneration = useRef(0);
+  const effectiveReadState = useMemo(() => {
+    const stored = readNotificationState(userId, user?.user_metadata?.[NOTIFICATION_SEEN_METADATA_KEY]);
+    if (readState.userId !== userId) return stored;
+    return {
+      ...readState,
+      seenAt: Math.max(stored.seenAt, readState.seenAt),
+    };
+  }, [readState, userId, user?.user_metadata?.[NOTIFICATION_SEEN_METADATA_KEY]]);
+  const currentReadState = useRef(effectiveReadState);
+  currentReadState.current = effectiveReadState;
+  const commitReadState = useCallback((next: NotificationReadState) => {
+    writeNotificationState(next);
+    if (currentUserId.current === next.userId) {
+      currentReadState.current = next;
+      setReadState(next);
+    }
+  }, []);
+  const latestReadState = useCallback((owner: string) => {
+    const stored = readNotificationState(owner);
+    const current = currentReadState.current;
+    if (current.userId !== owner) return stored;
+    return {
+      ...current,
+      seenAt: Math.max(stored.seenAt, current.seenAt),
+      pending: stored.pending || current.pending,
+    };
+  }, []);
   const [removedIds, setRemovedIds] = useState<string[]>([]);
   const prefs = useMemo(
     () => preferencesForNotifications(preferences.notificationPreferences),
@@ -850,13 +898,99 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   );
 
   const load = useCallback(async () => {
+    const generation = ++loadGeneration.current;
+    const owner = currentUserId.current;
     try {
-      setEvents(await fetchEvents());
+      const next = await fetchEvents();
+      if (generation === loadGeneration.current && owner === currentUserId.current) {
+        setEvents(next);
+        setEventsOwner(owner);
+      }
     } catch (error) {
       console.error("Unable to load notifications", error);
-      setEvents([]);
     }
   }, []);
+
+  const syncPendingReads = useCallback(() => {
+    if (!userId) return;
+    syncQueue.current = syncQueue.current.catch(() => undefined).then(async () => {
+      if (currentUserId.current !== userId) return;
+      const pending = latestReadState(userId);
+      if (!pending.pending) return;
+      const syncedAt = await syncNotificationReadState(pending, {
+        getIdentity: async () => {
+          const { data, error } = await supabase.auth.getUser();
+          if (error) throw error;
+          return {
+            id: data.user?.id ?? "",
+            seenAt: data.user?.user_metadata?.[NOTIFICATION_SEEN_METADATA_KEY],
+          };
+        },
+        markRowsRead: async (owner, cutoff) => {
+          const { error } = await supabase.from("notifications")
+            .update({ read: true })
+            .eq("recipient_id", owner)
+            .eq("read", false)
+            .lte("created_at", new Date(cutoff).toISOString());
+          if (error) throw error;
+        },
+        saveSeenAt: async (owner, cutoff) => {
+          const { data } = await supabase.auth.getSession();
+          if (data.session?.user.id !== owner) throw new Error("Notification account changed.");
+          const { error } = await supabase.auth.updateUser({
+            data: { [NOTIFICATION_SEEN_METADATA_KEY]: new Date(cutoff).toISOString() },
+          });
+          if (error) throw error;
+        },
+      });
+      const latest = latestReadState(userId);
+      const next = {
+        ...latest,
+        seenAt: Math.max(latest.seenAt, syncedAt),
+        pending: latest.seenAt > syncedAt,
+      };
+      commitReadState(next);
+    }).catch((error) => {
+      console.error("Unable to sync notification read state; retrying when online.", error);
+    });
+  }, [userId, latestReadState, commitReadState]);
+
+  const markAllRead = useCallback(() => {
+    if (!userId) return;
+    const next = markNotificationStateSeen(
+      latestReadState(userId),
+      Date.now(),
+    );
+    commitReadState(next);
+    syncPendingReads();
+  }, [userId, syncPendingReads, latestReadState, commitReadState]);
+
+  const markRead = useCallback((id: string) => {
+    if (!userId) return;
+    const previous = latestReadState(userId);
+    const next = { ...previous, readIds: [...new Set([id, ...previous.readIds])].slice(0, 1000) };
+    commitReadState(next);
+    if (id.startsWith("notification-")) {
+      void (async () => {
+        try {
+          const { error } = await supabase.from("notifications").update({ read: true })
+            .eq("recipient_id", userId).eq("id", id.slice("notification-".length));
+          if (error) throw error;
+        } catch (error) {
+          console.error("Unable to save notification read status.", error);
+        }
+      })();
+    }
+  }, [userId, latestReadState, commitReadState]);
+
+  useEffect(() => {
+    setEvents([]);
+    setRemovedIds([]);
+    setReadState(readNotificationState(userId, user?.user_metadata?.[NOTIFICATION_SEEN_METADATA_KEY]));
+    syncPendingReads();
+    window.addEventListener("online", syncPendingReads);
+    return () => window.removeEventListener("online", syncPendingReads);
+  }, [userId, syncPendingReads]);
 
   useEffect(() => {
     void load();
@@ -930,14 +1064,13 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   }, [preferences.notificationPreferences, savePreference]);
 
   const value = useMemo<Ctx>(() => {
-    const read = new Set(readIds);
     const removed = new Set(removedIds);
-    const visible = preferencesLoading
+    const visible = !userId || eventsOwner !== userId || preferencesLoading
       ? []
       : events
           .filter((i) => !removed.has(i.id))
           .filter((i) => i.alwaysShow || prefs[i.kind])
-          .map((i) => ({ ...i, read: read.has(i.id) }));
+          .map((i) => ({ ...i, read: notificationIsRead(i, effectiveReadState) }));
 
     const unreadByKind = Object.fromEntries(
       NOTIFICATION_KINDS.map((k) => [k.id, visible.filter((i) => i.kind === k.id && !i.read).length]),
@@ -951,12 +1084,12 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       live,
       setLive,
       setPref,
-      markRead: (id) => setReadIds((p) => (p.includes(id) ? p : [id, ...p])),
-      markAllRead: () => setReadIds((p) => [...new Set([...events.map((e) => e.id), ...p])]),
+      markRead,
+      markAllRead,
       remove: (id) => setRemovedIds((p) => (p.includes(id) ? p : [id, ...p])),
       clearAll: () => setRemovedIds((p) => [...new Set([...events.map((e) => e.id), ...p])]),
     };
-  }, [events, prefs, live, setPref, readIds, removedIds, preferencesLoading]);
+  }, [events, eventsOwner, userId, prefs, live, setPref, effectiveReadState, removedIds, preferencesLoading, markRead, markAllRead]);
 
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>;
 }
