@@ -19,7 +19,7 @@ Security readiness must gate private message content, not replace the entire cha
 
 **Why:** Optimizing route authentication and fonts did not remove the user's reported blank chat: the Android privacy gate deliberately rendered black while awaiting shared settings. Bypassing that gate would leak protected messages.
 
-**How to apply:** Retain the exact protection/lock readiness predicates. Do not mount messages or private controls in the pending shell. Keep route-pending fallbacks explicit so lazy loading cannot replace the startup skeleton or chat shell with an empty outlet.
+**How to apply:** Resolve the shared capture-protection row and participant Secret Lock settings together; neither can be skipped. Do not make message visibility wait for unrelated block-state reads. Protected Android chats still wait for FLAG_SECURE before mounting messages. Keep route-pending fallbacks explicit so lazy loading cannot replace the startup skeleton or chat shell with an empty outlet.
 
 The native splash must hand off to a committed WebView frame, not a completed document download. Keep a bounded watchdog for a broken renderer.
 

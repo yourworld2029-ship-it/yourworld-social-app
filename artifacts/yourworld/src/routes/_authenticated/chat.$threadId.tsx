@@ -1928,17 +1928,21 @@ function NativeChatThreadPage() {
     setAutoDeleteSetting,
     ready: chatSettingsReady,
     readyScopeKey: chatSettingsReadyScopeKey,
-  } = useChatSettings(peer.peerId, conversationId);
+    protectionReady: chatProtectionReady,
+    protectionEnabled: chatProtectionEnabled,
+  } = useChatSettings(peer.peerId, conversationId, currentUserId);
   const chatSettingsScopeKey = JSON.stringify([peer.peerId, conversationId]);
   const chatSettingsResolvedForThread =
     chatSettingsReady && chatSettingsReadyScopeKey === chatSettingsScopeKey;
+  const protectionResolvedForThread =
+    chatProtectionReady && Boolean(conversationId);
   const protectChatEnabled =
-    chatSettingsResolvedForThread && settings.protectChatEnabled;
+    protectionResolvedForThread && chatProtectionEnabled;
   const chatProtectionDecisionReady = isChatProtectionDecisionReady(
     currentUserId,
     peer.peerId,
     conversationId,
-    chatSettingsResolvedForThread,
+    protectionResolvedForThread,
   );
   const chatSecurityScopeKey = JSON.stringify([currentUserId, threadId, conversationId]);
   const chatScreenSecurityReady = useAndroidChatSecureFlag(

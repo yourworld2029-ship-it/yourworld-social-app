@@ -60,8 +60,16 @@ type PreferenceRow = {
   is_muted?: boolean;
 };
 
-export function useChatSettings(peerId: string | null, conversationId: string | null = null) {
+export function useChatSettings(
+  peerId: string | null,
+  conversationId: string | null = null,
+  currentUserId: string | null = null,
+) {
   const [settings, setSettings] = useState<ChatSettings>(DEFAULTS);
+  const [protectionDecision, setProtectionDecision] = useState<{
+    scopeKey: string;
+    enabled: boolean;
+  } | null>(null);
   const [ready, setReady] = useState(false);
   const [readyScopeKey, setReadyScopeKey] = useState<string | null>(null);
   const [retryAttempt, setRetryAttempt] = useState(0);
@@ -69,6 +77,7 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
   const meRef = useRef<string | null>(null);
   const settingsChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const scopeKey = JSON.stringify([peerId, conversationId]);
+  const protectionScopeKey = JSON.stringify([currentUserId, peerId, conversationId]);
 
   useEffect(() => {
     let alive = true;
@@ -92,6 +101,10 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
           protect_chat_enabled?: boolean;
           protect_chat_enabled_by?: string | null;
         };
+        setProtectionDecision({
+          scopeKey: protectionScopeKey,
+          enabled: row.protect_chat_enabled === true,
+        });
         setSettings((current) => ({
           ...current,
           protectChatEnabled: row.protect_chat_enabled === true,
@@ -103,6 +116,7 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
     };
     setReady(false);
     setReadyScopeKey(null);
+    setProtectionDecision(null);
     setSettings(DEFAULTS);
     if (!peerId) {
       setReadyScopeKey(scopeKey);
@@ -112,8 +126,10 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
 
     void (async () => {
       try {
-        const { data: auth } = await supabase.auth.getSession();
-        const me = auth.session?.user?.id ?? null;
+        const me =
+          currentUserId ??
+          (await supabase.auth.getSession()).data.session?.user.id ??
+          null;
         meRef.current = me;
         if (!alive) return;
         if (!me) {
@@ -121,59 +137,58 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
           setReady(true);
           return;
         }
-        const [preferenceResult, { data: blockedData }, conversationResult] = await Promise.all([
-          conversationId
-            ? supabase
-                .from("conversation_preferences")
-                .select("*")
-                .eq("conversation_id", conversationId)
-                .eq("user_id", me)
-                .maybeSingle()
-            : Promise.resolve({ data: null, error: null }),
-          supabase
-            .from("user_blocks" as never)
-            .select("blocked_id" as never)
-            .eq("blocker_id" as never, me)
-            .eq("blocked_id" as never, peerId)
-            .maybeSingle(),
-          conversationId
-            ? supabase
-                .from("conversations" as never)
-                .select(
-                  "auto_delete_setting, protect_chat_enabled, protect_chat_enabled_by" as never,
-                )
-                .eq("id" as never, conversationId)
-                .maybeSingle()
-            : Promise.resolve({ data: null, error: null }),
+        const conversationPromise = conversationId
+          ? supabase
+              .from("conversations" as never)
+              .select(
+                "auto_delete_setting, protect_chat_enabled, protect_chat_enabled_by" as never,
+              )
+              .eq("id" as never, conversationId)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null });
+        const blockedPromise = supabase
+          .from("user_blocks" as never)
+          .select("blocked_id" as never)
+          .eq("blocker_id" as never, me)
+          .eq("blocked_id" as never, peerId)
+          .maybeSingle();
+        const preferencePromise = conversationId
+          ? supabase
+              .from("conversation_preferences")
+              .select("*")
+              .eq("conversation_id", conversationId)
+              .eq("user_id", me)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null });
+        const [conversationResult, preferenceResult] = await Promise.all([
+          conversationPromise,
+          preferencePromise,
         ]);
         if (!alive) return;
         if (preferenceResult.error) throw preferenceResult.error;
-        const preference = preferenceResult.data as PreferenceRow | null;
         let conversationSetting: AutoDeleteSetting | null = null;
         let conversationProtection: {
+          auto_delete_setting?: unknown;
           protect_chat_enabled?: boolean;
           protect_chat_enabled_by?: string | null;
         } | null = null;
         if (conversationId) {
-          if (!conversationResult.error && conversationResult.data) {
-            const conversation = conversationResult.data as {
-              auto_delete_setting?: unknown;
-              protect_chat_enabled?: boolean;
-              protect_chat_enabled_by?: string | null;
-            };
-            conversationSetting = normalizeChatAutoDeleteSetting(
-              conversation.auto_delete_setting,
-            );
-            conversationProtection = conversation;
-          } else {
+          if (conversationResult.error || !conversationResult.data) {
             throw conversationResult.error ?? new Error("Shared chat protection state is missing.");
           }
+          conversationProtection = conversationResult.data as {
+            auto_delete_setting?: unknown;
+            protect_chat_enabled?: boolean;
+            protect_chat_enabled_by?: string | null;
+          };
+          conversationSetting = normalizeChatAutoDeleteSetting(
+            conversationProtection.auto_delete_setting,
+          );
         }
-        if (!alive) return;
-        // A second participant may have no private preference row and the
-        // conversation may have auto-delete turned off. Still hydrate the
-        // shared protection flag or only the participant who enabled it will
-        // apply FLAG_SECURE on their device.
+        const preference = preferenceResult.data as PreferenceRow | null;
+        // These two reads determine whether message content can be shown:
+        // shared capture protection and participant-specific Secret Lock.
+        // Start both together; do not include the independent block lookup.
         if (
           shouldHydrateChatSettings({
             participantPreference: preference,
@@ -207,11 +222,24 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
             protectChatEnabledBy:
               conversationProtection?.protect_chat_enabled_by ?? DEFAULTS.protectChatEnabledBy,
             muted: preference?.is_muted ?? DEFAULTS.muted,
-            blocked: Boolean(blockedData),
+            blocked: DEFAULTS.blocked,
           });
-        } else {
-          setSettings((current) => ({ ...current, blocked: Boolean(blockedData) }));
         }
+        if (conversationId && conversationProtection) {
+          setProtectionDecision({
+            scopeKey: protectionScopeKey,
+            enabled: conversationProtection.protect_chat_enabled === true,
+          });
+        }
+        const blockedResult = await blockedPromise;
+        if (!alive) return;
+        if (blockedResult.error) {
+          console.warn("[chat-settings] block state lookup failed", blockedResult.error);
+        }
+        setSettings((current) => ({
+          ...current,
+          blocked: Boolean(blockedResult.data),
+        }));
         const channelName = conversationId
           ? `conversation-settings-${conversationId}`
           : `chat-settings-${[me, peerId].sort().join("_")}`;
@@ -311,6 +339,10 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
                 protect_chat_enabled?: boolean;
                 protect_chat_enabled_by?: string | null;
               };
+              setProtectionDecision({
+                scopeKey: protectionScopeKey,
+                enabled: row.protect_chat_enabled === true,
+              });
               const mode = normalizeChatAutoDeleteSetting(row.auto_delete_setting);
               setSettings((current) => ({
                 ...current,
@@ -374,7 +406,7 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
         settingsChannelRef.current = null;
       }
     };
-  }, [peerId, conversationId, scopeKey, retryAttempt]);
+  }, [peerId, conversationId, currentUserId, scopeKey, retryAttempt]);
 
   /** Optimistic local update + persisted conversation-scoped upsert. */
   const patch = useCallback(
@@ -543,5 +575,14 @@ export function useChatSettings(peerId: string | null, conversationId: string | 
     return { error: null };
   }, [conversationId, peerId, settings.autoDeleteSetting]);
 
-  return { settings, ready, readyScopeKey, patch, setAutoDeleteSetting };
+  const protectionReady = protectionDecision?.scopeKey === protectionScopeKey;
+  return {
+    settings,
+    ready,
+    readyScopeKey,
+    protectionReady,
+    protectionEnabled: protectionReady && protectionDecision.enabled,
+    patch,
+    setAutoDeleteSetting,
+  };
 }
