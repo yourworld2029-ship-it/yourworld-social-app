@@ -27,6 +27,12 @@ The native splash must hand off to a committed WebView frame, not a completed do
 
 **How to apply:** Signal readiness from a committed startup shell and confirm compositor readiness before releasing the splash. Do not delay the readiness signal behind network work or require an animation frame while native pre-draw is blocked.
 
+Keep the home feed's loading surface visibly distinct from the black page background, and run independent feed metadata/visibility reads in parallel after the post IDs are known.
+
+**Why:** The launch recording showed the shell painting while the main feed stayed empty; sequential live-replay, author/interaction, and per-user suppression reads extended that gap. Persisting stale feed rows instead could briefly expose content that was deleted, made private, or suppressed.
+
+**How to apply:** Preserve the current live visibility and per-user suppression rules, but overlap their reads with profiles, likes, comments, and replay checks. Do not skip security filters or use an unvalidated persisted feed as a startup shortcut.
+
 Derive a DM participant's identity from its canonical thread key immediately; profile name/avatar requests must not gate security settings. Start the first-page message read and known-thread Vanish cleanup while conversation lookup is in flight, but do not release fetched rows until cleanup IDs have been filtered.
 
 **Why:** Waiting for profile details kept security settings and cached chats waiting despite the already available participant identity; serializing conversation lookup and Vanish cleanup added avoidable delay before chat history appeared.

@@ -22,6 +22,6 @@ test("startup route pending state retains the existing visible feed skeleton", (
   const html = renderToStaticMarkup(createElement(StartupFeedSkeleton));
   assert.match(html, /startup-feed-skeleton/);
   assert.match(html, /Loading YourWorld/);
-  assert.match(html, /bg-neutral-900/);
+  assert.match(html, /bg-neutral-800/);
   assert.match(html, /aria-busy="true"/);
 });

@@ -236,9 +236,9 @@ const HomeVideoFeed = React.memo(function HomeVideoFeed({
                 aria-busy="true"
                 data-testid="home-feed-skeleton"
               >
-                <div className="h-[56vh] min-h-64 max-h-[560px] animate-pulse rounded-xl bg-neutral-900" />
-                <div className="h-4 w-2/3 animate-pulse rounded bg-neutral-900" />
-                <div className="h-3 w-1/3 animate-pulse rounded bg-neutral-900" />
+                <div className="h-[56vh] min-h-64 max-h-[560px] animate-pulse rounded-xl bg-neutral-800" />
+                <div className="h-4 w-2/3 animate-pulse rounded bg-neutral-800" />
+                <div className="h-3 w-1/3 animate-pulse rounded bg-neutral-800" />
               </div>
             ) : null}
             {hydrated &&

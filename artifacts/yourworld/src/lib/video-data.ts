@@ -787,7 +787,10 @@ async function loadLongVideoPage(
   offset = 0,
   pageSize = VIDEO_PAGE_SIZE,
   onlyIds?: string[],
-  options: { includeLiveReplays?: boolean } = {},
+  options: {
+    includeLiveReplays?: boolean;
+    bypassFeedSuppression?: boolean;
+  } = {},
 ): Promise<LongVideoPage> {
   const { data: sessionData } = await supabase.auth.getSession();
   const uid = sessionData.session?.user.id ?? null;
@@ -831,18 +834,27 @@ async function loadLongVideoPage(
       .filter((post) =>
         isPublishedLongVideoRow(post as unknown as Record<string, unknown>),
       );
-    const visible = options.includeLiveReplays
-      ? published
-      : await excludeLiveReplayPosts(published);
-
-    if (visible.length) {
-      const ids = visible.map((post) => post.id);
-      const authorIds = [...new Set(visible.map((post) => post.user_id))];
-      const [{ data: profiles }, { data: likes }, { data: comments }] = await Promise.all([
-        supabase.rpc("get_public_profiles", { ids: authorIds }),
-        liveLikesTable().select("post_id,user_id").in("post_id", ids),
-        supabase.from("comments").select("post_id").in("post_id", ids),
-      ]);
+    if (published.length) {
+      const ids = published.map((post) => post.id);
+      const authorIds = [...new Set(published.map((post) => post.user_id))];
+      const [visible, profilesResult, likesResult, commentsResult, suppression] =
+        await Promise.all([
+          options.includeLiveReplays
+            ? Promise.resolve(published)
+            : excludeLiveReplayPosts(published),
+          supabase.rpc("get_public_profiles", { ids: authorIds }),
+          liveLikesTable().select("post_id,user_id").in("post_id", ids),
+          supabase.from("comments").select("post_id").in("post_id", ids),
+          options.bypassFeedSuppression
+            ? Promise.resolve({
+                hiddenPostIds: new Set<string>(),
+                suppressedCreatorIds: new Set<string>(),
+              })
+            : getLongVideoSuppression(uid, ids, authorIds),
+        ]);
+      const profiles = profilesResult.data;
+      const likes = likesResult.data;
+      const comments = commentsResult.data;
       const byId = new Map(((profiles ?? []) as DbProfile[]).map((profile) => [profile.id, profile]));
 
       videos.push(...visible.map((post) => {
@@ -938,7 +950,10 @@ async function loadLongVideoPage(
           seriesTitle: metadata.series_title ?? null,
           episodeNumber: metadata.episode_number ?? null,
         } satisfies LongVideo;
-      }));
+      }).filter((video) =>
+        !suppression.hiddenPostIds.has(video.id) &&
+        !suppression.suppressedCreatorIds.has(video.userId),
+      ));
     }
 
     nextOffset += scannedRowCount;
@@ -961,10 +976,9 @@ export async function loadLongVideosByIds(
   if (uniqueIds.length === 0) return [];
   const page = await loadLongVideoPage(0, uniqueIds.length, uniqueIds, {
     includeLiveReplays: options.includeLiveReplays ?? true,
+    bypassFeedSuppression: options.bypassFeedSuppression,
   });
-  const visibleVideos = options.bypassFeedSuppression
-    ? page.videos
-    : await filterSuppressedLongVideos(page.videos, page.currentUserId);
+  const visibleVideos = page.videos;
   const priority = new Map(uniqueIds.map((id, index) => [id, index]));
   return visibleVideos.sort(
     (left, right) => (priority.get(left.id) ?? Infinity) - (priority.get(right.id) ?? Infinity),
@@ -981,32 +995,50 @@ export async function loadSavedLongVideos(userId: string): Promise<LongVideo[]> 
   return loadLongVideosByIds((data ?? []).map((row) => row.post_id));
 }
 
-async function filterSuppressedLongVideos(
-  videos: LongVideo[],
+type LongVideoSuppression = {
+  hiddenPostIds: Set<string>;
+  suppressedCreatorIds: Set<string>;
+};
+
+async function getLongVideoSuppression(
   userId: string | null,
-): Promise<LongVideo[]> {
-  if (!userId || videos.length === 0) return videos;
-  const postIds = videos.map((video) => video.id);
+  postIds: string[],
+  creatorIds: string[],
+): Promise<LongVideoSuppression> {
+  const empty: LongVideoSuppression = {
+    hiddenPostIds: new Set<string>(),
+    suppressedCreatorIds: new Set<string>(),
+  };
+  if (!userId || postIds.length === 0 || creatorIds.length === 0) return empty;
+
   const [preferencesResult, mutedCreatorsResult, hiddenCreatorsResult] = await Promise.all([
     supabase
       .from("user_post_preferences")
       .select("post_id")
       .eq("user_id", userId)
       .in("post_id", postIds),
-    supabase.from("user_muted_creators").select("creator_id").eq("user_id", userId),
-    supabase.from("user_hidden_creators").select("creator_id").eq("user_id", userId),
+    supabase
+      .from("user_muted_creators")
+      .select("creator_id")
+      .eq("user_id", userId)
+      .in("creator_id", creatorIds),
+    supabase
+      .from("user_hidden_creators")
+      .select("creator_id")
+      .eq("user_id", userId)
+      .in("creator_id", creatorIds),
   ]);
   if (preferencesResult.error) throw preferencesResult.error;
   if (mutedCreatorsResult.error) throw mutedCreatorsResult.error;
   if (hiddenCreatorsResult.error) throw hiddenCreatorsResult.error;
-  const hiddenPostIds = new Set((preferencesResult.data ?? []).map((row) => row.post_id));
-  const suppressedCreatorIds = new Set([
-    ...(mutedCreatorsResult.data ?? []).map((row) => row.creator_id),
-    ...(hiddenCreatorsResult.data ?? []).map((row) => row.creator_id),
-  ]);
-  return videos.filter(
-    (video) => !hiddenPostIds.has(video.id) && !suppressedCreatorIds.has(video.userId),
-  );
+
+  return {
+    hiddenPostIds: new Set((preferencesResult.data ?? []).map((row) => row.post_id)),
+    suppressedCreatorIds: new Set([
+      ...(mutedCreatorsResult.data ?? []).map((row) => row.creator_id),
+      ...(hiddenCreatorsResult.data ?? []).map((row) => row.creator_id),
+    ]),
+  };
 }
 
 export function useLongVideos() {
@@ -1016,12 +1048,7 @@ export function useLongVideos() {
     queryKey,
     initialPageParam: 0,
     queryFn: async ({ pageParam }) => {
-      const page = await loadLongVideoPage(pageParam, VIDEO_PAGE_SIZE);
-      const visibleVideos = await filterSuppressedLongVideos(page.videos, page.currentUserId);
-      return {
-        ...page,
-        videos: visibleVideos.filter((video) => !isPostDeleted(video.id)),
-      };
+      return loadLongVideoPage(pageParam, VIDEO_PAGE_SIZE);
     },
     getNextPageParam: (lastPage) => lastPage.nextOffset ?? undefined,
   });
