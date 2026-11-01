@@ -1,9 +1,25 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChatOpeningShell } from "./ChatOpeningShell";
 import { StartupFeedSkeleton } from "./StartupFeedSkeleton";
+
+test("Android launch splash uses a branded surface and waits for the first WebView frame", () => {
+  const theme = readFileSync(
+    new URL("../../../android/app/src/main/res/values/styles.xml", import.meta.url),
+    "utf8",
+  );
+  const activity = readFileSync(
+    new URL("../../../android/app/src/main/java/com/yourworld/app/MainActivity.java", import.meta.url),
+    "utf8",
+  );
+  assert.match(theme, /windowSplashScreenBackground">#24102F</);
+  assert.doesNotMatch(theme, /windowSplashScreenBackground">#000000</);
+  assert.match(activity, /!firstWebFrameReady &&/);
+  assert.match(activity, /postVisualStateCallback/);
+});
 
 test("security-pending chat renders navigable public chrome, not a blank screen", () => {
   const html = renderToStaticMarkup(createElement(ChatOpeningShell, {

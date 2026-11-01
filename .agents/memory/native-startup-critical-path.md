@@ -27,6 +27,12 @@ The native splash must hand off to a committed WebView frame, not a completed do
 
 **How to apply:** Signal readiness from a committed startup shell and confirm compositor readiness before releasing the splash. Do not delay the readiness signal behind network work or require an animation frame while native pre-draw is blocked.
 
+Use the app's deep-purple brand surface for the brief native launch splash instead of pure black, while retaining the first-frame handoff.
+
+**Why:** The user identified the Android logo splash as a black page before the feed; releasing it before the WebView shell paints would expose a genuinely blank page.
+
+**How to apply:** Keep the change limited to the launch theme. Preserve the existing readiness callback and feed shell; do not change other screens or splash timing.
+
 Keep the home feed's loading surface visibly distinct from the black page background, and run independent feed metadata/visibility reads in parallel after the post IDs are known.
 
 **Why:** The launch recording showed the shell painting while the main feed stayed empty; sequential live-replay, author/interaction, and per-user suppression reads extended that gap. Persisting stale feed rows instead could briefly expose content that was deleted, made private, or suppressed.
