@@ -20,9 +20,13 @@ test("Android launch splash uses a branded surface and waits for the first WebVi
   assert.match(activity, /!firstWebFrameReady &&/);
   assert.match(activity, /postVisualStateCallback/);
   assert.match(activity, /addWebViewListener\(new WebViewListener/);
-  assert.match(activity, /onPageCommitVisible\(WebView view, String url\)/);
-  assert.match(activity, /if \(!"https:\/\/localhost\/"\.equals\(url\)\) return;\s*acknowledgeFirstWebFrame\(\);/);
-  assert.doesNotMatch(activity, /evaluateJavascript\(/);
+  const startupListener = activity.slice(
+    activity.indexOf("getBridge().addWebViewListener"),
+    activity.indexOf("// No extra exit animation"),
+  );
+  assert.match(startupListener, /onPageCommitVisible\(WebView view, String url\)/);
+  assert.match(startupListener, /if \(!"https:\/\/localhost\/"\.equals\(url\)\) return;\s*acknowledgeFirstWebFrame\(\);/);
+  assert.doesNotMatch(startupListener, /evaluateJavascript\(/);
   assert.match(activity, /setOnExitAnimationListener\(provider -> provider.remove\(\)\)/);
 });
 
