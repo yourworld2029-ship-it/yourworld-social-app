@@ -31,7 +31,13 @@ Use the app's deep-purple brand surface for the brief native launch splash inste
 
 **Why:** The user identified the Android logo splash as a black page before the feed; releasing it before the WebView shell paints would expose a genuinely blank page.
 
-**How to apply:** Keep the change limited to the launch theme. Preserve the existing readiness callback and feed shell; do not change other screens or splash timing.
+**How to apply:** Preserve the feed shell and first-frame safety check. A splash recolor alone did not resolve the user's delay; do not treat changing the background as fixing startup.
+
+Release the native splash from the visible prerendered local shell without requiring React hydration; retain the React readiness callback as a fallback.
+
+**Why:** The user still reported the startup gap after the splash recolor. Waiting for a React effect unnecessarily keeps the logo up while the already-bundled shell could be displayed.
+
+**How to apply:** Confirm the local shell exists and has layout, then use the WebView compositor callback before releasing the splash. Never release solely on download progress.
 
 Keep the home feed's loading surface visibly distinct from the black page background, and run independent feed metadata/visibility reads in parallel after the post IDs are known.
 

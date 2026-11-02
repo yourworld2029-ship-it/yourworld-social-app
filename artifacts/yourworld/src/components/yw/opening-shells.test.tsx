@@ -19,6 +19,11 @@ test("Android launch splash uses a branded surface and waits for the first WebVi
   assert.doesNotMatch(theme, /windowSplashScreenBackground">#000000</);
   assert.match(activity, /!firstWebFrameReady &&/);
   assert.match(activity, /postVisualStateCallback/);
+  assert.match(activity, /addWebViewListener\(new WebViewListener/);
+  assert.match(activity, /onPageCommitVisible\(WebView view, String url\)/);
+  assert.match(activity, /getBoundingClientRect\(\)\.height>0/);
+  assert.match(activity, /if \("true"\.equals\(result\)\) acknowledgeFirstWebFrame\(\)/);
+  assert.match(activity, /setOnExitAnimationListener\(provider -> provider.remove\(\)\)/);
 });
 
 test("security-pending chat renders navigable public chrome, not a blank screen", () => {

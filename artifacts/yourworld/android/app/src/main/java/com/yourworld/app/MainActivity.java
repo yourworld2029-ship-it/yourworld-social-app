@@ -24,6 +24,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.core.view.ViewCompat;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
     private volatile boolean firstWebFrameReady;
@@ -60,6 +61,24 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(VideoBrightnessPlugin.class);
         registerPlugin(LiveScreenOrientationPlugin.class);
         super.onCreate(savedInstanceState);
+        // The APK already contains a prerendered feed shell. Do not wait for
+        // React's module graph/hydration to release the native splash.
+        getBridge().addWebViewListener(new WebViewListener() {
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                if (!"https://localhost/".equals(url)) return;
+                view.evaluateJavascript(
+                    "(function(){var shell=document.querySelector('[data-testid=\"startup-feed-skeleton\"]');"
+                        + "return !!shell && shell.getBoundingClientRect().height>0"
+                        + " && getComputedStyle(shell).display!=='none';})()",
+                    result -> {
+                        if ("true".equals(result)) acknowledgeFirstWebFrame();
+                    }
+                );
+            }
+        });
+        // No extra exit animation between the committed shell and the app.
+        splashScreen.setOnExitAnimationListener(provider -> provider.remove());
 
         prepareForIncomingCall(getIntent());
         CallPushPlugin.captureNotificationAction(getIntent());
