@@ -3381,6 +3381,7 @@ function NativeChatThreadPage() {
     <div
       hidden={secretLock && !chatUnlocked}
       data-testid="chat-screen"
+      data-chat-fixed-surface
       className="fixed inset-0 z-50 flex h-[100dvh] max-h-[100dvh] w-screen flex-col overflow-hidden bg-black font-sans text-white"
     >
       <input type="file" ref={fileInputRef} accept="image/*,video/*" className="hidden" onChange={handleImageSelect} />

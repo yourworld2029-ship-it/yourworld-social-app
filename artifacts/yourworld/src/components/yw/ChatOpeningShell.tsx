@@ -13,6 +13,7 @@ export function ChatOpeningShell({
     <div
       className="fixed inset-0 z-50 flex h-[100dvh] max-h-[100dvh] w-screen flex-col overflow-hidden bg-black font-sans text-white"
       data-testid="chat-opening-shell"
+      data-chat-fixed-surface
       aria-busy="true"
     >
       <div className="chat-header sticky top-0 z-50 flex min-w-0 shrink-0 items-center gap-2 border-b border-zinc-800/80 bg-zinc-950 px-3 pb-3 pt-[max(env(safe-area-inset-top,0px),24px)]">

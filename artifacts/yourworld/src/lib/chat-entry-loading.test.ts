@@ -148,5 +148,7 @@ test("native splash waits for the committed WebView frame, not document progress
 
 test("conversation fixed surfaces cannot inherit a scrolled transformed containing block", () => {
   const root = readFileSync(new URL("../routes/__root.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
   assert.match(root, /style=\{isChatConversation\s*\?\s*\{\s*transform:\s*"none",\s*willChange:\s*"auto"\s*\}/);
+  assert.match(css, /html:has\(\[data-chat-fixed-surface\]\),\s*body:has\(\[data-chat-fixed-surface\]\),\s*#root:has\(\[data-chat-fixed-surface\]\)\s*\{\s*transform:\s*none !important;\s*will-change:\s*auto !important;/);
 });

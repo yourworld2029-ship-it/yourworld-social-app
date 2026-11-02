@@ -1486,6 +1486,15 @@ body,
   transform: translateZ(0);
 }
 
+/* A transformed html/body/#root becomes the containing block for fixed
+   descendants. That can move the chat surface offscreen after inbox scroll. */
+html:has([data-chat-fixed-surface]),
+body:has([data-chat-fixed-surface]),
+#root:has([data-chat-fixed-surface]) {
+  transform: none !important;
+  will-change: auto !important;
+}
+
 /* Capacitor already applies native status/cutout insets to the WebView. */
 html[data-yw-native-app="true"] .yw-app-scroll-container {
   padding-top: 0;

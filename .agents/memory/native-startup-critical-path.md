@@ -51,11 +51,11 @@ Derive a DM participant's identity from its canonical thread key immediately; pr
 
 **How to apply:** Retain owner/thread scoping, fresh protection checks, and Vanish cleanup before releasing fetched rows to the UI. Use the cached conversation ID only as a routing hint (or query by the authenticated participant pair when absent); preserve server authorization, filter server-returned deleted IDs, and reject stale generations after chat clear.
 
-Fixed conversation surfaces must not inherit a scrolling transformed containing block. Both `transform` and `will-change: transform` establish that block; disabling only the former is insufficient.
+Fixed conversation surfaces must not inherit a transformed containing block from any ancestor, including `html`, `body`, `#root`, or the app scroller. Both `transform` and `will-change: transform` establish that block; clearing only the app scroller is insufficient.
 
-**Why:** An isolated browser reproduction showed that retained scroll moves the entire fixed chat offscreen, leaving a black viewport even when the chat and its loading shell are already rendered. Network-only fixes cannot correct that geometry.
+**Why:** An isolated browser reproduction showed that retained scroll moves the entire fixed chat offscreen, leaving a black viewport even when the chat and its loading shell are already rendered. Clearing only the app scroller left transformed root ancestors in place, so the viewport bug persisted; network-only fixes cannot correct that geometry.
 
-**How to apply:** Neutralize container promotion only for conversations. Preserve other routes' rendering and the existing chat dimensions, colors, and controls.
+**How to apply:** Neutralize every transformed ancestor only while the conversation or its public loading shell is mounted. Preserve other routes' rendering and the existing chat dimensions, colors, and controls.
 
 An empty mounting/loading state is not an authoritative cached conversation.
 
