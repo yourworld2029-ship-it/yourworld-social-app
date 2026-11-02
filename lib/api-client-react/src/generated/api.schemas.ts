@@ -140,6 +140,17 @@ export interface CallPushResponse {
   suppressed: boolean;
 }
 
+export interface CallIceServer {
+  urls: string[];
+  username?: string;
+  credential?: string;
+}
+
+export interface CallIceServersResponse {
+  iceServers: CallIceServer[];
+  expiresAt: number;
+}
+
 export interface MessagePushInput {
   /** @pattern ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$ */
   messageId: string;

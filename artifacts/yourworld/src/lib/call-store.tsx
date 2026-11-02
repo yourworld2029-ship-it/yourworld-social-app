@@ -514,6 +514,90 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const [authId, setAuthId] = useState<string | null>(null);
   const me = authId;
   const isGuest = !authId;
+  const callIceServersRef = useRef<RTCIceServer[]>(CALL_ICE_SERVERS);
+  const callIceServersExpiresAtRef = useRef(0);
+  const callIceServersUserIdRef = useRef<string | null>(null);
+  const callIceServersRequestRef = useRef<Promise<RTCIceServer[]> | null>(null);
+  const ensureCallIceServers = useCallback(async (): Promise<RTCIceServer[]> => {
+    if (!authId) throw new Error("Sign in to start a call.");
+    if (callIceServersUserIdRef.current !== authId) {
+      callIceServersUserIdRef.current = authId;
+      callIceServersExpiresAtRef.current = 0;
+      callIceServersRef.current = CALL_ICE_SERVERS;
+      callIceServersRequestRef.current = null;
+    }
+    if (callIceServersExpiresAtRef.current > Date.now() + 120_000) {
+      return callIceServersRef.current;
+    }
+    if (callIceServersRequestRef.current) {
+      return callIceServersRequestRef.current;
+    }
+
+    const request = (async () => {
+      const { data, error } = await supabase.auth.getSession();
+      const accessToken = data.session?.access_token;
+      if (error || !accessToken) {
+        throw new Error("Your sign-in expired. Sign in again to place a call.");
+      }
+      const response = await fetch(mediaApiUrl("/api/calls/ice-servers"), {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const message = payload && typeof payload === "object" && "error" in payload &&
+          typeof payload.error === "string"
+          ? payload.error
+          : "Secure call relay is temporarily unavailable.";
+        throw new Error(message);
+      }
+      if (
+        !payload ||
+        typeof payload !== "object" ||
+        !("iceServers" in payload) ||
+        !Array.isArray(payload.iceServers)
+      ) {
+        throw new Error("Secure call relay returned an invalid configuration.");
+      }
+      const iceServers = payload.iceServers.filter((entry): entry is RTCIceServer => {
+        if (!entry || typeof entry !== "object" || !("urls" in entry)) return false;
+        const urls = entry.urls;
+        const validUrls = typeof urls === "string"
+          ? [urls]
+          : Array.isArray(urls) && urls.every((url) => typeof url === "string")
+            ? urls
+            : [];
+        return validUrls.length > 0 &&
+          validUrls.every((url) => /^(stun|turn|turns):/i.test(url));
+      });
+      if (!iceServers.some((server) => {
+        const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+        return urls.some((url) => /^(turn|turns):/i.test(url));
+      })) {
+        throw new Error("Secure call relay did not provide a TURN server.");
+      }
+      const expiresAt = "expiresAt" in payload && typeof payload.expiresAt === "number"
+        ? payload.expiresAt
+        : 0;
+      if (expiresAt <= Date.now() + 120_000) {
+        throw new Error("Secure call relay credentials have expired.");
+      }
+      if (callIceServersUserIdRef.current === authId) {
+        callIceServersRef.current = iceServers;
+        callIceServersExpiresAtRef.current = expiresAt;
+      }
+      return iceServers;
+    })();
+    callIceServersRequestRef.current = request;
+    try {
+      return await request;
+    } finally {
+      if (callIceServersRequestRef.current === request) {
+        callIceServersRequestRef.current = null;
+      }
+    }
+  }, [authId]);
   const [call, setCall] = useState<CallState | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [remoteVideoReady, setRemoteVideoReady] = useState(false);
@@ -775,6 +859,24 @@ export function CallProvider({ children }: { children: ReactNode }) {
     });
     return () => sub.subscription.unsubscribe();
   }, []);
+
+  // Fetch short-lived TURN credentials after login, ahead of the user's first
+  // call. The cached config is refreshed before expiry and never persisted.
+  useEffect(() => {
+    if (!authId) {
+      callIceServersUserIdRef.current = null;
+      callIceServersExpiresAtRef.current = 0;
+      callIceServersRef.current = CALL_ICE_SERVERS;
+      callIceServersRequestRef.current = null;
+      return;
+    }
+    void ensureCallIceServers().catch((error) => {
+      console.debug(
+        "[call] TURN credentials could not be preloaded",
+        error instanceof Error ? error.message : "unknown error",
+      );
+    });
+  }, [authId, ensureCallIceServers]);
 
   // Keep this installation registered with its native or browser push provider.
   useEffect(() => {
@@ -1149,10 +1251,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
   );
   logCallOutcomeRef.current = logCallOutcome;
   const createPeer = useCallback(
-    (stream: MediaStream) => {
+    (stream: MediaStream, iceServers: RTCIceServer[] = callIceServersRef.current) => {
       // Pre-gather ICE candidates so the call connects near-instantly.
       const pc = new RTCPeerConnection({
-        iceServers: CALL_ICE_SERVERS,
+        iceServers,
         iceCandidatePoolSize: 4,
       });
       pcRef.current = pc;
@@ -1346,6 +1448,23 @@ export function CallProvider({ children }: { children: ReactNode }) {
         ) {
           setIncomingVideoPaused(true);
           scheduleReconnect();
+        } else if (
+          pc.iceConnectionState === "checking" &&
+          !reconnectTimer.current
+        ) {
+          // ICE can remain in "checking" indefinitely when a candidate pair
+          // is blocked by carrier NAT. Restart negotiation instead of leaving
+          // an accepted call stuck on the connecting screen.
+          reconnectTimer.current = window.setTimeout(() => {
+            reconnectTimer.current = null;
+            if (
+              pcRef.current === pc &&
+              pc.connectionState !== "connected" &&
+              pc.iceConnectionState === "checking"
+            ) {
+              scheduleReconnect();
+            }
+          }, 8_000);
         }
       };
 
@@ -1833,6 +1952,16 @@ export function CallProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      let iceServers: RTCIceServer[];
+      try {
+        iceServers = await ensureCallIceServers();
+      } catch (error) {
+        toast.error(
+          `Call relay unavailable: ${error instanceof Error ? error.message : "please try again"}`,
+        );
+        return;
+      }
+
       try {
         setRemoteVideoReady(false);
         await getMedia(mode);
@@ -1856,7 +1985,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       let callId: string | null = null;
       try {
         const stream = localStream.current!;
-        const peer = createPeer(stream);
+        const peer = createPeer(stream, iceServers);
         const offer = await peer.createOffer({
           offerToReceiveAudio: true,
           offerToReceiveVideo: mode === "video",
@@ -1967,7 +2096,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         teardown();
       }
     },
-    [authId, me, getMedia, createPeer, openSignalChannel, signal, teardown, logCallOutcome, markSeen],
+    [authId, me, getMedia, ensureCallIceServers, createPeer, openSignalChannel, signal, teardown, logCallOutcome, markSeen],
 
   );
 
@@ -1993,6 +2122,15 @@ export function CallProvider({ children }: { children: ReactNode }) {
       teardown();
       return;
     }
+    let iceServers: RTCIceServer[];
+    try {
+      iceServers = await ensureCallIceServers();
+    } catch (error) {
+      toast.error(
+        `Call relay unavailable: ${error instanceof Error ? error.message : "please try again"}`,
+      );
+      return;
+    }
     if (ringTimer.current) {
       window.clearTimeout(ringTimer.current);
       ringTimer.current = null;
@@ -2015,7 +2153,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      createPeer(localStream.current!);
+      createPeer(localStream.current!, iceServers);
       await openSignalChannel(call.callId, call.mode, false);
       // The offer is already stored in signal_data. Marking the row accepted
       // lets the one-second poll know the receiver is ready to answer it.
@@ -2054,7 +2192,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         .eq("id", call.callId);
       teardown();
     }
-  }, [call, authId, getMedia, createPeer, openSignalChannel, signal, teardown]);
+  }, [call, authId, getMedia, ensureCallIceServers, createPeer, openSignalChannel, signal, teardown]);
 
   const retryCallMediaPermission = useCallback(async () => {
     const pending = pendingCallPermissionRetry.current;

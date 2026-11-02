@@ -7,6 +7,8 @@
  */
 
 export * from './apiError';
+export * from './callIceServer';
+export * from './callIceServersResponse';
 export * from './callPushInput';
 export * from './callPushInputAction';
 export * from './callPushRegistrationInput';

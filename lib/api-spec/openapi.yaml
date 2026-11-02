@@ -461,6 +461,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+  /calls/ice-servers:
+    post:
+      operationId: getCallIceServers
+      tags: [calls]
+      summary: Get short-lived authenticated WebRTC ICE server credentials
+      security:
+        - SupabaseBearer: []
+      responses:
+        "200":
+          description: Short-lived STUN and TURN server configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CallIceServersResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "502":
+          description: TURN credentials could not be generated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "503":
+          description: TURN relay is not configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
   /messages/push:
     post:
       operationId: sendMessagePush
@@ -733,6 +765,33 @@ components:
       required:
         - delivered
         - suppressed
+    CallIceServer:
+      type: object
+      additionalProperties: false
+      properties:
+        urls:
+          type: array
+          items:
+            type: string
+        username:
+          type: string
+        credential:
+          type: string
+      required:
+        - urls
+    CallIceServersResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        iceServers:
+          type: array
+          items:
+            $ref: "#/components/schemas/CallIceServer"
+        expiresAt:
+          type: number
+      required:
+        - iceServers
+        - expiresAt
     MessagePushInput:
       type: object
       additionalProperties: false
