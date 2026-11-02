@@ -122,16 +122,20 @@ test("chat entry starts the first page and known-thread cleanup before conversat
   );
   const earlyPage = chatRoute.indexOf("const earlyPage = prefetchChatEntry");
   const earlyCleanup = chatRoute.indexOf("const earlyCleanup", earlyPage);
-  const conversationLookup = chatRoute.indexOf(
-    "const conversation = await ensureThreadConversation",
+  const conversationResolution = chatRoute.indexOf(
+    "const conversation = entryConversationId",
     earlyPage,
   );
 
-  assert.ok(earlyPage >= 0 && earlyPage < conversationLookup);
-  assert.ok(earlyCleanup >= 0 && earlyCleanup < conversationLookup);
+  assert.ok(earlyPage >= 0 && earlyPage < conversationResolution);
+  assert.ok(earlyCleanup >= 0 && earlyCleanup < conversationResolution);
   assert.match(
-    chatRoute.slice(earlyPage, conversationLookup),
+    chatRoute.slice(earlyPage, conversationResolution),
     /queryRows\(undefined, entryConversationId\)/,
+  );
+  assert.match(
+    chatRoute.slice(conversationResolution, conversationResolution + 160),
+    /const conversation = entryConversationId\s*\?\s*\{\s*id: entryConversationId\s*\}\s*:\s*await ensureThreadConversation\(threadId, pair\)/,
   );
 });
 

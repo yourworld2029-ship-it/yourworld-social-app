@@ -2600,7 +2600,14 @@ export function useThreadMessages(
                 return null;
               })
             : null;
-          const conversation = await ensureThreadConversation(threadId, pair);
+          // The inbox primes this routing hint from a participant-scoped
+          // messages query. Reuse it on open instead of doing a second
+          // conversations lookup before releasing the already-started page
+          // read. RLS and the existing authenticated settings/cleanup calls
+          // remain the authorization boundary.
+          const conversation = entryConversationId
+            ? { id: entryConversationId }
+            : await ensureThreadConversation(threadId, pair);
           if (!alive || threadIdRef.current !== threadId) return;
           const id = conversation?.id ?? null;
           const hintKey = chatConversationHintKey(threadId, sessionUserId);
