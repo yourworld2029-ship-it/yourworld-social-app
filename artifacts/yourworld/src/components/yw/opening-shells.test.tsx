@@ -21,8 +21,8 @@ test("Android launch splash uses a branded surface and waits for the first WebVi
   assert.match(activity, /postVisualStateCallback/);
   assert.match(activity, /addWebViewListener\(new WebViewListener/);
   assert.match(activity, /onPageCommitVisible\(WebView view, String url\)/);
-  assert.match(activity, /getBoundingClientRect\(\)\.height>0/);
-  assert.match(activity, /if \("true"\.equals\(result\)\) acknowledgeFirstWebFrame\(\)/);
+  assert.match(activity, /if \(!"https:\/\/localhost\/"\.equals\(url\)\) return;\s*acknowledgeFirstWebFrame\(\);/);
+  assert.doesNotMatch(activity, /evaluateJavascript\(/);
   assert.match(activity, /setOnExitAnimationListener\(provider -> provider.remove\(\)\)/);
 });
 
