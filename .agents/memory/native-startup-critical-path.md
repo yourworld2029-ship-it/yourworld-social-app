@@ -33,11 +33,11 @@ Use the app's deep-purple brand surface for the brief native launch splash inste
 
 **How to apply:** Preserve the feed shell and first-frame safety check. A splash recolor alone did not resolve the user's delay; do not treat changing the background as fixing startup.
 
-Release the native splash on the local document's committed-visible callback, without queuing a JavaScript probe behind React startup; retain the React readiness callback as a fallback.
+Release the native splash only after both the local document commit and the React startup shell are ready, then wait for the WebView compositor's visual-state callback.
 
-**Why:** The user still reported the startup gap after splash timing changes. A JavaScript DOM probe at document commit can itself queue behind the app's synchronous startup work.
+**Why:** Releasing on document commit alone can reveal the WebView before React has committed the visible shell, creating a black launch gap even though the HTML document is loaded.
 
-**How to apply:** Use the WebView commit-visible event followed by the compositor visual-state callback. Never release solely on download progress or wait for app hydration.
+**How to apply:** Gate compositor acknowledgement on both native `onPageCommitVisible` for the local app URL and the React shell's startup bridge signal. Never release solely on download progress or document commit, and do not wait for network-dependent feed data.
 
 Keep the home feed's loading surface visibly distinct from the black page background, and run independent feed metadata/visibility reads in parallel after the post IDs are known.
 

@@ -7,6 +7,7 @@ import { ChatOpeningShell } from "./ChatOpeningShell";
 import { StartupFeedSkeleton } from "./StartupFeedSkeleton";
 
 test("Android launch splash uses a branded surface and waits for the first WebView frame", () => {
+  const app = readFileSync(new URL("../../App.tsx", import.meta.url), "utf8");
   const theme = readFileSync(
     new URL("../../../android/app/src/main/res/values/styles.xml", import.meta.url),
     "utf8",
@@ -25,8 +26,11 @@ test("Android launch splash uses a branded surface and waits for the first WebVi
     activity.indexOf("// No extra exit animation"),
   );
   assert.match(startupListener, /onPageCommitVisible\(WebView view, String url\)/);
-  assert.match(startupListener, /if \(!"https:\/\/localhost\/"\.equals\(url\)\) return;\s*acknowledgeFirstWebFrame\(\);/);
+  assert.match(startupListener, /if \(!"https:\/\/localhost\/"\.equals\(url\)\) return;\s*localDocumentCommitted = true;\s*requestFirstWebFrameAcknowledgement\(view\);/);
   assert.doesNotMatch(startupListener, /evaluateJavascript\(/);
+  assert.match(activity, /startupShellReady = true;\s*requestFirstWebFrameAcknowledgement\(webView\);/);
+  assert.match(activity, /!localDocumentCommitted\s*\|\|\s*!startupShellReady/);
+  assert.match(app, /notifyNativeStartupReady\(\)/);
   assert.match(activity, /setOnExitAnimationListener\(provider -> provider.remove\(\)\)/);
 });
 

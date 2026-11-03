@@ -28,6 +28,9 @@ import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
     private volatile boolean firstWebFrameReady;
+    private volatile boolean localDocumentCommitted;
+    private volatile boolean startupShellReady;
+    private volatile boolean firstFrameCallbackPending;
     private static volatile boolean appForeground;
     private volatile boolean videoPipActive;
     private volatile boolean videoPipPlaying;
@@ -68,7 +71,8 @@ public class MainActivity extends BridgeActivity {
             @Override
             public void onPageCommitVisible(WebView view, String url) {
                 if (!"https://localhost/".equals(url)) return;
-                acknowledgeFirstWebFrame();
+                localDocumentCommitted = true;
+                requestFirstWebFrameAcknowledgement(view);
             }
         });
         // No extra exit animation between the committed shell and the app.
@@ -116,10 +120,26 @@ public class MainActivity extends BridgeActivity {
     public void acknowledgeFirstWebFrame() {
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView == null || firstWebFrameReady) return;
+        startupShellReady = true;
+        requestFirstWebFrameAcknowledgement(webView);
+    }
+
+    private void requestFirstWebFrameAcknowledgement(WebView webView) {
+        if (
+                webView == null
+                        || firstWebFrameReady
+                        || firstFrameCallbackPending
+                        || !localDocumentCommitted
+                        || !startupShellReady
+        ) {
+            return;
+        }
+        firstFrameCallbackPending = true;
         webView.postVisualStateCallback(0, new WebView.VisualStateCallback() {
             @Override
             public void onComplete(long requestId) {
                 firstWebFrameReady = true;
+                firstFrameCallbackPending = false;
                 webView.invalidate();
             }
         });

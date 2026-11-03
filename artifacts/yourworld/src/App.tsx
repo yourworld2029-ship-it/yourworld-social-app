@@ -1,5 +1,6 @@
 import { RouterProvider } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { notifyNativeStartupReady } from "./lib/native-startup";
 import { requestStartupRuntimePermissionsOnce } from "./lib/native-privacy";
 import { getRouter } from "./router";
 
@@ -10,6 +11,7 @@ const router = getRouter();
 
 function App() {
   useEffect(() => {
+    notifyNativeStartupReady();
     void requestStartupRuntimePermissionsOnce().catch((cause) => {
       console.warn("[privacy-bridge] Startup permission request failed", cause);
     });
