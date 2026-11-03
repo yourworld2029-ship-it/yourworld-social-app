@@ -37,6 +37,7 @@ import { UploadProvider } from "@/lib/upload-progress";
 import { Toaster } from "@/components/ui/sonner";
 import { DownloadBanner } from "@/components/yw/DownloadBanner";
 import { DailyUsageTracker } from "@/components/yw/DailyUsageTracker";
+import { ChatOpeningShell } from "@/components/yw/ChatOpeningShell";
 import { EarningsCreditWatcher } from "@/lib/earnings-credit";
 import { SafeProvider } from "@/lib/safe-provider";
 import { AdaptiveMediaController } from "@/lib/adaptive-performance";
@@ -329,6 +330,11 @@ function RootComponent() {
   const wideProfileLayout = pathname === "/profile";
 
   useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("yw-chat-fixed-open", isChatConversation);
+  }, [isChatConversation]);
+
+  useEffect(() => {
     const environment = detectCapacitorEnvironment();
     setIsNativeApp(environment.isNative);
     setIsPlatformResolved(true);
@@ -579,6 +585,14 @@ function RootComponent() {
                                             tabSwipeStart.current = null;
                                           }}
                                         >
+                                          {isChatConversation ? (
+                                            <div
+                                              className="pointer-events-none fixed inset-0 z-40"
+                                              aria-hidden="true"
+                                            >
+                                              <ChatOpeningShell onBack={() => undefined} />
+                                            </div>
+                                          ) : null}
                                           <Outlet />
                                         </div>
                                         {!hideNav && <BottomNav onOpenCreate={openCreate} />}

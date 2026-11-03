@@ -1495,6 +1495,13 @@ body:has([data-chat-fixed-surface]),
   will-change: auto !important;
 }
 
+html.yw-chat-fixed-open,
+html.yw-chat-fixed-open body,
+html.yw-chat-fixed-open #root {
+  transform: none !important;
+  will-change: auto !important;
+}
+
 /* Capacitor already applies native status/cutout insets to the WebView. */
 html[data-yw-native-app="true"] .yw-app-scroll-container {
   padding-top: 0;

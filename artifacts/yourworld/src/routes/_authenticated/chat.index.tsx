@@ -599,6 +599,7 @@ function NativeChatListPage() {
                 key={chat.id}
                 to="/chat/$threadId"
                 params={{ threadId: chat.id }}
+                preload="intent"
                 data-tab-swipe-ignore="true"
                 onPointerDown={() => startPress(chat.id)}
                 onPointerUp={cancelPress}
@@ -610,6 +611,7 @@ function NativeChatListPage() {
                     return;
                   }
                   if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    document.documentElement.classList.add("yw-chat-fixed-open");
                     setThreads((prev) => {
                       const next = prev.map((thread) =>
                         thread.id === chat.id ? { ...thread, unreadCount: 0 } : thread,

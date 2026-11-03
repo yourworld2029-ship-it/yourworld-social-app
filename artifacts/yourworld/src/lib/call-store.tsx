@@ -20,6 +20,7 @@ import {
 } from "@/lib/social-data";
 import { isSecretChatLockedWith } from "@/lib/secret-chats";
 import { isActiveChatFocusedForCall } from "@/lib/active-chat";
+import { getUserPreferences } from "@/lib/user-preferences";
 import { toast } from "sonner";
 import {
   enableCallNotifications,
@@ -118,7 +119,7 @@ function dismissRemoteCallNotifications(callId: string) {
 
 async function syncAndroidCallPushToken(userId: string, token: string) {
   const { data, error } = await supabase.auth.getSession();
-  if (error || data.session?.user.id !== userId) return;
+  if (error || data.session?.user.id !== userId) return false;
 
   const response = await fetch(mediaApiUrl("/api/calls/push/register"), {
     method: "POST",
@@ -130,7 +131,9 @@ async function syncAndroidCallPushToken(userId: string, token: string) {
   });
   if (!response.ok) {
     console.debug("[call-notifications] Android subscription sync pending");
+    return false;
   }
+  return true;
 }
 
 function CallAvatar({
@@ -698,20 +701,20 @@ export function CallProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!me || typeof window === "undefined" || hasSeenCallNotificationBanner()) return;
+    if (!me || typeof window === "undefined") return;
     if (isAndroidCallPushAvailable()) {
+      if (!getUserPreferences(me).notificationPreferences.calls) {
+        setShowNotificationBanner(false);
+        return;
+      }
       void getAndroidCallPushStatus()
         .then((status) => {
-          if (
-            status &&
-            status.permission !== "granted"
-          ) {
-            setShowNotificationBanner(true);
-          }
+          setShowNotificationBanner(status?.permission !== "granted");
         })
         .catch(() => setShowNotificationBanner(true));
       return;
     }
+    if (hasSeenCallNotificationBanner()) return;
     if ("Notification" in window && Notification.permission === "default") {
       setShowNotificationBanner(true);
     }
@@ -888,10 +891,25 @@ export function CallProvider({ children }: { children: ReactNode }) {
       const syncToken = () => {
         void getAndroidCallPushToken()
           .then((token) => {
-            if (token) return syncAndroidCallPushToken(me, token);
+            if (!token) {
+              if (getUserPreferences(me).notificationPreferences.calls) {
+                setShowNotificationBanner(true);
+              }
+              return;
+            }
+            return syncAndroidCallPushToken(me, token).then((registered) => {
+              if (registered) {
+                setShowNotificationBanner(false);
+              } else if (getUserPreferences(me).notificationPreferences.calls) {
+                setShowNotificationBanner(true);
+              }
+            });
           })
-          .catch(() => {
-            // Registration retries the next time the app resumes.
+          .catch((error) => {
+            console.debug("[call-notifications] Android registration will retry", error);
+            if (getUserPreferences(me).notificationPreferences.calls) {
+              setShowNotificationBanner(true);
+            }
           });
       };
       syncToken();
@@ -2431,9 +2449,15 @@ export function CallProvider({ children }: { children: ReactNode }) {
         const result = await registerAndroidCallPush();
         if (result.permission === "granted") {
           if (result.token && me) {
-            await syncAndroidCallPushToken(me, result.token);
-            toast.success("Call notifications enabled");
+            const registered = await syncAndroidCallPushToken(me, result.token);
+            if (registered) {
+              toast.success("Call notifications enabled");
+            } else {
+              setShowNotificationBanner(true);
+              toast.error("Could not register this device for call notifications");
+            }
           } else if (!result.token) {
+            setShowNotificationBanner(true);
             toast.error("Could not register this device for call notifications");
           }
         } else if (result.permission === "denied") {
