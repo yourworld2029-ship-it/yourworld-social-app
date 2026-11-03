@@ -327,14 +327,14 @@ content_type = "application/octet-stream"
 id = "4bU4PDThRMta_QofN3jMS"
 uri = "file://artifacts/yourworld/android/app/build/outputs/apk/debug/app-debug.apk"
 type = "unspecified"
-title = "YourWorld v1.0.147 Debug APK"
-description = "Fresh clean Android debug APK, versionCode 147 / versionName 1.0.147. SHA-256: acc544d26233b09c046b680da7f33b4e51ee4ede234a22a2eba11a7a3912aada"
+title = "YourWorld Debug APK v1.0.369"
+description = "Fresh Android test APK with the chat-entry and Calls notification registration fixes. Install on Android to test."
 logical_id = "5f20feb5-b00f-4aef-b15f-8a18f5833344"
-content_hash = "sha256:acc544d26233b09c046b680da7f33b4e51ee4ede234a22a2eba11a7a3912aada"
-size = 10973826
-mtime_ms = 1791882643605
-storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/5f20feb5-b00f-4aef-b15f-8a18f5833344/f3a89ce5-8c52-452d-94bb-dee9a65d7325"
-storage_version_token = "1791882694675066"
+content_hash = "sha256:a0f31f93290351c3d68c675113f938aa32e85350863137e15ba49710410d960f"
+size = 11885000
+mtime_ms = 1793717063983
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/5f20feb5-b00f-4aef-b15f-8a18f5833344/afab51d5-6e6b-4c25-bb5a-bd5b0bfaf2b8"
+storage_version_token = "1793717162741501"
 content_type = "application/octet-stream"
 
 [[outputs]]

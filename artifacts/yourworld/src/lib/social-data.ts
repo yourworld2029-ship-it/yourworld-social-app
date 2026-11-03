@@ -2347,8 +2347,11 @@ export function useThreadMessages(
     loadingMoreLockRef.current = null;
     setHasMore(true);
     setError(pair ? null : "Invalid chat address.");
-    conversationIdRef.current = null;
-    setConversationState({ threadId, id: null });
+    // Retain the participant-scoped conversation hint while the authenticated
+    // bootstrap refreshes it; dropping it here restarts protection/settings
+    // reads and leaves Android on the opening shell unnecessarily.
+    conversationIdRef.current = entryConversationId;
+    setConversationState({ threadId, id: entryConversationId });
   }, [pair, threadId]);
 
   useEffect(() => {

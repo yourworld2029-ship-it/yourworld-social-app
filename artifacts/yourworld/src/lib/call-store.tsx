@@ -375,6 +375,7 @@ type Ctx = {
   myCallId: string | null;
   isGuest: boolean;
   clearCallHistory: (peerId: string) => void;
+  enableNotifications: () => Promise<void>;
 };
 
 type CallPermissionRetry =
@@ -386,6 +387,7 @@ const CallCtx = createContext<Ctx>({
   myCallId: null,
   isGuest: true,
   clearCallHistory: () => {},
+  enableNotifications: async () => {},
 });
 export const useCall = () => useContext(CallCtx);
 
@@ -2405,11 +2407,6 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
 
 
-  const value = useMemo(
-    () => ({ startCall, myCallId: me, isGuest, clearCallHistory }),
-    [startCall, me, isGuest, clearCallHistory],
-  );
-
   const statusText =
     phase === "incoming"
           ? `Incoming ${call?.mode === "video" ? "video" : "audio"} call…`
@@ -2426,7 +2423,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const callClock = `${String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:${String(
     elapsedSeconds % 60,
   ).padStart(2, "0")}`;
-  const enableNotifications = async () => {
+  const enableNotifications = useCallback(async () => {
     markCallNotificationBannerSeen();
     setShowNotificationBanner(false);
     if (isAndroidCallPushAvailable()) {
@@ -2468,7 +2465,18 @@ export function CallProvider({ children }: { children: ReactNode }) {
       toast.success("Call and message notifications enabled");
     }
     else if (result.permission === "denied") toast.message("Notifications remain disabled");
-  };
+  }, [me]);
+
+  const value = useMemo(
+    () => ({
+      startCall,
+      myCallId: me,
+      isGuest,
+      clearCallHistory,
+      enableNotifications,
+    }),
+    [startCall, me, isGuest, clearCallHistory, enableNotifications],
+  );
 
   const beginLocalTileDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (swapped || (event.pointerType === "mouse" && event.button !== 0)) return;

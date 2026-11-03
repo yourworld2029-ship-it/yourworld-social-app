@@ -139,6 +139,17 @@ test("chat entry starts the first page and known-thread cleanup before conversat
   );
 });
 
+test("known-thread protection checks keep the cached conversation hint on first mount", () => {
+  const chatRoute = readFileSync(
+    new URL("./social-data.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    chatRoute,
+    /conversationIdRef\.current = entryConversationId;\s*setConversationState\(\{ threadId, id: entryConversationId \}\);/,
+  );
+});
+
 test("native splash waits for the committed WebView frame, not document progress", () => {
   const activity = readFileSync(new URL("../../android/app/src/main/java/com/yourworld/app/MainActivity.java", import.meta.url), "utf8");
   assert.match(activity, /!firstWebFrameReady &&/);

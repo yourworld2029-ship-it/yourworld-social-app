@@ -10,6 +10,7 @@ import { useAuth } from "@/lib/auth-store";
 import { useAdminAccess } from "@/lib/use-admin-access";
 import { hasAdminConsoleAccess } from "@/lib/admin-access-policy";
 import { historyBackOr } from "@/lib/navigation";
+import { useCall } from "@/lib/call-store";
 import { supabase } from "@/integrations/supabase/client";
 import { resolveMediaUrl, setUserBlock } from "@/lib/social-data";
 import { useFollowList } from "@/lib/follow-data";
@@ -91,6 +92,7 @@ type NotInterestedPost = {
 function SettingsPage() {
   const navigate = useNavigate();
   const { signOut, user } = useAuth();
+  const { enableNotifications: enableCallNotifications } = useCall();
   const adminAccess = useAdminAccess();
   const showAdminConsole =
     Boolean(user) &&
@@ -274,10 +276,21 @@ function SettingsPage() {
     });
   };
   const flipNotification = (key: keyof NotificationSettings) => {
-    persistPreference("notificationPreferences", {
+    const nextPreferences = {
       ...preferences.notificationPreferences,
       [key]: !preferences.notificationPreferences[key],
-    });
+    };
+    if (key === "calls" && nextPreferences.calls) {
+      void savePreference("notificationPreferences", nextPreferences).then((saved) => {
+        if (!saved) {
+          toast.error("Could not save this setting. Check your connection and try again.");
+          return;
+        }
+        void enableCallNotifications();
+      });
+      return;
+    }
+    persistPreference("notificationPreferences", nextPreferences);
   };
 
   useEffect(() => {
