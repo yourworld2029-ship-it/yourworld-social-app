@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from "react";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChatOpeningShell, ChatOpeningPending } from "@/components/yw/ChatOpeningShell";
+import { CHAT_ROUTE_PENDING_MS } from "@/lib/chat-entry-loading";
 import { AppLauncher } from "@capacitor/app-launcher";
 import { Capacitor } from "@capacitor/core";
 import {
@@ -84,7 +85,7 @@ import {
 
 export const Route = createFileRoute("/_authenticated/chat/$threadId")({
   pendingComponent: ChatOpeningPending,
-  pendingMs: 0,
+  pendingMs: CHAT_ROUTE_PENDING_MS,
   pendingMinMs: 0,
   component: ChatThreadPage,
   errorComponent: ChatThreadErrorFallback,

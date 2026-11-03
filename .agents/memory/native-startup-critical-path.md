@@ -51,6 +51,12 @@ Derive a DM participant's identity from its canonical thread key immediately; pr
 
 **How to apply:** Retain owner/thread scoping, fresh protection checks, and cleanup before releasing any possibly cleanup-eligible rows. Only an explicit permanent mode may enter the existing RLS-backed, protection-gated render path early; missing or unknown modes are not permanent. Use the cached conversation ID only as a routing hint; filter server-returned deleted IDs and reject stale generations after chat clear. Never run destructive cleanup merely from list rendering or a long-press.
 
+Avoid zero-delay route-pending replacements for brief chat transitions; keep the committed inbox visible while fast route work finishes, and warm shared conversation code independently of private data.
+
+**Why:** The user clarified that the remaining problem is a brief intermediate page, not a chat that fails to load. Immediate pending shells can themselves create that flash; faster message queries do not remove a route-level replacement.
+
+**How to apply:** Keep a short fallback threshold with no minimum display hold. Retain the existing fallback for slow loads, all authentication checks, and the independent protection gate. Do not count headless router-store tests as evidence about visible fallback timing when their zero-delay baseline cannot reproduce the fallback; configuration checks are not Android visual verification.
+
 Fixed conversation surfaces must not inherit a transformed containing block from any ancestor, including `html`, `body`, `#root`, or the app scroller. Both `transform` and `will-change: transform` establish that block; clearing only the app scroller is insufficient.
 
 **Why:** An isolated browser reproduction showed that retained scroll moves the entire fixed chat offscreen, leaving a black viewport even when the chat and its loading shell are already rendered. Clearing only the app scroller left transformed root ancestors in place, so the viewport bug persisted; network-only fixes cannot correct that geometry.

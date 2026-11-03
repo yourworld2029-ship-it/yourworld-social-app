@@ -1,3 +1,7 @@
+// Keep the inbox committed during short route/module loads rather than flashing
+// a separate pending screen. This is a fallback threshold, not a navigation delay.
+export const CHAT_ROUTE_PENDING_MS = 150;
+
 /** Participant identity is encoded in DM URLs; profile loading must not gate it. */
 export function immediateChatPeerId(threadId: string, me: string | null): string | null {
   if (!me) return null;

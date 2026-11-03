@@ -3,11 +3,12 @@ import { supabase } from "@/integrations/supabase/client";
 import { rememberAuthReturnTo } from "@/lib/auth-intents";
 import { resolveRouteSessionUser } from "@/lib/route-session";
 import { ChatOpeningPending } from "@/components/yw/ChatOpeningShell";
+import { CHAT_ROUTE_PENDING_MS } from "@/lib/chat-entry-loading";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
   pendingComponent: ChatOpeningPending,
-  pendingMs: 0,
+  pendingMs: CHAT_ROUTE_PENDING_MS,
   pendingMinMs: 0,
   beforeLoad: async ({ location }) => {
     const user = await resolveRouteSessionUser(supabase.auth);

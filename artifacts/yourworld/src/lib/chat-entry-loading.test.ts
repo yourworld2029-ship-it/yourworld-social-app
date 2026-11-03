@@ -3,6 +3,24 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { canPersistChatSnapshot, chatConversationHintKey, immediateChatPeerId, nativeChatBackDestination, prefetchChatEntry } from "./chat-entry-loading";
 import { runInNewContext } from "node:vm";
+import { CHAT_ROUTE_PENDING_MS } from "./chat-entry-loading";
+
+test("chat route boundaries suppress short fallback flashes without a minimum hold", () => {
+  assert.equal(CHAT_ROUTE_PENDING_MS, 150);
+  for (const route of ["route.tsx", "chat.index.tsx", "chat.$threadId.tsx"]) {
+    const source = readFileSync(new URL(`../routes/_authenticated/${route}`, import.meta.url), "utf8");
+    assert.match(source, /pendingMs: CHAT_ROUTE_PENDING_MS/);
+    assert.match(source, /pendingMinMs: 0/);
+  }
+});
+
+test("inbox warms conversation code without mounting it or running destructive cleanup", () => {
+  const source = readFileSync(new URL("../routes/_authenticated/chat.index.tsx", import.meta.url), "utf8");
+  const warming = source.split("const firstVisibleThreadId")[1]?.split("const missingRevealedThreads")[0] ?? "";
+  assert.match(warming, /router.preloadRoute/);
+  assert.match(warming, /warmedChatRouteOwner.current === me/);
+  assert.doesNotMatch(warming, /primeChatThreadOpen\(|navigate\(|deleteViewedSocialMessagesOnExit\(/);
+});
 
 const me = "11111111-1111-4111-8111-111111111111";
 const them = "22222222-2222-4222-8222-222222222222";

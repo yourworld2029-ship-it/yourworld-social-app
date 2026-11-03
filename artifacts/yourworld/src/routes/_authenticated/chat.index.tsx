@@ -18,11 +18,11 @@ import { useSecretChats } from "@/lib/secret-chats";
 import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
 import { ProtectedCanvasText } from "@/components/yw/ProtectedCanvasContent";
 import { formatChatRelativeTime } from "@/lib/chat-time";
-import { chatConversationHintKey } from "@/lib/chat-entry-loading";
+import { CHAT_ROUTE_PENDING_MS, chatConversationHintKey } from "@/lib/chat-entry-loading";
 
 export const Route = createFileRoute("/_authenticated/chat/")({
   pendingComponent: ChatOpeningPending,
-  pendingMs: 0,
+  pendingMs: CHAT_ROUTE_PENDING_MS,
   pendingMinMs: 0,
   component: ChatListPage,
 });
@@ -108,6 +108,7 @@ function NativeChatListPage() {
   const [me, setMe] = useState<string | null>(authUserId);
   const navigate = useNavigate();
   const router = useRouter();
+  const warmedChatRouteOwner = useRef<string | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [hidden, setHidden] = useState<string[]>(() => hiddenThreadIds());
@@ -382,6 +383,19 @@ function NativeChatListPage() {
   const visiblePeers = new Set(
     visibleThreads.flatMap((thread) => thread.peerId ? [thread.peerId] : []),
   );
+  const firstVisibleThreadId = visibleThreads[0]?.id;
+  useEffect(() => {
+    if (!me || !firstVisibleThreadId || warmedChatRouteOwner.current === me) return;
+    warmedChatRouteOwner.current = me;
+    // Warm shared conversation code while the inbox is visible. Preloading does
+    // not mount the conversation, read protected caches, or run entry cleanup.
+    void router.preloadRoute({
+      to: "/chat/$threadId",
+      params: { threadId: firstVisibleThreadId },
+    }).catch(() => {
+      if (warmedChatRouteOwner.current === me) warmedChatRouteOwner.current = null;
+    });
+  }, [firstVisibleThreadId, me, router]);
   const missingRevealedThreads: ChatThread[] = secretChatsReady && me && threadsOwnerId === me
     ? revealed
         .filter((peerId) => !visiblePeers.has(peerId))
