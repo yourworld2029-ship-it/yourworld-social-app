@@ -45,11 +45,11 @@ Keep the home feed's loading surface visibly distinct from the black page backgr
 
 **How to apply:** Preserve the current live visibility and per-user suppression rules, but overlap their reads with profiles, likes, comments, and replay checks. Do not skip security filters or use an unvalidated persisted feed as a startup shortcut.
 
-Derive a DM participant's identity from its canonical thread key immediately; profile name/avatar requests must not gate security settings. Start the first-page message read and known-thread Vanish cleanup while conversation lookup is in flight, but do not release fetched rows until cleanup IDs have been filtered.
+Derive a DM participant's identity from its canonical thread key immediately; profile name/avatar requests must not gate security settings. Start the first-page message read on row press, start known-thread Vanish cleanup only on intentional open, and reuse those in-flight promises when the route mounts. Do not release fetched rows until cleanup IDs have been filtered.
 
-**Why:** Waiting for profile details kept security settings and cached chats waiting despite the already available participant identity; serializing conversation lookup and Vanish cleanup added avoidable delay before chat history appeared.
+**Why:** Waiting for profile details or starting data work only after route mount leaves an avoidable blank/skeleton interval; a loading shell changes appearance but does not make message data arrive sooner.
 
-**How to apply:** Retain owner/thread scoping, fresh protection checks, and Vanish cleanup before releasing fetched rows to the UI. Use the cached conversation ID only as a routing hint (or query by the authenticated participant pair when absent); preserve server authorization, filter server-returned deleted IDs, and reject stale generations after chat clear.
+**How to apply:** Retain owner/thread scoping, fresh protection checks, and Vanish cleanup before releasing fetched rows to the UI. Use the cached conversation ID only as a routing hint (or query by the authenticated participant pair when absent); preserve server authorization, filter server-returned deleted IDs, and reject stale generations after chat clear. Never run destructive cleanup merely from list rendering or a long-press.
 
 Fixed conversation surfaces must not inherit a transformed containing block from any ancestor, including `html`, `body`, `#root`, or the app scroller. Both `transform` and `will-change: transform` establish that block; clearing only the app scroller is insufficient.
 

@@ -139,6 +139,29 @@ test("chat entry starts the first page and known-thread cleanup before conversat
   );
 });
 
+test("chat row warms its first page before navigation and reuses the same secure cleanup", () => {
+  const inbox = readFileSync(
+    new URL("../routes/_authenticated/chat.index.tsx", import.meta.url),
+    "utf8",
+  );
+  const chatRoute = readFileSync(
+    new URL("./social-data.ts", import.meta.url),
+    "utf8",
+  );
+  const pagePrefetch = inbox.indexOf("primeChatThreadMessages(chat.id, me)");
+  const openCleanup = inbox.indexOf("primeChatThreadOpen(chat.id, me)");
+
+  assert.ok(pagePrefetch >= 0 && pagePrefetch < openCleanup);
+  assert.match(inbox, /router\.preloadRoute\(\{\s*to: "\/chat\/\$threadId"/);
+  assert.match(chatRoute, /entryPrefetch\?\.page \?\? queryRows\(undefined, entryConversationId\)/);
+  assert.match(chatRoute, /entryPrefetch\?\.cleanup \?\?/);
+  assert.match(
+    chatRoute,
+    /function getChatThreadEntryPrefetch\(\s*threadId: string,\s*ownerId: string,/,
+  );
+  assert.match(chatRoute, /conversationId: entryConversationId/);
+});
+
 test("known-thread protection checks keep the cached conversation hint on first mount", () => {
   const chatRoute = readFileSync(
     new URL("./social-data.ts", import.meta.url),

@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChatOpeningPending } from "@/components/yw/ChatOpeningShell";
 import { useState, useEffect, useRef } from "react";
 import { Search, SquarePen, MessageSquare, X, Check, Trash2 } from "lucide-react";
@@ -8,6 +8,8 @@ import {
   cleanupChatRealtimeChannel,
   resolveThreadPeer,
   dmThreadId,
+  primeChatThreadMessages,
+  primeChatThreadOpen,
 } from "@/lib/social-data";
 import { cacheGet, cacheSet } from "@/lib/local-cache";
 import { deleteDirectThreads, hiddenThreadIds, loadHiddenDirectThreads } from "@/lib/chat-delete";
@@ -105,6 +107,7 @@ function NativeChatListPage() {
   const [peopleError, setPeopleError] = useState<string | null>(null);
   const [me, setMe] = useState<string | null>(authUserId);
   const navigate = useNavigate();
+  const router = useRouter();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [hidden, setHidden] = useState<string[]>(() => hiddenThreadIds());
@@ -601,7 +604,16 @@ function NativeChatListPage() {
                 params={{ threadId: chat.id }}
                 preload="intent"
                 data-tab-swipe-ignore="true"
-                onPointerDown={() => startPress(chat.id)}
+                onPointerDown={() => {
+                  startPress(chat.id);
+                  if (!selecting && me) {
+                    primeChatThreadMessages(chat.id, me);
+                    void router.preloadRoute({
+                      to: "/chat/$threadId",
+                      params: { threadId: chat.id },
+                    }).catch(() => undefined);
+                  }
+                }}
                 onPointerUp={cancelPress}
                 onPointerLeave={cancelPress}
                 onClick={(e) => {
@@ -611,6 +623,7 @@ function NativeChatListPage() {
                     return;
                   }
                   if (e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    if (me) primeChatThreadOpen(chat.id, me);
                     document.documentElement.classList.add("yw-chat-fixed-open");
                     setThreads((prev) => {
                       const next = prev.map((thread) =>

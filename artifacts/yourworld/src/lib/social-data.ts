@@ -1364,6 +1364,72 @@ function isMissingAutoDeleteColumn(error: unknown): boolean {
     /\b(auto_delete_mode|expires_at|is_deleted)\b/i.test(text);
 }
 
+async function queryThreadMessageRows(
+  threadId: string,
+  pair: [string, string] | null,
+  targetConversationId: string | null,
+  before?: string,
+): Promise<PublicMessageRow[]> {
+  if (!pair) return [];
+  try {
+    const fetchRows = async (
+      withDeletedFilter: boolean,
+      useConversationIndex: boolean,
+    ) => {
+      let query = supabase.from("messages" as never).select("*" as never);
+      if (targetConversationId && useConversationIndex) {
+        query = query.eq("conversation_id" as never, targetConversationId as never);
+      } else {
+        query = query.or(
+          `and(sender_id.eq.${pair[0]},receiver_id.eq.${pair[1]}),and(sender_id.eq.${pair[1]},receiver_id.eq.${pair[0]})`,
+        );
+      }
+      if (before) query = query.lt("created_at" as never, before as never);
+      if (withDeletedFilter) query = query.eq("is_deleted", false);
+      return await query.order("created_at", { ascending: false }).limit(PAGE_SIZE);
+    };
+
+    let result = await fetchRows(true, Boolean(targetConversationId));
+    if (result.error && isMissingAutoDeleteColumn(result.error)) {
+      result = await fetchRows(false, Boolean(targetConversationId));
+    }
+    if (
+      targetConversationId &&
+      result.error &&
+      /conversation_id|schema cache|does not exist/i.test(result.error.message)
+    ) {
+      result = await fetchRows(false, false);
+    }
+    if (
+      targetConversationId &&
+      !getThreadClearedAt(threadId) &&
+      !result.error &&
+      !(result.data?.length)
+    ) {
+      const fallback = await fetchRows(true, false);
+      if (fallback.error && isMissingAutoDeleteColumn(fallback.error)) {
+        result = await fetchRows(false, false);
+      } else if (!fallback.error && fallback.data?.length) {
+        result = fallback;
+      }
+    }
+    if (result.error) throw new Error(result.error.message);
+
+    const rows = (result.data ?? []) as unknown as PublicMessageRow[];
+    const clearedAt = getThreadClearedAt(threadId);
+    if (!clearedAt) return rows;
+    const clearTime = Date.parse(clearedAt);
+    return rows.filter((row) => {
+      if (!row || typeof row.created_at !== "string") return false;
+      const createdAt = Date.parse(row.created_at);
+      return Number.isFinite(createdAt) && createdAt > clearTime;
+    });
+  } catch (cause) {
+    console.error("[social-chat] message fetch failed", cause);
+    throw cause;
+  }
+}
+
 type MutationResult = Promise<{ error: { message: string } | null }>;
 // Migration 0015 is intentionally newer than generated Supabase types. Keep
 // that boundary narrow rather than changing generated files.
@@ -1960,6 +2026,95 @@ export async function ensureThreadConversation(
   return created.data as unknown as ConversationRow;
 }
 
+type ChatThreadEntryPrefetch = {
+  ownerId: string;
+  threadId: string;
+  conversationId: string | null;
+  page: Promise<PublicMessageRow[]>;
+  cleanup: Promise<Awaited<ReturnType<typeof deleteViewedSocialMessagesOnExit>> | null> | null;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+const chatThreadEntryPrefetches = new Map<string, ChatThreadEntryPrefetch>();
+
+function chatThreadEntryPrefetchKey(ownerId: string, threadId: string) {
+  return `${ownerId}:${threadId}`;
+}
+
+function pairForChatEntry(threadId: string, ownerId: string): [string, string] | null {
+  const pair = dmThreadPair(threadId);
+  if (pair) return pair.includes(ownerId) ? pair : null;
+  const peerId = immediateChatPeerId(threadId, ownerId);
+  return peerId ? [ownerId, peerId] : null;
+}
+
+/** Start the read-only first-page fetch while the user is pressing a chat row. */
+export function primeChatThreadMessages(threadId: string, ownerId: string) {
+  if (typeof window === "undefined" || !threadId || !ownerId) return null;
+  const pair = pairForChatEntry(threadId, ownerId);
+  if (!pair) return null;
+
+  const key = chatThreadEntryPrefetchKey(ownerId, threadId);
+  const existing = chatThreadEntryPrefetches.get(key);
+  if (existing) return existing;
+
+  const hintKey = chatConversationHintKey(threadId, ownerId);
+  const hint = hintKey ? cacheGet<unknown>(hintKey) : null;
+  const conversationId =
+    typeof hint === "string" && UUID_RE.test(hint) ? hint : null;
+  const page = queryThreadMessageRows(threadId, pair, conversationId);
+  // A user can long-press a row instead of opening it; keep the early read
+  // handled until either the route consumes it or the short TTL expires.
+  void page.catch(() => undefined);
+
+  const entry = {
+    ownerId,
+    threadId,
+    conversationId,
+    page,
+    cleanup: null,
+    timer: setTimeout(() => {
+      if (chatThreadEntryPrefetches.get(key) === entry) {
+        chatThreadEntryPrefetches.delete(key);
+      }
+    }, 12_000),
+  } satisfies ChatThreadEntryPrefetch;
+  chatThreadEntryPrefetches.set(key, entry);
+  return entry;
+}
+
+/** Begin the existing participant-checked Vanish cleanup on an intentional open. */
+export function primeChatThreadOpen(threadId: string, ownerId: string) {
+  const entry = primeChatThreadMessages(threadId, ownerId);
+  if (!entry || !entry.conversationId || entry.cleanup) return entry;
+  entry.cleanup = deleteViewedSocialMessagesOnExit({
+    data: { conversationId: entry.conversationId },
+  }).catch((cause) => {
+    console.warn("[social-chat] entry Vanish cleanup failed", cause);
+    return null;
+  });
+  return entry;
+}
+
+function getChatThreadEntryPrefetch(
+  threadId: string,
+  ownerId: string,
+  conversationId: string | null,
+) {
+  const entry = chatThreadEntryPrefetches.get(
+    chatThreadEntryPrefetchKey(ownerId, threadId),
+  );
+  if (
+    !entry ||
+    (conversationId && entry.conversationId && conversationId !== entry.conversationId)
+  ) {
+    return null;
+  }
+  // Keep the shared promises briefly so a StrictMode effect replay or route
+  // remount reuses them rather than issuing a second page read or cleanup.
+  return entry;
+}
+
 /** Live unread incoming-message count for the authenticated user. */
 export function useUnreadMessageCount() {
   const [count, setCount] = useState(0);
@@ -2418,77 +2573,10 @@ export function useThreadMessages(
       .forEach((m) => next.set(m.id, m));
     return [...next.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
   }), [belongs, threadId]);
-  const queryRows = useCallback(async (before?: string, conversationIdOverride?: string | null) => {
-    if (!pair) return [] as PublicMessageRow[];
-    try {
-      const targetConversationId =
-        conversationIdOverride === undefined ? conversationIdRef.current : conversationIdOverride;
-      const fetchRows = async (
-        withDeletedFilter: boolean,
-        useConversationIndex: boolean,
-      ) => {
-        let query = supabase.from("messages" as never).select("*" as never);
-        if (targetConversationId && useConversationIndex) {
-          query = query.eq("conversation_id" as never, targetConversationId as never);
-        } else {
-          query = query.or(
-            `and(sender_id.eq.${pair[0]},receiver_id.eq.${pair[1]}),and(sender_id.eq.${pair[1]},receiver_id.eq.${pair[0]})`,
-          );
-        }
-        if (before) query = query.lt("created_at" as never, before as never);
-        // Equality on conversation_id plus created_at ordering/cursor allows
-        // Postgres to use the conversation/time index while fetching one page.
-        // Expiry remains derived from created_at (or viewed_at for View Once).
-        if (withDeletedFilter) query = query.eq("is_deleted", false);
-        query = query.order("created_at", { ascending: false }).limit(PAGE_SIZE);
-        return await query;
-      };
-
-      let result = await fetchRows(true, Boolean(targetConversationId));
-      if (result.error && isMissingAutoDeleteColumn(result.error)) {
-        // Older schemas can still serve messages safely; renderability checks
-        // below continue to protect the client when these fields are absent.
-        result = await fetchRows(false, Boolean(targetConversationId));
-      }
-      if (
-        targetConversationId &&
-        result.error &&
-        /conversation_id|schema cache|does not exist/i.test(result.error.message)
-      ) {
-        result = await fetchRows(false, false);
-      }
-      if (
-        targetConversationId &&
-        !getThreadClearedAt(threadId) &&
-        !result.error &&
-        !(result.data?.length)
-      ) {
-        // Older rows without a conversation link still remain reachable by the
-        // indexed sender/receiver pair query.
-        const fallback = await fetchRows(true, false);
-        if (fallback.error && isMissingAutoDeleteColumn(fallback.error)) {
-          result = await fetchRows(false, false);
-        } else if (!fallback.error && fallback.data?.length) {
-          result = fallback;
-        }
-      }
-      if (result.error) {
-        console.error("[social-chat] message fetch failed", result.error);
-        throw new Error(result.error.message);
-      }
-      const rows = (result.data ?? []) as unknown as PublicMessageRow[];
-      const clearedAt = getThreadClearedAt(threadId);
-      if (!clearedAt) return rows;
-      const clearTime = Date.parse(clearedAt);
-      return rows.filter((row) => {
-        if (!row || typeof row.created_at !== "string") return false;
-        const createdAt = Date.parse(row.created_at);
-        return Number.isFinite(createdAt) && createdAt > clearTime;
-      });
-    } catch (cause) {
-      console.error("[social-chat] message fetch threw", cause);
-      throw cause;
-    }
+  const queryRows = useCallback((before?: string, conversationIdOverride?: string | null) => {
+    const targetConversationId =
+      conversationIdOverride === undefined ? conversationIdRef.current : conversationIdOverride;
+    return queryThreadMessageRows(threadId, pair, targetConversationId, before);
   }, [pair, threadId]);
   const load = useCallback(async (
     conversationIdOverride?: string | null,
@@ -2587,22 +2675,24 @@ export function useThreadMessages(
         setMe(id);
         if (id && pair) {
           const clearGenerationAtEntry = clearGenerationRef.current;
-          // Start the first page immediately. With a cached conversation hint,
-          // use the indexed path; otherwise query the authenticated participant
-          // pair while conversation lookup runs instead of serializing both.
-          const earlyPage = prefetchChatEntry(() =>
-            queryRows(undefined, entryConversationId),
+          const entryPrefetch = getChatThreadEntryPrefetch(
+            threadId,
+            id,
+            entryConversationId,
           );
-          // Reopening a known thread can clean Vanish rows while the
-          // conversation lookup and first page are already in flight.
-          const earlyCleanup = entryConversationId
+          // A tap on the inbox row may already have started the same RLS-backed
+          // page read and the normal participant-checked Vanish cleanup.
+          const earlyPage = prefetchChatEntry(() =>
+            entryPrefetch?.page ?? queryRows(undefined, entryConversationId),
+          );
+          const earlyCleanup = entryPrefetch?.cleanup ?? (entryConversationId
             ? deleteViewedSocialMessagesOnExit({
                 data: { conversationId: entryConversationId },
               }).catch((cause) => {
                 console.warn("[social-chat] entry Vanish cleanup failed", cause);
                 return null;
               })
-            : null;
+            : null);
           // The inbox primes this routing hint from a participant-scoped
           // messages query. Reuse it on open instead of doing a second
           // conversations lookup before releasing the already-started page
@@ -2612,29 +2702,29 @@ export function useThreadMessages(
             ? { id: entryConversationId }
             : await ensureThreadConversation(threadId, pair);
           if (!alive || threadIdRef.current !== threadId) return;
-          const id = conversation?.id ?? null;
+          const resolvedConversationId = conversation?.id ?? null;
           const hintKey = chatConversationHintKey(threadId, sessionUserId);
           if (hintKey) {
-            if (id) cacheSet(hintKey, id);
+            if (resolvedConversationId) cacheSet(hintKey, resolvedConversationId);
             else cacheDelete(hintKey);
           }
-          conversationIdRef.current = id;
-          setConversationState({ threadId, id });
-          const finishInitialPage = id
-            ? entryConversationId === null || id === entryConversationId
+          conversationIdRef.current = resolvedConversationId;
+          setConversationState({ threadId, id: resolvedConversationId });
+          const finishInitialPage = resolvedConversationId
+            ? entryConversationId === null || resolvedConversationId === entryConversationId
               ? earlyPage
-              : prefetchChatEntry(() => queryRows(undefined, id))
+              : prefetchChatEntry(() => queryRows(undefined, resolvedConversationId))
             : null;
           const cleanupDeletedMessageIds = new Set<string>();
           // Clear viewed Vanish rows on entry before hydrating either cache or
           // the server response. This is intentionally the authenticated
           // Social Chat cleanup path, not a client-side delete shortcut.
-          if (id) {
+          if (resolvedConversationId) {
             try {
-              const cleanup = earlyCleanup && id === entryConversationId
+              const cleanup = earlyCleanup && resolvedConversationId === entryConversationId
                 ? await earlyCleanup
                 : await deleteViewedSocialMessagesOnExit({
-                    data: { conversationId: id },
+                    data: { conversationId: resolvedConversationId },
                   });
               if (!cleanup) throw new Error("Vanish cleanup did not complete.");
               const deletedIds = new Set(cleanup.deletedMessageIds);
@@ -2668,7 +2758,7 @@ export function useThreadMessages(
             clearGenerationAtEntry === clearGenerationRef.current
             ? finishInitialPage(new Set(cleanupDeletedMessageIds))
             : undefined;
-          void load(id, true, cleanedRows);
+          void load(resolvedConversationId, true, cleanedRows);
         } else {
           conversationIdRef.current = null;
           setConversationState({ threadId, id: null });
