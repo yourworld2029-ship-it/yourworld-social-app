@@ -24,16 +24,27 @@ export function nativeChatBackDestination(pathname: string): "/chat" | "/" | nul
 }
 
 /**
- * Start the first page request alongside mandatory entry cleanup. Its rows
- * are not released to the thread until cleanup has returned its delete list.
+ * Only explicitly permanent rows may arrive before entry cleanup.
+ * Vanish and legacy/unknown modes still wait for the server's deleted IDs.
+ * This does not replace the screen's independent capture/Secret Lock gate.
  */
-export function prefetchChatEntry<T extends { id: string }>(
+export function prefetchChatEntry<T extends {
+  id: string;
+  auto_delete_mode?: unknown;
+}>(
   read: () => Promise<T[] | null>,
+  onPermanentRows?: (rows: T[]) => void,
 ) {
   const result = read().then(
-    (rows) => ({ rows } as const),
+    (rows) => {
+      const permanentRows = rows?.filter(
+        (row) => row.auto_delete_mode === "off",
+      ) ?? [];
+      if (permanentRows.length) onPermanentRows?.(permanentRows);
+      return { rows } as const;
+    },
     (error: unknown) => ({ error } as const),
-  );
+  ).catch((error: unknown) => ({ error } as const));
   return async (deletedIds: ReadonlySet<string>): Promise<T[] | null> => {
     const settled = await result;
     if ("error" in settled) throw settled.error;

@@ -2682,8 +2682,21 @@ export function useThreadMessages(
           );
           // A tap on the inbox row may already have started the same RLS-backed
           // page read and the normal participant-checked Vanish cleanup.
-          const earlyPage = prefetchChatEntry(() =>
-            entryPrefetch?.page ?? queryRows(undefined, entryConversationId),
+          const earlyPage = prefetchChatEntry(
+            () => entryPrefetch?.page ?? queryRows(undefined, entryConversationId),
+            (permanentRows) => {
+              if (
+                !alive ||
+                threadIdRef.current !== threadId ||
+                messagesThreadIdRef.current !== threadId ||
+                clearGenerationAtEntry !== clearGenerationRef.current
+              ) return;
+              // Entry cleanup deletes viewed after_view rows, never explicit
+              // permanent rows. Do not make ordinary history wait for
+              // its authenticated storage purge + RPC round trips.
+              // Android capture protection and Secret Lock still gate rendering.
+              merge(permanentRows, true);
+            },
           );
           const earlyCleanup = entryPrefetch?.cleanup ?? (entryConversationId
             ? deleteViewedSocialMessagesOnExit({
@@ -2773,7 +2786,7 @@ export function useThreadMessages(
     return () => {
       alive = false;
     };
-  }, [threadId, pair, load, initialUserId, entryConversationId, queryRows]);
+  }, [threadId, pair, load, initialUserId, entryConversationId, queryRows, merge]);
 
   useEffect(() => {
     let alive = true;

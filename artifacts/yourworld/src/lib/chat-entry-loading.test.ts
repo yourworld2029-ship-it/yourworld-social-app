@@ -115,6 +115,40 @@ test("prefetch rethrows fetch failures to the regular chat loader", async () => 
   await assert.rejects(finishPage(new Set()), cause);
 });
 
+test("permanent history arrives while cleanup is pending, but Vanish and unknown rows stay withheld", async () => {
+  const shown: string[][] = [];
+  const rows = [
+    { id: "permanent", auto_delete_mode: "off" },
+    { id: "system", auto_delete_mode: "after_view", is_system_message: true },
+    { id: "viewed-vanish", auto_delete_mode: "after_view" },
+    { id: "unread-vanish", auto_delete_mode: "after_view" },
+    { id: "legacy" },
+    { id: "unknown", auto_delete_mode: "future-mode" },
+  ];
+  const finishPage = prefetchChatEntry(
+    async () => rows,
+    (permanent) => shown.push(permanent.map((row) => row.id)),
+  );
+  // No cleanup result has been supplied, so the old implementation showed nothing.
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
+  assert.deepEqual(shown, [["permanent"]]);
+  const cleaned = await finishPage(new Set(["viewed-vanish"]));
+  assert.deepEqual(cleaned?.map((row) => row.id), [
+    "permanent", "system", "unread-vanish", "legacy", "unknown",
+  ]);
+});
+
+test("a Vanish-only page is never emitted before cleanup", async () => {
+  let earlyEmissions = 0;
+  const finishPage = prefetchChatEntry(
+    async () => [{ id: "viewed", auto_delete_mode: "after_view" }],
+    () => earlyEmissions++,
+  );
+  await new Promise<void>((resolve) => queueMicrotask(resolve));
+  assert.equal(earlyEmissions, 0);
+  assert.deepEqual(await finishPage(new Set(["viewed"])), []);
+});
+
 test("chat entry starts the first page and known-thread cleanup before conversation lookup", () => {
   const chatRoute = readFileSync(
     new URL("./social-data.ts", import.meta.url),
