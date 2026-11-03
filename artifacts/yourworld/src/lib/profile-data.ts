@@ -12,7 +12,7 @@ import {
   validateVerificationDocumentFile,
   validateVerificationVideoSize,
 } from "@/lib/verification-upload-rules";
-import { fetchProfilePostsPage } from "@/lib/profile-posts";
+import { fetchProfilePostCount, fetchProfilePostsPage } from "@/lib/profile-posts";
 import {
   isSportsIdentityCategory,
   normalizeNormalProfileCategories,
@@ -892,6 +892,7 @@ export function useMyProfile() {
   const [avatarSrc, setAvatarSrc] = useState<string | null>(null);
   const [coverSrc, setCoverSrc] = useState<string | null>(null);
   const [posts, setPosts] = useState<DbPost[]>([]);
+  const [postCount, setPostCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [mediaLoading, setMediaLoading] = useState(true);
   const loadInFlight = useRef<Promise<void> | null>(null);
@@ -921,6 +922,7 @@ export function useMyProfile() {
         setAvatarSrc(null);
         setCoverSrc(null);
         setPosts([]);
+        setPostCount(0);
         setMediaLoading(false);
         setLoading(false);
         return;
@@ -969,19 +971,25 @@ export function useMyProfile() {
 
       const loadSecondary = async () => {
         try {
-          const myPosts = await fetchProfilePostsPage(uid, 0, 12, {
-            includeArchived: true,
-          });
+          const [myPosts, exactPostCount] = await Promise.all([
+            fetchProfilePostsPage(uid, 0, 12, { includeArchived: true }),
+            fetchProfilePostCount(uid).catch((cause) => {
+              console.warn("[profile] exact media count unavailable", cause);
+              return null;
+            }),
+          ]);
           if (generation !== loadGeneration.current) return;
 
           setPosts(
             myPosts
               .filter((post) => !isPostDeleted(post.id)) as DbPost[],
           );
+          setPostCount(exactPostCount);
         } catch (cause) {
           if (generation === loadGeneration.current) {
             console.error("[profile] own profile media load failed", cause);
             setPosts([]);
+            setPostCount(null);
           }
         } finally {
           if (generation === loadGeneration.current) setMediaLoading(false);
@@ -1015,6 +1023,7 @@ export function useMyProfile() {
         setAvatarSrc(null);
         setCoverSrc(null);
         setPosts([]);
+        setPostCount(0);
         setLoading(true);
         setMediaLoading(false);
         void load();
@@ -1022,6 +1031,17 @@ export function useMyProfile() {
     });
     return () => sub.subscription.unsubscribe();
   }, [load]);
+
+  const refreshPostCount = useCallback(async () => {
+    const targetUserId = userId;
+    if (!targetUserId) return;
+    try {
+      const nextCount = await fetchProfilePostCount(targetUserId);
+      if (loadedUserId.current === targetUserId) setPostCount(nextCount);
+    } catch (cause) {
+      console.warn("[profile] exact media count refresh unavailable", cause);
+    }
+  }, [userId]);
 
   const uploadImage = useCallback(
     async (file: File, kind: "avatar" | "cover", uid: string) => {
@@ -1104,6 +1124,7 @@ export function useMyProfile() {
     avatarSrc,
     coverSrc,
     posts: visiblePosts,
+    postCount,
     grid,
     reels,
     archived,
@@ -1111,6 +1132,7 @@ export function useMyProfile() {
     mediaLoading,
     save,
     reload: () => load(true),
+    refreshPostCount,
     removePost: (postId: string) =>
       setPosts((current) => current.filter((post) => post.id !== postId)),
     patchPost: (next: DbPost) =>

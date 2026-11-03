@@ -171,11 +171,13 @@ function ProfilePage() {
     grid,
     reels,
     posts,
+    postCount,
     loading,
     mediaLoading,
     save,
     userId,
     reload,
+    refreshPostCount,
     removePost,
     patchPost,
   } =
@@ -1153,6 +1155,7 @@ function ProfilePage() {
       posts={posts}
       grid={grid}
       reels={reels}
+      totalPostCount={postCount}
       downloads={downloads}
       downloadsLoading={downloadsLoading}
       savedVideos={savedVideosQuery.data ?? []}
@@ -1190,6 +1193,7 @@ function ProfilePage() {
       onEditProfile={() => setEditOpen(true)}
       onOpen={openViewer}
       onManage={openManage}
+      onPostDeleted={refreshPostCount}
       onOpenDownload={(record) => void openDownloadedVideo(record)}
       onDeleteDownload={deleteDownloadedVideo}
       onOpenSavedVideo={(video) =>

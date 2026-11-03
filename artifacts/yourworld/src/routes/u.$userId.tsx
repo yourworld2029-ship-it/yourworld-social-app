@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { dmThreadId, resolveMediaUrl, type DbPost } from "@/lib/social-data";
 import { isRealUserId, useFollowCounts } from "@/lib/follow-data";
-import { fetchProfilePostsPage } from "@/lib/profile-posts";
+import { fetchProfilePostCount, fetchProfilePostsPage } from "@/lib/profile-posts";
 import { historyBackOr } from "@/lib/navigation";
 import { useYw } from "@/lib/yw-store";
 import { useAuth, useResumeAuthAction } from "@/lib/auth-store";
@@ -67,6 +67,7 @@ function PublicProfilePage() {
   const [profile, setProfile] = useState<PublicProfile | null>(null);
   const [avatarSrc, setAvatarSrc] = useState<string | null>(null);
   const [posts, setPosts] = useState<DbPost[]>([]);
+  const [postCount, setPostCount] = useState<number | null>(null);
   const [hasMoreMedia, setHasMoreMedia] = useState(false);
   const [loading, setLoading] = useState(true);
   const [mediaLoading, setMediaLoading] = useState(true);
@@ -92,6 +93,7 @@ function PublicProfilePage() {
     setMediaError(null);
     setProfile(null);
     setPosts([]);
+    setPostCount(null);
     setHasMoreMedia(false);
     mediaLoadInFlightRef.current = false;
     setAvatarSrc(null);
@@ -153,10 +155,17 @@ function PublicProfilePage() {
       }
 
       try {
-        const firstPage = await fetchPublicPostsPage(targetId, 0);
+        const [firstPage, exactPostCount] = await Promise.all([
+          fetchPublicPostsPage(targetId, 0),
+          fetchProfilePostCount(targetId).catch((error) => {
+            console.warn("[PublicProfilePage] exact media count unavailable", error);
+            return null;
+          }),
+        ]);
         if (requestId !== loadRequestRef.current) return;
         setPosts(firstPage.slice(0, PUBLIC_PROFILE_MEDIA_PAGE_SIZE));
         setHasMoreMedia(firstPage.length > PUBLIC_PROFILE_MEDIA_PAGE_SIZE);
+        setPostCount(exactPostCount);
       } catch (error) {
         if (requestId !== loadRequestRef.current) return;
         console.error("[PublicProfilePage] unable to load profile media", error);
@@ -214,6 +223,18 @@ function PublicProfilePage() {
       }
     }
   }, [hasMoreMedia, mediaLoading, posts.length, resolvedUserId]);
+
+  const refreshPostCount = useCallback(() => {
+    if (!resolvedUserId) return;
+    const requestId = loadRequestRef.current;
+    void fetchProfilePostCount(resolvedUserId)
+      .then((count) => {
+        if (requestId === loadRequestRef.current) setPostCount(count);
+      })
+      .catch((error) => {
+        console.warn("[PublicProfilePage] exact media count refresh unavailable", error);
+      });
+  }, [resolvedUserId]);
 
   useEffect(() => {
     if (!isOwnProfile) return;
@@ -336,6 +357,7 @@ function PublicProfilePage() {
       posts={posts}
       grid={grid}
       reels={reels}
+      totalPostCount={postCount}
       mediaLoading={mediaLoading}
       hasMoreMedia={hasMoreMedia}
       onLoadMoreMedia={loadMoreMedia}
@@ -361,6 +383,7 @@ function PublicProfilePage() {
       onMessage={onMessage}
       onBack={onBack}
       onOpen={openViewer}
+      onPostDeleted={refreshPostCount}
       emptyVideos={mediaError ?? (mediaLoading ? "Loading posts…" : "No posts yet.")}
       emptyReels={mediaError ?? (mediaLoading ? "Loading reels…" : "No posts yet.")}
       selectedTab={selectedTab}

@@ -86,6 +86,7 @@ export type ProfileTemplateProps = {
   posts: DbPost[];
   grid: DbPost[];
   reels: DbPost[];
+  totalPostCount?: number | null;
   downloads?: DownloadedVideo[];
   downloadsLoading?: boolean;
   savedVideos?: LongVideo[];
@@ -110,6 +111,7 @@ export type ProfileTemplateProps = {
   onMessage?: () => void;
   onOpen: (post: DbPost) => void;
   onManage?: (post: DbPost) => void;
+  onPostDeleted?: () => void;
   onOpenDownload?: (video: DownloadedVideo) => void;
   onDeleteDownload?: (video: DownloadedVideo) => Promise<void> | void;
   onOpenDownloadAthlete?: (video: DownloadedVideo) => void;
@@ -145,6 +147,7 @@ export function ProfileTemplate({
   posts,
   grid,
   reels,
+  totalPostCount,
   savedVideos = [],
   savedVideosLoading = false,
   savedVideosError = false,
@@ -167,6 +170,7 @@ export function ProfileTemplate({
   onMessage,
   onOpen,
   onManage,
+  onPostDeleted,
   onOpenSavedVideo,
   onRemoveSavedVideo,
   selectedTab,
@@ -184,6 +188,7 @@ export function ProfileTemplate({
   const [nationalAwardBadge, setNationalAwardBadge] =
     useState<NationalAwardPublicBadge | null>(null);
   const [deletedPostIds, setDeletedPostIds] = useState<Set<string>>(() => new Set());
+  const deletedPostIdsRef = useRef(new Set<string>());
   const profilePostsRef = useRef(posts);
   const src = mediaSrc;
 
@@ -192,19 +197,23 @@ export function ProfileTemplate({
   }, [posts]);
 
   useEffect(() => {
+    deletedPostIdsRef.current.clear();
     setDeletedPostIds(new Set());
   }, [profile.id]);
 
   const hideDeletedPost = useCallback(
     (postId: string) => {
+      if (deletedPostIdsRef.current.has(postId)) return;
+      deletedPostIdsRef.current.add(postId);
       setDeletedPostIds((current) => {
         if (current.has(postId)) return current;
         const next = new Set(current);
         next.add(postId);
         return next;
       });
+      onPostDeleted?.();
     },
-    [],
+    [onPostDeleted],
   );
 
   useEffect(() => {
@@ -251,8 +260,11 @@ export function ProfileTemplate({
     [isRemoved, reels],
   );
   const postCount = useMemo(
-    () => countProfileMediaRows([...visibleGrid, ...visibleReels]),
-    [visibleGrid, visibleReels],
+    () =>
+      typeof totalPostCount === "number"
+        ? Math.max(0, totalPostCount)
+        : countProfileMediaRows([...visibleGrid, ...visibleReels]),
+    [totalPostCount, visibleGrid, visibleReels],
   );
   const videoItems = useMemo(
     () =>
@@ -284,14 +296,29 @@ export function ProfileTemplate({
   );
   const reelItems = useMemo(
     () =>
-      sortPinned(visibleReels).map((post) => ({
-        src: post.thumbnail_url ?? post.cover_image ?? post.media_url,
-        mediaUrl: post.media_url,
-        thumbnail: post.thumbnail_url ?? post.cover_image,
-        type: "video",
-        post,
-        ratio: mediaAspect(post),
-      })),
+      sortPinned(visibleReels).map((post) => {
+        const extendedPost = post as DbPost & {
+          thumbnail?: string | null;
+          cover_image_url?: string | null;
+          poster_url?: string | null;
+        };
+        const thumbnail =
+          [
+            post.thumbnail_url,
+            extendedPost.thumbnail,
+            post.cover_image,
+            extendedPost.cover_image_url,
+            extendedPost.poster_url,
+          ].find((value) => typeof value === "string" && value.trim()) ?? null;
+        return {
+          src: thumbnail ?? post.media_url,
+          mediaUrl: post.media_url,
+          thumbnail,
+          type: "video",
+          post,
+          ratio: mediaAspect(post),
+        };
+      }),
     [visibleReels],
   );
   const activeTab: ProfileTab =
@@ -552,6 +579,7 @@ export function ProfileTemplate({
               onOpen={onOpen}
               onManage={onManage}
               items={reelItems}
+              eagerVideoThumbnails
               profileOwnerId={profile.id}
               allowPrivateOwnerPreview={isOwner}
             />
@@ -818,9 +846,13 @@ export function MediaGrid({
                 loading={eagerVideo ? "eager" : "lazy"}
                 fetchPriority={eagerVideo && i < 3 ? "high" : "auto"}
                 resolveFrameMediaSource={canReadPreview}
-                avoidBlackFrames={it.post?.kind === "video"}
-                frameCaptureTimeSeconds={it.post?.kind === "video" ? 1 : 0.1}
-                frameCacheKey={it.post?.kind === "video" ? `profile-video:${it.post.id}` : undefined}
+                avoidBlackFrames
+                frameCaptureTimeSeconds={1}
+                frameCacheKey={
+                  it.post?.id
+                    ? `profile-${it.post.kind === "reel" ? "reel" : "video"}:${it.post.id}`
+                    : undefined
+                }
                 showPlaceholderWhileLoading={eagerVideo}
                 className={`h-full w-full object-cover${eagerVideo ? " bg-gradient-to-br from-zinc-900 via-zinc-800 to-black" : ""}`}
               />

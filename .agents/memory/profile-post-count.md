@@ -3,8 +3,8 @@ name: Profile post count
 description: YourWorld profile Posts count behavior for Videos, Reels, and deletion.
 ---
 
-The profile Posts number should match its active displayed Videos and Reels, not an unbounded table-wide count that can include rows the profile list does not currently present. Exclude Moments and rows removed from the profile through local deletion or realtime delete events.
+The profile Posts number should count all active Videos and Reels across pagination, not just the currently loaded page. Exclude archived media, Moments, Live replay backing posts, deleted rows, and duplicate collaboration entries; include accepted collaboration Reels.
 
-**Why:** The user's profile can show a limited active media list while raw database queries return additional rows; showing the raw total produced a count that contradicted the visible 8 Videos + 4 Reels.
+**Why:** Profile grids load media in pages, so deriving the header count from the current page undercounts creators with older media, while an unfiltered database count can include items that are not shown in Video/Reel tabs.
 
-**How to apply:** Derive the number from the same filtered Video/Reel arrays used by the profile grid, deduplicate by post ID, and ensure the count recalculates as soon as rows are deleted or additional profile media is loaded.
+**How to apply:** Use an exact count query with the same active-media inclusion rules as the profile tabs, and refresh it after local or realtime deletion events.
