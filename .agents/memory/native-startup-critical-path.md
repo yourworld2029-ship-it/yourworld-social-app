@@ -39,6 +39,12 @@ Release the native splash only after both the local document commit and the Reac
 
 **How to apply:** Gate compositor acknowledgement on both native `onPageCommitVisible` for the local app URL and the React shell's startup bridge signal. Never release solely on download progress or document commit, and do not wait for network-dependent feed data.
 
+Retain the native splash with its exit overlay while awaiting the WebView compositor; do not use a keep-on-screen pre-draw condition tied to the compositor callback.
+
+**Why:** A pre-draw gate and compositor-ready signal can wait on each other. The previous implementation blocked drawing until that signal or an eight-second deadline, despite repeated reports that the launch gap persisted. Native visual verification is still needed; source tests alone cannot prove the phone's handoff is seamless.
+
+**How to apply:** Allow Android drawing immediately, retain the existing splash view provider, and remove it on compositor acknowledgement. Handle acknowledgement arriving before the provider and keep a bounded failure watchdog. Do not change feed styling or bypass authentication.
+
 Keep the home feed's loading surface visibly distinct from the black page background, and run independent feed metadata/visibility reads in parallel after the post IDs are known.
 
 **Why:** The launch recording showed the shell painting while the main feed stayed empty; sequential live-replay, author/interaction, and per-user suppression reads extended that gap. Persisting stale feed rows instead could briefly expose content that was deleted, made private, or suppressed.

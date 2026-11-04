@@ -227,7 +227,7 @@ test("known-thread protection checks keep the cached conversation hint on first 
 
 test("native splash waits for the committed WebView frame, not document progress", () => {
   const activity = readFileSync(new URL("../../android/app/src/main/java/com/yourworld/app/MainActivity.java", import.meta.url), "utf8");
-  assert.match(activity, /!firstWebFrameReady &&/);
+  assert.doesNotMatch(activity, /setKeepOnScreenCondition/);
   assert.match(activity, /postVisualStateCallback/);
   assert.doesNotMatch(activity, /getProgress\(\)/);
 });

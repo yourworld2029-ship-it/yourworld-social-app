@@ -17,6 +17,7 @@ import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.splashscreen.SplashScreen;
+import androidx.core.splashscreen.SplashScreenViewProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -31,6 +32,7 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean localDocumentCommitted;
     private volatile boolean startupShellReady;
     private volatile boolean firstFrameCallbackPending;
+    private SplashScreenViewProvider startupSplash;
     private static volatile boolean appForeground;
     private volatile boolean videoPipActive;
     private volatile boolean videoPipPlaying;
@@ -44,13 +46,19 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // Document progress=100 does NOT mean React has painted a frame.
-        // Keep the existing artwork until the DOM commit is acknowledged by
-        // WebView's compositor. The deadline is a failure watchdog, not a delay.
+        // Keep the artwork as an overlay, NOT a pre-draw gate. Blocking
+        // pre-draw while waiting for WebView's compositor can prevent the very
+        // frame we are waiting for and expose the black window at the deadline.
         SplashScreen splashScreen = SplashScreen.installSplashScreen(this);
-        final long splashDeadline = android.os.SystemClock.uptimeMillis() + 8000;
-        splashScreen.setKeepOnScreenCondition(() ->
-            !firstWebFrameReady && android.os.SystemClock.uptimeMillis() < splashDeadline);
+        splashScreen.setOnExitAnimationListener(provider -> {
+            startupSplash = provider;
+            if (firstWebFrameReady) {
+                removeStartupSplash();
+            } else {
+                // Failure watchdog only: never block the Android drawing loop.
+                getWindow().getDecorView().postDelayed(this::removeStartupSplash, 8000);
+            }
+        });
         registerPlugin(StartupBridgePlugin.class);
         registerPlugin(DeviceFingerprintPlugin.class);
         registerPlugin(PrivacyBridgePlugin.class);
@@ -75,9 +83,6 @@ public class MainActivity extends BridgeActivity {
                 requestFirstWebFrameAcknowledgement(view);
             }
         });
-        // No extra exit animation between the committed shell and the app.
-        splashScreen.setOnExitAnimationListener(provider -> provider.remove());
-
         prepareForIncomingCall(getIntent());
         CallPushPlugin.captureNotificationAction(getIntent());
         CallPushPlugin.captureAppNotificationAction(getIntent());
@@ -141,8 +146,15 @@ public class MainActivity extends BridgeActivity {
                 firstWebFrameReady = true;
                 firstFrameCallbackPending = false;
                 webView.invalidate();
+                removeStartupSplash();
             }
         });
+    }
+
+    private void removeStartupSplash() {
+        if (startupSplash == null) return;
+        startupSplash.remove();
+        startupSplash = null;
     }
 
     @Override

@@ -18,12 +18,12 @@ test("Android launch splash uses a branded surface and waits for the first WebVi
   );
   assert.match(theme, /windowSplashScreenBackground">#24102F</);
   assert.doesNotMatch(theme, /windowSplashScreenBackground">#000000</);
-  assert.match(activity, /!firstWebFrameReady &&/);
+  assert.doesNotMatch(activity, /setKeepOnScreenCondition/);
   assert.match(activity, /postVisualStateCallback/);
   assert.match(activity, /addWebViewListener\(new WebViewListener/);
   const startupListener = activity.slice(
     activity.indexOf("getBridge().addWebViewListener"),
-    activity.indexOf("// No extra exit animation"),
+    activity.indexOf("prepareForIncomingCall(getIntent())"),
   );
   assert.match(startupListener, /onPageCommitVisible\(WebView view, String url\)/);
   assert.match(startupListener, /if \(!"https:\/\/localhost\/"\.equals\(url\)\) return;\s*localDocumentCommitted = true;\s*requestFirstWebFrameAcknowledgement\(view\);/);
@@ -31,7 +31,9 @@ test("Android launch splash uses a branded surface and waits for the first WebVi
   assert.match(activity, /startupShellReady = true;\s*requestFirstWebFrameAcknowledgement\(webView\);/);
   assert.match(activity, /!localDocumentCommitted\s*\|\|\s*!startupShellReady/);
   assert.match(app, /notifyNativeStartupReady\(\)/);
-  assert.match(activity, /setOnExitAnimationListener\(provider -> provider.remove\(\)\)/);
+  assert.match(activity, /setOnExitAnimationListener\(provider -> \{\s*startupSplash = provider;/);
+  assert.match(activity, /webView\.invalidate\(\);\s*removeStartupSplash\(\);/);
+  assert.match(activity, /postDelayed\(this::removeStartupSplash, 8000\)/);
 });
 
 test("security-pending chat renders navigable public chrome, not a blank screen", () => {
