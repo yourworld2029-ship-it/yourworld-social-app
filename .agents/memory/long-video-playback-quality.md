@@ -16,3 +16,9 @@ Manual quality labels apply to both portrait and landscape long videos. Match HL
 **How to apply:** Use live manifest levels when the user taps a quality option and match by `min(width, height)` when both dimensions are known. Use HLS.js's seamless next-fragment switch, not its immediate buffer-flushing switch: flushing the playing fragment introduces a visible interruption. Deduplicate against the requested manual level while the old level is still playing.
 
 **Why:** The user reported slow manual quality changes in the long-video recording. A quality change must preserve continuous playback while the selected rendition loads; it cannot guarantee a network download in microseconds.
+
+Prepare adaptive streaming qualities ahead of taps for existing long videos, preserving original files and existing access/download rules. Keep this processing limited to long videos, not Reels or UI changes.
+
+**Why:** The user explicitly approved preparing existing long videos on Cloudflare after the first-use MP4 conversion delay was explained.
+
+**How to apply:** Verify Stream permissions for the configured account before importing; an active API token alone does not prove account-level Stream access. Do not switch stored playback sources until the imported asset is ready.
