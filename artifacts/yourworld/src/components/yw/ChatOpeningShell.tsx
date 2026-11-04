@@ -1,5 +1,6 @@
 import { ArrowLeft } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
+import { ChatViewport } from "./ChatViewport";
 
 /** Public chrome only: never pass messages, drafts, or private settings here. */
 export function ChatOpeningShell({
@@ -10,6 +11,7 @@ export function ChatOpeningShell({
   onBack: () => void;
 }) {
   return (
+    <ChatViewport>
     <div
       className="fixed inset-0 z-50 flex h-[100dvh] max-h-[100dvh] w-screen flex-col overflow-hidden bg-black font-sans text-white"
       data-testid="chat-opening-shell"
@@ -34,6 +36,7 @@ export function ChatOpeningShell({
         </div>
       </div>
     </div>
+    </ChatViewport>
   );
 }
 

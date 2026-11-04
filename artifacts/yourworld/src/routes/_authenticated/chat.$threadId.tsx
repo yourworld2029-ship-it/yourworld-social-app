@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from "react";
+import { ChatViewport } from "@/components/yw/ChatViewport";
+import { createChatBottomAnchor } from "@/lib/chat-bottom-anchor";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { ChatOpeningShell, ChatOpeningPending } from "@/components/yw/ChatOpeningShell";
 import { CHAT_ROUTE_PENDING_MS } from "@/lib/chat-entry-loading";
@@ -1086,7 +1088,7 @@ function NativeChatThreadPage() {
   const [initialUnreadReadyKey, setInitialUnreadReadyKey] = useState<string | null>(() =>
     currentUserId ? `${threadId}:${currentUserId}` : null,
   );
-  const [initialUnreadTargetRevision, setInitialUnreadTargetRevision] = useState(0);
+  const [, setInitialUnreadTargetRevision] = useState(0);
   const openViewOnce = useCallback(async (message: Message) => {
     if (
       !message.viewOnce ||
@@ -1951,6 +1953,12 @@ function NativeChatThreadPage() {
     chatProtectionDecisionReady,
     chatSecurityScopeKey,
   );
+  const hideChatUntilSecure = shouldHideAndroidChatUntilSecure(
+    isNativeAndroid(),
+    chatProtectionDecisionReady,
+    protectChatEnabled,
+    chatScreenSecurityReady,
+  );
   useEffect(() => {
     if (!currentUserId || !chatProtectionDecisionReady) return;
     void setThreadCacheProtection(threadId, currentUserId, protectChatEnabled);
@@ -2659,8 +2667,6 @@ function NativeChatThreadPage() {
   const didInitialThreadScroll = useRef(false);
   const lastMessageKeyRef = useRef<string | null>(null);
   const lastScrollThreadIdRef = useRef(threadId);
-  const initialUnreadLoadCursorRef = useRef<string | null>(null);
-  const lastScrolledInitialUnreadIdRef = useRef<string | null>(null);
   const scrollToLatest = useCallback((messageId: string | null = null, initial = false) => {
     const target = messagesEndRef.current;
     const container = scrollRef.current;
@@ -2713,23 +2719,12 @@ function NativeChatThreadPage() {
       lastMessageKeyRef.current = null;
       didFirstScroll.current = false;
       didInitialThreadScroll.current = false;
-      initialUnreadMessageRef.current = null;
-      initialUnreadLoadCursorRef.current = null;
-      lastScrolledInitialUnreadIdRef.current = null;
       keepScrollRef.current = null;
     }
 
-    const currentInitialUnreadId =
-      initialUnreadMessageRef.current?.threadId === threadId
-        ? initialUnreadMessageRef.current.messageId
-        : null;
-    if (
-      didInitialThreadScroll.current &&
-      initialUnreadTargetRevision > 0 &&
-      currentInitialUnreadId !== lastScrolledInitialUnreadIdRef.current
-    ) {
-      didInitialThreadScroll.current = false;
-    }
+    // The refs are absent while the capture-protection shell is mounted.
+    // Retry on its readiness transition, not only when message data changes.
+    if (hideChatUntilSecure || (secretLock && !chatUnlocked)) return;
 
     const newest = messages[messages.length - 1];
     const nextKey = newest ? `${newest.id}:${newest.ts}` : null;
@@ -2737,35 +2732,9 @@ function NativeChatThreadPage() {
     lastMessageKeyRef.current = nextKey;
 
     if (!didInitialThreadScroll.current) {
-      const readyKey = currentUserId ? `${threadId}:${currentUserId}` : null;
-      if (
-        messagesLoading ||
-        !readyKey ||
-        initialUnreadReadyKey !== readyKey ||
-        loadingMore
-      ) {
-        return;
-      }
-
-      const targetMessageId =
-        initialUnreadMessageRef.current?.threadId === threadId
-          ? initialUnreadMessageRef.current.messageId
-          : null;
-      const targetIsLoaded =
-        !targetMessageId || messages.some((message) => message.id === targetMessageId);
-      if (targetMessageId && !targetIsLoaded && hasMore && messages.length > 0) {
-        const oldestLoadedId = messages[0]?.id ?? "";
-        const cursor = `${threadId}:${oldestLoadedId}`;
-        if (initialUnreadLoadCursorRef.current !== cursor) {
-          initialUnreadLoadCursorRef.current = cursor;
-          keepScrollRef.current = null;
-          void loadOlder();
-          return;
-        }
-      }
+      if (!messages.length || loadingMore) return;
       keepScrollRef.current = null;
-      scrollToLatest(targetIsLoaded ? targetMessageId : null, true);
-      lastScrolledInitialUnreadIdRef.current = targetIsLoaded ? targetMessageId : null;
+      scrollToLatest(null, true);
       return;
     }
 
@@ -2783,11 +2752,9 @@ function NativeChatThreadPage() {
       scrollToLatest();
     }
   }, [
-    currentUserId,
-    hasMore,
-    initialUnreadReadyKey,
-    initialUnreadTargetRevision,
-    loadOlder,
+    hideChatUntilSecure,
+    secretLock,
+    chatUnlocked,
     loadingMore,
     messages,
     messagesLoading,
@@ -2795,9 +2762,26 @@ function NativeChatThreadPage() {
     threadId,
   ]);
 
+  useLayoutEffect(() => {
+    if (hideChatUntilSecure || (secretLock && !chatUnlocked)) return;
+    const viewport = scrollRef.current;
+    const list = messagesEndRef.current?.parentElement;
+    if (!viewport || !list) return;
+    const anchor = createChatBottomAnchor(viewport);
+    const onScroll = () => anchor.onScroll();
+    viewport.addEventListener("scroll", onScroll, { passive: true });
+    const observer = new ResizeObserver(() => anchor.onResize());
+    observer.observe(list);
+    observer.observe(viewport);
+    return () => {
+      observer.disconnect();
+      viewport.removeEventListener("scroll", onScroll);
+    };
+  }, [threadId, hideChatUntilSecure, secretLock, chatUnlocked]);
+
   const onScrollMessages = () => {
     const el = scrollRef.current;
-    if (!el?.isConnected || el.scrollTop > 80 || loadingMore || !hasMore) return;
+    if (!didInitialThreadScroll.current || !el?.isConnected || el.scrollTop > 80 || loadingMore || !hasMore) return;
     keepScrollRef.current = el.scrollHeight;
     void loadOlder();
   };
@@ -3361,14 +3345,7 @@ function NativeChatThreadPage() {
   };
 
   // Fail closed for message content, not for the public header/loading shell.
-  if (
-    shouldHideAndroidChatUntilSecure(
-      isNativeAndroid(),
-      chatProtectionDecisionReady,
-      protectChatEnabled,
-      chatScreenSecurityReady,
-    )
-  ) {
+  if (hideChatUntilSecure) {
     return (
       <ChatOpeningShell
         name={peer.peerName || "Chat"}
@@ -3378,7 +3355,7 @@ function NativeChatThreadPage() {
   }
 
   return (
-    <>
+    <ChatViewport>
     <div
       hidden={secretLock && !chatUnlocked}
       data-testid="chat-screen"
@@ -5197,7 +5174,7 @@ function NativeChatThreadPage() {
       error={unlockError}
       onSubmit={verifyUnlockPin}
     />
-    </>
+    </ChatViewport>
 
   );
 }

@@ -63,6 +63,12 @@ Fixed conversation surfaces must not inherit a transformed containing block from
 
 **How to apply:** Neutralize every transformed ancestor only while the conversation or its public loading shell is mounted. Preserve other routes' rendering and the existing chat dimensions, colors, and controls.
 
+Open conversations at the latest message, not the first unread message. Delayed read-receipt responses must not reposition the reader.
+
+**Why:** The user explicitly requires the last message to be visible on entry and reports having to scroll down from the middle of the conversation.
+
+**How to apply:** Keep unread markers and server receipt updates independent of initial scrolling. Retry initial positioning when the protected message surface actually mounts, and follow delayed media growth only while the reader remains at the bottom. Preserve manual reading of older history.
+
 An empty mounting/loading state is not an authoritative cached conversation.
 
 **Why:** Writing the initial empty array before IndexedDB hydration replaced saved history and forced repeat visits to wait for the network, despite earlier route/network optimizations.
