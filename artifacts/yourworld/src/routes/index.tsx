@@ -227,7 +227,10 @@ const HomeVideoFeed = React.memo(function HomeVideoFeed({
           : null;
 
         return (
-          <main className="feed-post-list flex flex-col gap-[10px] max-w-lg mx-auto px-2 sm:px-4 pt-0 pb-4">
+          <main
+            className="feed-post-list flex flex-col gap-[10px] max-w-lg mx-auto px-2 sm:px-4 pt-0 pb-4"
+            data-native-feed-ready={hydrated && !loading ? "true" : "false"}
+          >
             {!hydrated || loading ? (
               <div
                 className="space-y-3 px-4 py-4"

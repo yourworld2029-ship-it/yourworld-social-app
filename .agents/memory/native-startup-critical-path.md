@@ -25,7 +25,7 @@ The native splash must hand off to a committed WebView frame, not a completed do
 
 **Why:** WebView load progress can reach 100 before React's first visible frame; releasing the splash then still exposes the black native background. Earlier loading-shell changes did not resolve the user's report.
 
-**How to apply:** Signal readiness from a committed startup shell and confirm compositor readiness before releasing the splash. Do not delay the readiness signal behind network work or require an animation frame while native pre-draw is blocked.
+**How to apply:** Confirm compositor readiness before releasing the splash. Do not require an animation frame while native pre-draw is blocked. The user's later clarification requires home readiness to mean the completed initial feed render, not its grey placeholder.
 
 Use the app's deep-purple brand surface for the brief native launch splash instead of pure black, while retaining the first-frame handoff.
 
@@ -37,13 +37,19 @@ Release the native splash only after both the local document commit and the Reac
 
 **Why:** Releasing on document commit alone can reveal the WebView before React has committed the visible shell, creating a black launch gap even though the HTML document is loaded.
 
-**How to apply:** Gate compositor acknowledgement on both native `onPageCommitVisible` for the local app URL and the React shell's startup bridge signal. Never release solely on download progress or document commit, and do not wait for network-dependent feed data.
+**How to apply:** Gate compositor acknowledgement on both native `onPageCommitVisible` for the local app URL and React's startup bridge signal. Never release solely on download progress or document commit. For home, signal only after the initial feed exits loading; preserve the bounded native failure watchdog.
 
 Retain the native splash with its exit overlay while awaiting the WebView compositor; do not use a keep-on-screen pre-draw condition tied to the compositor callback.
 
 **Why:** A pre-draw gate and compositor-ready signal can wait on each other. The previous implementation blocked drawing until that signal or an eight-second deadline, despite repeated reports that the launch gap persisted. Native visual verification is still needed; source tests alone cannot prove the phone's handoff is seamless.
 
 **How to apply:** Allow Android drawing immediately, retain the existing splash view provider, and remove it on compositor acknowledgement. Handle acknowledgement arriving before the provider and keep a bounded failure watchdog. Do not change feed styling or bypass authentication.
+
+The user explicitly identified the grey loading-box page as the unwanted startup page, not the existing YourWorld logo splash.
+
+**Why:** Their uploaded recording showed the branded splash followed by grey placeholders and then the feed; the user chose “Grey loading boxes wala page” when asked which stage to remove.
+
+**How to apply:** Keep the existing logo visible through initial home loading and hand off to the committed feed or its terminal empty/error state. Do not remove the logo, restyle the feed, bypass visibility checks, or make sign-in/deep links wait for a home feed they are not opening. Preserve a bounded failure escape rather than covering a broken app forever.
 
 Keep the home feed's loading surface visibly distinct from the black page background, and run independent feed metadata/visibility reads in parallel after the post IDs are known.
 
