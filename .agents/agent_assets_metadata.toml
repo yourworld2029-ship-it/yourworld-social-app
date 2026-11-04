@@ -560,3 +560,17 @@ mtime_ms = 1788168427000
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/bd4436df-857a-4a1b-8d33-2d39f85cd426/e30753d0-0626-4b15-8ab3-c5080e955108"
 storage_version_token = "1793824531318508"
 content_type = "image/png"
+
+[[outputs]]
+id = "Bh__rXWA05qp3pzVNUDq1"
+uri = "file://generated-artifacts/YourWorld-App-Guide-Roman-Hindi.pdf"
+type = "pdf"
+title = "YourWorld App Guide — Roman Hindi"
+description = "8-page overview of the app’s screens, features, settings, creator tools, safety and account security. Prepared from the current project code on 5 November 2026. Financial percentages intentionally omitted because the older PDF was outdated."
+logical_id = "ddc705a6-f881-4d94-9ab3-f12dc1633204"
+content_hash = "sha256:ca5446ac3a2ee70afb432e35c22b33c9a0038c0a4bfdc3431b3afee264922deb"
+size = 224973
+mtime_ms = 1793824787947
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/ddc705a6-f881-4d94-9ab3-f12dc1633204/ba6a93e2-1e99-4485-92c2-e90d6f859cee"
+storage_version_token = "1793824822572290"
+content_type = "application/pdf"
