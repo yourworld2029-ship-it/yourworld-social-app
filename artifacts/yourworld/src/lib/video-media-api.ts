@@ -4,6 +4,9 @@ import { cloudflareStreamDownloadUrl } from "@/lib/cloudflare-stream-media";
 import { resolveMediaUrl } from "@/lib/social-data";
 import { orderedOfflineSources } from "@/lib/offline-source-order";
 import type { VideoQualityTier } from "@/lib/video-quality";
+import { createPlaybackQualityCache } from "@/lib/playback-quality-cache";
+
+const playbackQualityCache = createPlaybackQualityCache<string>();
 
 class MediaRequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -91,18 +94,24 @@ export async function resolveAuthorizedPlaybackRendition(
   postId: string,
   quality: Extract<AuthorizedOfflineQuality, "360p" | "480p" | "720p" | "1080p">,
 ) {
-  const payload = await postAuthorizedMediaRequest(
-    "/api/media/playback-rendition",
-    { postId, quality },
-    11 * 60 * 1000,
-  );
-  if (payload.actualQuality !== quality) {
-    throw new MediaRequestError(
-      `The exact ${quality} playback rendition is unavailable.`,
-      422,
-    );
+  const { data, error } = await supabase.auth.getSession();
+  if (error || !data.session?.access_token) {
+    throw new MediaRequestError("Sign in to access this video.", 401);
   }
-  return payload.url;
+  return playbackQualityCache.get(data.session.access_token, `${postId}:${quality}`, async () => {
+    const payload = await postAuthorizedMediaRequest(
+      "/api/media/playback-rendition",
+      { postId, quality },
+      11 * 60 * 1000,
+    );
+    if (payload.actualQuality !== quality) {
+      throw new MediaRequestError(
+        `The exact ${quality} playback rendition is unavailable.`,
+        422,
+      );
+    }
+    return payload.url;
+  });
 }
 
 export async function resolveAuthorizedOfflineSource(

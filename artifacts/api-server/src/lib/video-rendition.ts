@@ -28,7 +28,7 @@ const QUALITY_ORDER: DetectedVideoQuality[] = [
 ];
 const TOOL_TIMEOUT_MS = 10 * 60 * 1000;
 
-function runVideoTool(command: "ffmpeg" | "ffprobe", args: string[]) {
+function runVideoTool(command: "ffmpeg" | "ffprobe", args: string[], timeoutMs = TOOL_TIMEOUT_MS) {
   return new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -37,7 +37,7 @@ function runVideoTool(command: "ffmpeg" | "ffprobe", args: string[]) {
     const timeout = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
-    }, TOOL_TIMEOUT_MS);
+    }, timeoutMs);
 
     child.stdout.on("data", (chunk: Buffer) => {
       stdout = `${stdout}${chunk.toString("utf8")}`.slice(-64_000);
@@ -198,10 +198,12 @@ export async function createVideoRendition(
   outputPath: string,
   quality: RenditionQuality,
   bitrateScale = 1,
+  timeoutMs = TOOL_TIMEOUT_MS,
 ) {
   await runVideoTool(
     "ffmpeg",
     qualityRenditionArgs(inputPath, outputPath, quality, bitrateScale),
+    timeoutMs,
   );
 }
 

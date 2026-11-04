@@ -8,9 +8,37 @@ import cors from "cors";
 import express from "express";
 import pino from "pino";
 import pinoHttp from "pino-http";
-import mediaRouter from "./media";
+import mediaRouter, { prepareStoredLongVideoQualities } from "./media";
 
 const nativeFetch = globalThis.fetch.bind(globalThis);
+
+test("quality preparation never processes Reels or deleted videos", async (t) => {
+  setTestEnvironment(t);
+  for (const row of [
+    { id: "post-1", kind: "reel", user_id: "owner" },
+    { id: "post-1", kind: "video", user_id: "owner", is_deleted: true },
+  ]) {
+    t.mock.method(globalThis, "fetch", async () => jsonResponse([row]));
+    await assert.rejects(prepareStoredLongVideoQualities("post-1", pino({ enabled: false })),
+      /Not an active long video/);
+    t.mock.restoreAll();
+  }
+});
+
+test("quality preparation cannot read another owner's original storage path", async (t) => {
+  setTestEnvironment(t);
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    requests += 1;
+    return jsonResponse([{
+      id: "post-1", kind: "video", user_id: "owner",
+      video_url: "videos/another-owner/source.mp4",
+    }]);
+  });
+  await assert.rejects(prepareStoredLongVideoQualities("post-1", pino({ enabled: false })),
+    /No owner-scoped original/);
+  assert.equal(requests, 1);
+});
 
 function jsonResponse(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {

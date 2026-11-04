@@ -989,6 +989,96 @@ async function createOnDemandQualitySource(
   }
 }
 
+/**
+ * Operator-only preparation job, not an HTTP route. Uses the same owner-scoped
+ * cache as the authorized playback endpoint; never updates/deletes the source.
+ */
+export async function prepareStoredLongVideoQualities(
+  postId: string,
+  log: Request["log"],
+) {
+  const config = storageConfig();
+  if (!config) throw new Error("Video storage is not configured.");
+  const row = await loadPostForMedia(config.url, config.serviceRoleKey, postId);
+  if (!row || row.kind !== "video" || row.archived === true ||
+      row.is_hidden === true || row.is_deleted === true) {
+    throw new Error("Not an active long video.");
+  }
+  const source = videoSourceObject(row, "original");
+  if (!source || !source.objectPath.startsWith(`${row.user_id}/`)) {
+    throw new Error("No owner-scoped original source is available.");
+  }
+  const ownerId = String(row.user_id);
+  const sourceKey = createHash("sha256")
+    .update(`storage:${source.bucket}:${source.objectPath}`).digest("hex").slice(0, 20);
+  const req = { log } as Request;
+  const qualities: RenditionQuality[] = ["360p", "480p", "720p", "1080p"];
+  const prepared: string[] = [];
+  const unavailable: string[] = [];
+  let tempDir: string | null = null;
+  try {
+    // Download/probe once for all tiers, rather than four complete downloads.
+    tempDir = await mkdtemp(join(tmpdir(), "yourworld-prepare-quality-"));
+    const inputPath = join(tempDir, "source.mp4");
+    const response = await fetch(objectUrl(config.url, source.bucket, source.objectPath), {
+      headers: { Authorization: `Bearer ${config.serviceRoleKey}`, apikey: config.serviceRoleKey },
+      signal: AbortSignal.timeout(FFMPEG_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`Original storage source returned ${response.status}.`);
+    }
+    const inputBytes = await downloadSource(response, inputPath, MAX_VIDEO_BYTES);
+    const dimensions = await probeVideoDimensions(inputPath);
+    const actualSourceQuality = videoQualityFromDimensions(dimensions.width, dimensions.height);
+    for (const quality of qualities) {
+      if (!sourceSupportsRequestedQuality(actualSourceQuality, quality)) {
+        unavailable.push(quality);
+        continue;
+      }
+      if (!isLowerRendition(actualSourceQuality, quality)) {
+        prepared.push(quality);
+        continue;
+      }
+      const cached = await findCachedRendition(
+        req, config.url, config.serviceRoleKey, ownerId, postId, sourceKey, quality,
+      );
+      if (cached?.actualQuality === quality) {
+        prepared.push(quality);
+        continue;
+      }
+      const outputPath = join(tempDir, `${quality}.mp4`);
+      let outputBytes = 0;
+      for (const scale of [1, 0.75, 0.5, 0.35]) {
+        await rm(outputPath, { force: true });
+        // Operator-only background work can outlive the interactive request budget.
+        await createVideoRendition(inputPath, outputPath, quality, scale, 60 * 60_000);
+        const output = await stat(outputPath);
+        if (output.size > 0 && output.size < inputBytes && output.size <= MAX_VIDEO_BYTES) {
+          outputBytes = output.size;
+          break;
+        }
+      }
+      if (!outputBytes) throw new Error(`Could not prepare the exact ${quality} tier.`);
+      // Re-check before uploading in case the owner deleted the post meanwhile.
+      const current = await loadPostForMedia(config.url, config.serviceRoleKey, postId);
+      if (!current || current.user_id !== row.user_id || current.video_url !== row.video_url ||
+          current.media_url !== row.media_url) throw new Error("Original video changed during preparation.");
+      await uploadProcessedVideo(
+        config.url, config.serviceRoleKey, "videos",
+        `${ownerId}/.quality-renditions/${postId}/${sourceKey}-${quality}-${quality}.mp4`,
+        outputPath, outputBytes, true,
+      );
+      prepared.push(quality);
+      log.info({ postId, quality }, "Prepared long-video playback quality");
+      await rm(outputPath, { force: true });
+    }
+    return { prepared, unavailable };
+  } finally {
+    if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 router.options("/media/cloudflare-tus-upload", (_req, res): void => {
   res
     .set({

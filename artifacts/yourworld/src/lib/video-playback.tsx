@@ -504,6 +504,12 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   const activeSourceRef = useRef<{ id: string; url: string } | null>(null);
   const playbackAttemptRef = useRef(0);
   const qualitySwitchRequestRef = useRef(0);
+  const qualitySourceSwitchRef = useRef<{
+    id: string;
+    time: number;
+    shouldPlay: boolean;
+    cleanup: () => void;
+  } | null>(null);
   const pendingPlaybackReadyRef = useRef<{
     video: HTMLVideoElement;
     attempt: number;
@@ -1222,6 +1228,8 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     if (sameSource && !forcePlaybackReloadRef.current) return;
     forcePlaybackReloadRef.current = false;
 
+    qualitySourceSwitchRef.current?.cleanup();
+    qualitySourceSwitchRef.current = null;
     clearPendingPlaybackReady();
     const sourceKey = `${activeVideoId}\u0000${activeVideoUrl}`;
     const retryState = automaticPlaybackRetryRef.current;
@@ -1382,6 +1390,8 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
 
   useEffect(
     () => () => {
+      qualitySourceSwitchRef.current?.cleanup();
+      qualitySourceSwitchRef.current = null;
       clearPendingPlaybackReady();
       const retryState = automaticPlaybackRetryRef.current;
       if (retryState.timer !== null) window.clearTimeout(retryState.timer);
@@ -1482,17 +1492,27 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    const previousTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
-    const shouldPlay = !video.paused;
+    const pending = qualitySourceSwitchRef.current;
+    const previousTime = pending?.id === activeVideo.id
+      ? pending.time : Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    const shouldPlay = pending?.id === activeVideo.id ? pending.shouldPlay : !video.paused;
+    pending?.cleanup();
+    const source = { id: activeVideo.id, url: nextUrl };
     const onMetadata = () => {
+      if (activeSourceRef.current !== source) return;
+      qualitySourceSwitchRef.current = null;
       if (Number.isFinite(video.duration)) video.currentTime = Math.min(previousTime, video.duration);
-      if (shouldPlay && activeSourceRef.current) {
-        requestPlayback(activeSourceRef.current, playbackAttemptRef.current, true);
+      if (shouldPlay) {
+        requestPlayback(source, playbackAttemptRef.current, true);
       }
+    };
+    qualitySourceSwitchRef.current = {
+      id: activeVideo.id, time: previousTime, shouldPlay,
+      cleanup: () => video.removeEventListener("loadedmetadata", onMetadata),
     };
     video.pause();
     video.addEventListener("loadedmetadata", onMetadata, { once: true });
-    activeSourceRef.current = { id: activeVideo.id, url: nextUrl };
+    activeSourceRef.current = source;
     video.src = nextUrl;
     video.load();
     setQuality(nextQuality);
@@ -3276,7 +3296,6 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                             key={option.id}
                             type="button"
                             role="menuitem"
-                            disabled={pendingQualitySwitch !== null}
                             onClick={() => selectQuality(option.id)}
                             className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70 disabled:cursor-wait disabled:opacity-60"
                           >

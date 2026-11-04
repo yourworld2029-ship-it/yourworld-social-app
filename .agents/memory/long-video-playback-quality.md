@@ -22,3 +22,15 @@ Prepare adaptive streaming qualities ahead of taps for existing long videos, pre
 **Why:** The user explicitly approved preparing existing long videos on Cloudflare after the first-use MP4 conversion delay was explained.
 
 **How to apply:** Verify Stream permissions for the configured account before importing; an active API token alone does not prove account-level Stream access. Do not switch stored playback sources until the imported asset is ready.
+
+When Stream is inaccessible, pre-prepare real MP4 tiers using the existing owner-scoped Supabase rendition cache instead of requiring a Cloudflare migration. Preserve originals, access checks, truthful source-resolution bounds and download settings.
+
+**Why:** Repeated credential prompts did not unblock the configured Cloudflare account, and the user objected to being repeatedly asked to reconnect an already connected service.
+
+**How to apply:** Do not repeat an unchanged credential request after dismissal. Existing-file preparation is a bounded operator job, not a new public route. Distinguish prepared existing files from future uploads; do not claim cold transcoding or network media downloads are instantaneous.
+
+Give offline preparation a separate, bounded encoding budget without increasing interactive API request timeouts. Use ignored workspace scratch space for large originals and remove each intermediate after upload.
+
+**Why:** Long originals can exceed the interactive encoder timeout; the container's `/tmp` is a 4 GiB filesystem and may not fit an original plus multiple encoded copies.
+
+**How to apply:** Retry only failed files, reuse already uploaded tiers, preserve original files, and report completed versus failed preparation rather than presenting a partial batch as fully ready.
