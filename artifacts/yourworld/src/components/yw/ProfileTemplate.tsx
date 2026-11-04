@@ -147,7 +147,6 @@ export function ProfileTemplate({
   posts,
   grid,
   reels,
-  totalPostCount,
   savedVideos = [],
   savedVideosLoading = false,
   savedVideosError = false,
@@ -260,11 +259,8 @@ export function ProfileTemplate({
     [isRemoved, reels],
   );
   const postCount = useMemo(
-    () =>
-      typeof totalPostCount === "number"
-        ? Math.max(0, totalPostCount)
-        : countProfileMediaRows([...visibleGrid, ...visibleReels]),
-    [totalPostCount, visibleGrid, visibleReels],
+    () => countProfileMediaRows([...visibleGrid, ...visibleReels]),
+    [visibleGrid, visibleReels],
   );
   const videoItems = useMemo(
     () =>

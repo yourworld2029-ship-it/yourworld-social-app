@@ -4,7 +4,8 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { dmThreadId, resolveMediaUrl, type DbPost } from "@/lib/social-data";
 import { isRealUserId, useFollowCounts } from "@/lib/follow-data";
-import { fetchProfilePostCount, fetchProfilePostsPage } from "@/lib/profile-posts";
+import { countProfileMediaRows, fetchCompleteProfilePosts, fetchProfilePostsPage } from "@/lib/profile-posts";
+import { isPostDeleted } from "@/lib/post-deletion";
 import { historyBackOr } from "@/lib/navigation";
 import { useYw } from "@/lib/yw-store";
 import { useAuth, useResumeAuthAction } from "@/lib/auth-store";
@@ -155,17 +156,11 @@ function PublicProfilePage() {
       }
 
       try {
-        const [firstPage, exactPostCount] = await Promise.all([
-          fetchPublicPostsPage(targetId, 0),
-          fetchProfilePostCount(targetId).catch((error) => {
-            console.warn("[PublicProfilePage] exact media count unavailable", error);
-            return null;
-          }),
-        ]);
+        const firstPage = await fetchCompleteProfilePosts(targetId);
         if (requestId !== loadRequestRef.current) return;
-        setPosts(firstPage.slice(0, PUBLIC_PROFILE_MEDIA_PAGE_SIZE));
-        setHasMoreMedia(firstPage.length > PUBLIC_PROFILE_MEDIA_PAGE_SIZE);
-        setPostCount(exactPostCount);
+        setPosts(firstPage);
+        setHasMoreMedia(false);
+        setPostCount(countProfileMediaRows(firstPage));
       } catch (error) {
         if (requestId !== loadRequestRef.current) return;
         console.error("[PublicProfilePage] unable to load profile media", error);
@@ -227,9 +222,13 @@ function PublicProfilePage() {
   const refreshPostCount = useCallback(() => {
     if (!resolvedUserId) return;
     const requestId = loadRequestRef.current;
-    void fetchProfilePostCount(resolvedUserId)
-      .then((count) => {
-        if (requestId === loadRequestRef.current) setPostCount(count);
+    void fetchCompleteProfilePosts(resolvedUserId)
+      .then((nextPosts) => {
+        if (requestId === loadRequestRef.current) {
+          const active = nextPosts.filter((post) => !isPostDeleted(post.id));
+          setPosts(active);
+          setPostCount(countProfileMediaRows(active));
+        }
       })
       .catch((error) => {
         console.warn("[PublicProfilePage] exact media count refresh unavailable", error);

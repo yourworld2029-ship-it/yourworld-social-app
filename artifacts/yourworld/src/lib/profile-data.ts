@@ -12,7 +12,7 @@ import {
   validateVerificationDocumentFile,
   validateVerificationVideoSize,
 } from "@/lib/verification-upload-rules";
-import { fetchProfilePostCount, fetchProfilePostsPage } from "@/lib/profile-posts";
+import { countProfileMediaRows, fetchCompleteProfilePosts, isActiveProfileMedia } from "@/lib/profile-posts";
 import {
   isSportsIdentityCategory,
   normalizeNormalProfileCategories,
@@ -971,20 +971,14 @@ export function useMyProfile() {
 
       const loadSecondary = async () => {
         try {
-          const [myPosts, exactPostCount] = await Promise.all([
-            fetchProfilePostsPage(uid, 0, 12, { includeArchived: true }),
-            fetchProfilePostCount(uid).catch((cause) => {
-              console.warn("[profile] exact media count unavailable", cause);
-              return null;
-            }),
-          ]);
+          const myPosts = await fetchCompleteProfilePosts(uid, true);
           if (generation !== loadGeneration.current) return;
 
           setPosts(
             myPosts
               .filter((post) => !isPostDeleted(post.id)) as DbPost[],
           );
-          setPostCount(exactPostCount);
+          setPostCount(countProfileMediaRows(myPosts.filter(isActiveProfileMedia).filter((post) => !isPostDeleted(post.id))));
         } catch (cause) {
           if (generation === loadGeneration.current) {
             console.error("[profile] own profile media load failed", cause);
@@ -1036,8 +1030,12 @@ export function useMyProfile() {
     const targetUserId = userId;
     if (!targetUserId) return;
     try {
-      const nextCount = await fetchProfilePostCount(targetUserId);
-      if (loadedUserId.current === targetUserId) setPostCount(nextCount);
+      const nextPosts = await fetchCompleteProfilePosts(targetUserId, true);
+      if (loadedUserId.current === targetUserId) {
+        const active = nextPosts.filter((post) => !isPostDeleted(post.id));
+        setPosts(active);
+        setPostCount(countProfileMediaRows(active.filter(isActiveProfileMedia)));
+      }
     } catch (cause) {
       console.warn("[profile] exact media count refresh unavailable", cause);
     }
@@ -1105,7 +1103,7 @@ export function useMyProfile() {
     ],
   );
 
-  const visiblePosts = useMemo(() => posts.filter((p) => p.archived !== true), [posts]);
+  const visiblePosts = useMemo(() => posts.filter(isActiveProfileMedia), [posts]);
   const grid = useMemo(
     () =>
       visiblePosts.filter(

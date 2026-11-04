@@ -1,6 +1,43 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countProfileMediaRows, fetchProfilePostCount } from "./profile-posts";
+import { countProfileMediaRows, fetchProfilePostCount, isActiveProfileMedia, readAllProfileRows } from "./profile-posts";
+
+test("profile reads past the first twelve and past server pages without dropping older media", async () => {
+  const rows = Array.from({ length: 239 }, (_, id) => ({
+    id: String(id), kind: id % 2 ? "video" : "reel",
+  }));
+  const ranges: number[][] = [];
+  const result = await readAllProfileRows(async (from, to) => {
+    ranges.push([from, to]);
+    return { data: rows.slice(from, to + 1), error: null };
+  });
+  assert.equal(result.length, 239);
+  assert.equal(countProfileMediaRows(result as never), 239);
+  assert.deepEqual(ranges, [[0, 99], [100, 199], [200, 299]]);
+});
+
+test("hidden rows filling a raw page do not hide valid media on the following page", async () => {
+  const rows = [
+    ...Array.from({ length: 100 }, (_, id) => ({ id: String(id), kind: "moment" })),
+    { id: "video", kind: "video" }, { id: "reel", kind: "reel" },
+    { id: "deleted", kind: "video", is_deleted: true },
+    { id: "deleted-at", kind: "reel", deleted_at: "2026-11-04" },
+    { id: "archive", kind: "reel", archived: true },
+  ];
+  const result = await readAllProfileRows(async (from, to) => ({
+    data: rows.slice(from, to + 1), error: null,
+  }));
+  const visible = result.filter(isActiveProfileMedia);
+  assert.deepEqual(visible.map((post) => post.id), ["video", "reel"]);
+  assert.equal(countProfileMediaRows(visible as never), 2);
+  assert.equal(countProfileMediaRows(visible.filter((post) => post.id !== "video") as never), 1);
+});
+
+test("a later-page network failure is explicit rather than a false complete count", async () => {
+  await assert.rejects(readAllProfileRows(async (from) => from === 0
+    ? { data: Array.from({ length: 100 }, (_, id) => id), error: null }
+    : { data: null, error: new Error("Network failed") }), /Network failed/);
+});
 
 type QueryResult = {
   count: number | null;

@@ -51,6 +51,35 @@ type ProfilePostCountClient = {
 const defaultClient = supabase as unknown as ProfilePostsClient;
 const countClient = supabase as unknown as ProfilePostCountClient;
 
+/** Exhaust raw pages before filtering: hidden rows must not terminate paging. */
+export async function readAllProfileRows<T>(
+  read: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+  pageSize = 100,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const result = await read(from, from + pageSize - 1);
+    if (result.error) throw result.error;
+    const page = result.data ?? [];
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+  }
+}
+
+export function isActiveProfileMedia(post: {
+  kind?: unknown; archived?: unknown; is_deleted?: unknown; deleted_at?: unknown;
+}) {
+  return (post.kind === "video" || post.kind === "reel") &&
+    post.archived !== true && post.is_deleted !== true && !post.deleted_at;
+}
+
+export function fetchCompleteProfilePosts(userId: string, includeArchived = false) {
+  return fetchProfilePostsPage(userId, 0, Number.MAX_SAFE_INTEGER, { includeArchived })
+    .then((posts) => posts.filter((post) => includeArchived
+      ? post.kind === "video" || post.kind === "reel"
+      : isActiveProfileMedia(post)));
+}
+
 /**
  * The profile header must match the media currently represented by its grid,
  * not a wider database result containing stale or not-yet-loaded rows.
@@ -210,7 +239,7 @@ export async function fetchProfilePostsPage(
   let filterArchived = options.includeArchived !== true;
   let orderPinned = true;
 
-  const runQuery = (to: number) => {
+  const runQuery = (from: number, to: number) => {
     let query = defaultClient
       .from("posts")
       .select("*")
@@ -224,38 +253,45 @@ export async function fetchProfilePostsPage(
     }
     return query
       .order("created_at", { ascending: false })
-      .range(0, to);
+      .order("id", { ascending: false })
+      .range(from, to);
   };
 
-  let result = await runQuery(safeOffset + safePageSize - 1);
-  for (let retry = 0; result.error && retry < 2; retry += 1) {
-    const absentColumn = missingColumn(result.error);
-    if (absentColumn === "archived" && filterArchived) {
-      filterArchived = false;
-    } else if (absentColumn === "pinned" && orderPinned) {
-      orderPinned = false;
-    } else {
-      break;
+  const authoredRows = await readAllProfileRows(async (from, to) => {
+    let result = await runQuery(from, to);
+    for (let retry = 0; result.error && retry < 2; retry += 1) {
+      const absentColumn = missingColumn(result.error);
+      if (absentColumn === "archived" && filterArchived) {
+        filterArchived = false;
+      } else if (absentColumn === "pinned" && orderPinned) {
+        orderPinned = false;
+      } else {
+        break;
+      }
+      result = await runQuery(from, to);
     }
-    result = await runQuery(safeOffset + safePageSize - 1);
-  }
+    return result;
+  });
 
-  if (result.error) throw result.error;
-
-  const authoredPosts = (result.data ?? [])
+  const authoredPosts = authoredRows
     .filter(
       (row): row is Record<string, unknown> =>
         row !== null && typeof row === "object" && !Array.isArray(row),
     )
     .map(normalizePostRow)
-    .filter((post) => options.includeArchived === true || post.archived !== true) as DbPost[];
+    .filter((post) => (options.includeArchived === true || post.archived !== true) &&
+      post.is_deleted !== true && !post.deleted_at) as DbPost[];
 
-  const { data: collaborationRows, error: collaborationError } = await supabase
-    .from("reel_collaboration_invites" as never)
-    .select("post_id" as never)
-    .eq("collaborator_id" as never, cleanUserId as never)
-    .eq("status" as never, "accepted" as never);
-  if (collaborationError) throw collaborationError;
+  const collaborationRows = await readAllProfileRows(async (from, to) => {
+    const { data, error } = await supabase
+      .from("reel_collaboration_invites" as never)
+      .select("post_id" as never)
+      .eq("collaborator_id" as never, cleanUserId as never)
+      .eq("status" as never, "accepted" as never)
+      .order("post_id" as never, { ascending: true })
+      .range(from, to);
+    return { data: (data ?? []) as Array<{ post_id?: unknown }>, error };
+  });
 
   const collaboratorPostIds = [
     ...new Set(
@@ -265,18 +301,18 @@ export async function fetchProfilePostsPage(
     ),
   ];
   let collaboratorPosts: DbPost[] = [];
-  if (collaboratorPostIds.length > 0) {
-    const { data, error } = await defaultClient
+  for (let offset = 0; offset < collaboratorPostIds.length; offset += 100) {
+    const data = await readAllProfileRows((from, to) => defaultClient
       .from("posts")
       .select("*")
-      .in("id", collaboratorPostIds)
+      .in("id", collaboratorPostIds.slice(offset, offset + 100))
       .eq("kind", "reel")
       .order("created_at", { ascending: false })
-      .range(0, safeOffset + safePageSize - 1);
-    if (error) throw error;
-    collaboratorPosts = ((data ?? []) as Array<Record<string, unknown>>)
+      .order("id", { ascending: false })
+      .range(from, to));
+    collaboratorPosts.push(...((data ?? []) as Array<Record<string, unknown>>)
       .map(normalizePostRow)
-      .filter((post) => post.archived !== true) as DbPost[];
+      .filter(isActiveProfileMedia) as DbPost[]);
   }
 
   const uniquePosts = new Map<string, DbPost>();
@@ -291,7 +327,9 @@ export async function fetchProfilePostsPage(
     return rightPinned - leftPinned ||
       Date.parse(right.created_at) - Date.parse(left.created_at);
   });
-  return excludeLiveReplayPosts(
-    combinedPosts.slice(safeOffset, safeOffset + safePageSize),
-  );
+  const nonReplayPosts: DbPost[] = [];
+  for (let offset = 0; offset < combinedPosts.length; offset += 100) {
+    nonReplayPosts.push(...await excludeLiveReplayPosts(combinedPosts.slice(offset, offset + 100)));
+  }
+  return nonReplayPosts.slice(safeOffset, safeOffset + safePageSize);
 }
