@@ -13,4 +13,6 @@ Manual quality labels apply to both portrait and landscape long videos. Match HL
 
 **Why:** HLS manifests report full portrait height, which otherwise makes valid lower tiers appear unavailable or select inconsistently.
 
-**How to apply:** Use live manifest levels when the user taps a quality option, match by `min(width, height)` when both dimensions are known, and use HLS.js's immediate level switch rather than waiting for the existing buffer.
+**How to apply:** Use live manifest levels when the user taps a quality option and match by `min(width, height)` when both dimensions are known. Use HLS.js's seamless next-fragment switch, not its immediate buffer-flushing switch: flushing the playing fragment introduces a visible interruption. Deduplicate against the requested manual level while the old level is still playing.
+
+**Why:** The user reported slow manual quality changes in the long-video recording. A quality change must preserve continuous playback while the selected rendition loads; it cannot guarantee a network download in microseconds.

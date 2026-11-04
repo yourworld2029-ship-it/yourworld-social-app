@@ -18,6 +18,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { ScreenOrientation } from "@capacitor/screen-orientation";
 import { getAppScrollContainer } from "@/lib/app-scroll-container";
+import { switchPlaybackQuality } from "@/lib/video-quality-switch";
 import type { VideoQualityTier } from "@/lib/video-quality";
 import {
   getFullscreenGestureZone,
@@ -1411,7 +1412,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     const hls = hlsRef.current;
     if (hls) {
       if (nextQuality === "auto") {
-        hls.currentLevel = -1;
+        switchPlaybackQuality(hls, -1);
       } else {
         // hls.levels is the source of truth at tap time; React's snapshot can
         // lag behind manifest updates or a portrait/landscape video switch.
@@ -1420,9 +1421,9 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
           toast.error(`${nextQuality} quality is not available for this video.`);
           return;
         }
-        // currentLevel forces HLS.js to flush the old rendition and request
-        // the chosen level now; nextLevel would wait for the current buffer.
-        hls.currentLevel = nextLevel;
+        // Replace future fragments ASAP, keeping the playing fragment intact.
+        // currentLevel flushes even that fragment and forces a visible rebuffer.
+        switchPlaybackQuality(hls, nextLevel);
       }
       setQuality(nextQuality);
       setSettingsMenu("closed");
@@ -1883,8 +1884,8 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     const hls = hlsRef.current;
     if (!hls) return;
     const nextLevel = levelForQuality(hlsLevels, quality);
-    if (nextLevel >= 0 && hls.currentLevel !== nextLevel) {
-      hls.currentLevel = nextLevel;
+    if (nextLevel >= 0) {
+      switchPlaybackQuality(hls, nextLevel);
     }
   }, [hlsLevels, quality]);
 
