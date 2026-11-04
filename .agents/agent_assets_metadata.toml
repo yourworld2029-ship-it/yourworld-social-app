@@ -546,3 +546,17 @@ mtime_ms = 1793259581260
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/70b42100-3a66-46f7-a3d0-3af5589279a8/39028d7f-0689-4050-acd5-68807cec49c4"
 storage_version_token = "1793259582918620"
 content_type = "text/html;profile=replit-chart"
+
+[[outputs]]
+id = "tSlajdDcy4hn2gE_nUsa_"
+uri = "file://artifacts/yourworld/src/assets/yw-logo.png"
+type = "image"
+title = "YourWorld logo — HD PNG"
+description = "Original 1024 × 1024 transparent PNG logo."
+logical_id = "bd4436df-857a-4a1b-8d33-2d39f85cd426"
+content_hash = "sha256:8309a84593e41a794bcb02af18964886268a74203b0e47664b245bc72acc8a89"
+size = 756729
+mtime_ms = 1788168427000
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/bd4436df-857a-4a1b-8d33-2d39f85cd426/e30753d0-0626-4b15-8ab3-c5080e955108"
+storage_version_token = "1793824531318508"
+content_type = "image/png"
