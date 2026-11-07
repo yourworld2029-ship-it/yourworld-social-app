@@ -63,5 +63,16 @@ export default defineConfig(({ command }) => {
       },
       chunkSizeWarningLimit: 650,
     },
+    environments: {
+      ssr: {
+        build: {
+          rolldownOptions: {
+            output: {
+              codeSplitting: false,
+            },
+          },
+        },
+      },
+    },
   };
 });
