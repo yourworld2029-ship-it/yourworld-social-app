@@ -8,8 +8,21 @@ import {
   Radio,
   SwitchCamera,
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { historyBackOr } from "@/lib/navigation";
-import { endLiveStream, startLiveStream } from "@/lib/live-data";
+import {
+  endLiveStream,
+  isLiveFollowerRequirementError,
+  startLiveStream,
+} from "@/lib/live-data";
 import {
   handOffLiveStream,
   takeHandedOffLiveStream,
@@ -40,6 +53,7 @@ function LiveCreatePage() {
   const [title, setTitle] = useState("");
   const [cameraBusy, setCameraBusy] = useState(false);
   const [startingLive, setStartingLive] = useState(false);
+  const [followerRequirementOpen, setFollowerRequirementOpen] = useState(false);
   const startInFlightRef = useRef(false);
   const [cameraError, setCameraError] = useState("");
   const [actionMessage, setActionMessage] = useState("");
@@ -161,6 +175,13 @@ function LiveCreatePage() {
       return;
     }
     if (!result.streamId || result.error) {
+      if (isLiveFollowerRequirementError(result.error)) {
+        setFollowerRequirementOpen(true);
+        setActionMessage("");
+        startInFlightRef.current = false;
+        setStartingLive(false);
+        return;
+      }
       setActionMessage(result.error || "Could not start the live room.");
       startInFlightRef.current = false;
       setStartingLive(false);
@@ -327,6 +348,24 @@ function LiveCreatePage() {
           )}
         </section>
       </div>
+      <AlertDialog
+        open={followerRequirementOpen}
+        onOpenChange={setFollowerRequirementOpen}
+      >
+        <AlertDialogContent className="border-white/10 bg-zinc-950 text-white">
+          <AlertDialogHeader>
+            <AlertDialogTitle>1,000 followers required</AlertDialogTitle>
+            <AlertDialogDescription className="text-white/65">
+              Aap pehle 1,000 followers pure karein, phir live ja sakte hain.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction className="bg-gradient-to-r from-rose-500 to-fuchsia-600 text-white hover:brightness-110">
+              OK
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   );
 }

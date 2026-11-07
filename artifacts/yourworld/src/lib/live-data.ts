@@ -284,6 +284,10 @@ export async function startLiveStream(title: string) {
   return { streamId, error: null };
 }
 
+export function isLiveFollowerRequirementError(error: string | null | undefined) {
+  return error?.includes("LIVE_FOLLOWER_REQUIREMENT") ?? false;
+}
+
 export async function endLiveStream(streamId: string) {
   const { data, error } = await supabase.rpc("end_live_stream", {
     _stream_id: streamId,

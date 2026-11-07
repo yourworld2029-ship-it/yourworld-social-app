@@ -9,8 +9,15 @@ import { loadChannelData, loadVideoPurchaseEarnings } from "@/lib/channel-data";
 import { recordVideoWatchHeartbeat, startVideoWatchSession } from "@/lib/video-data";
 import { createPostComment, deletePostComment, loadSocialPosts } from "@/lib/social-data";
 import { supabase } from "@/integrations/supabase/client";
+import { isLiveFollowerRequirementError } from "@/lib/live-data";
 
 type QueryResult = { data?: unknown; error?: { message: string } | null };
+
+test("recognizes the server-enforced live follower requirement", () => {
+  assert.equal(isLiveFollowerRequirementError("LIVE_FOLLOWER_REQUIREMENT"), true);
+  assert.equal(isLiveFollowerRequirementError("network unavailable"), false);
+  assert.equal(isLiveFollowerRequirementError(null), false);
+});
 
 function chain(result: QueryResult, onMethod?: (method: string, args: unknown[]) => void) {
   const builder: Record<string, unknown> = {};

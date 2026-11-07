@@ -19,6 +19,7 @@ import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
 import { ProtectedCanvasText } from "@/components/yw/ProtectedCanvasContent";
 import { formatChatRelativeTime } from "@/lib/chat-time";
 import { CHAT_ROUTE_PENDING_MS, chatConversationHintKey } from "@/lib/chat-entry-loading";
+import { conversationInboxEntries } from "@/lib/chat-inbox";
 
 export const Route = createFileRoute("/_authenticated/chat/")({
   pendingComponent: ChatOpeningPending,
@@ -75,7 +76,7 @@ function chatThreadsCacheKey(userId: string) {
 
 function cacheChatThreads(userId: string | null, threads: ChatThread[]) {
   if (!userId) return;
-  cacheSet(chatThreadsCacheKey(userId), threads.slice(0, 30));
+  cacheSet(chatThreadsCacheKey(userId), threads);
   cacheSet("chat-threads-owner", userId);
 }
 
@@ -187,27 +188,36 @@ function NativeChatListPage() {
         if (!isCurrent()) return;
         hiddenForUser = [...new Set([...hiddenForUser, ...pendingHiddenRef.current])];
         setHidden(hiddenForUser);
-        // public.messages is the conversation source of truth. Canonical route
-        // ids are derived from the authenticated user and the other endpoint.
-        const { data, error } = await supabase
-          .from("messages" as never)
-          .select("id,sender_id,receiver_id,conversation_id,content,media_url,voice_note_url,is_read,created_at" as never)
-          .or(`sender_id.eq.${me},receiver_id.eq.${me}`)
-          .order("created_at", { ascending: false })
-          .limit(50);
+        const [{ data: conversations, error: conversationError }, { data: messages, error: messageError }] =
+          await Promise.all([
+            supabase
+              .from("conversations" as never)
+              .select("id,thread_id,participant_one_id,participant_two_id" as never)
+              .or(`participant_one_id.eq.${me},participant_two_id.eq.${me}`),
+            supabase
+              .from("messages" as never)
+              .select("id,sender_id,receiver_id,conversation_id,content,media_url,voice_note_url,is_read,created_at" as never)
+              .or(`sender_id.eq.${me},receiver_id.eq.${me}`)
+              .order("created_at", { ascending: false })
+              .limit(50),
+          ]);
 
         if (!isCurrent()) return;
-        if (!error && Array.isArray(data)) {
-          const map = new Map<string, ChatThread>();
-          (data as unknown as Array<Record<string, unknown>>).forEach((msg) => {
+        if (conversationError) throw conversationError;
+
+        const latestByThread = new Map<string, ChatThread>();
+        const messageRows = Array.isArray(messages)
+          ? (messages as unknown as Array<Record<string, unknown>>)
+          : [];
+        if (!messageError) {
+          messageRows.forEach((msg) => {
             if (typeof msg.sender_id !== "string" || typeof msg.receiver_id !== "string") return;
             const senderId = msg.sender_id;
             const receiverId = msg.receiver_id;
             if (!senderId || !receiverId) return;
             const peerId = senderId === me ? receiverId : senderId;
             const id = dmThreadId(me, peerId);
-            const existing = map.get(id);
-            // Prime only the newest routing hint, never lock/protection decisions.
+            const existing = latestByThread.get(id);
             if (!existing && typeof msg.conversation_id === "string") {
               const hintKey = chatConversationHintKey(id, me);
               if (hintKey) cacheSet(hintKey, msg.conversation_id);
@@ -215,7 +225,7 @@ function NativeChatListPage() {
             const unread =
               (existing?.unreadCount ?? 0) + (msg.is_read !== true && senderId !== me ? 1 : 0);
             if (!existing) {
-              map.set(id, {
+              latestByThread.set(id, {
                 id,
                 name: "Chat",
                 peerId,
@@ -229,42 +239,117 @@ function NativeChatListPage() {
               existing.unreadCount = unread;
             }
           });
-          const base = Array.from(map.values()).filter((thread) => !hiddenForUser.includes(thread.id));
-          setLoadError(hiddenLoadError);
-          // Keep already-resolved names from the cache instead of flashing "Loading…".
-          setThreads((prev) =>
-            base.map((t) => {
-              const known = prev.find((p) => p.id === t.id);
-              return known ? { ...t, name: known.name, peerId: known.peerId, avatar_url: known.avatar_url } : t;
-            }),
-          );
-
-          const resolved = await Promise.all(
-            base.map(async (t) => {
-              try {
-                const peer = await resolveThreadPeer(t.id, me);
-                return {
-                  ...t,
-                  name: typeof peer.peerName === "string" ? peer.peerName : t.name,
-                  peerId: typeof peer.peerId === "string" ? peer.peerId : t.peerId,
-                  avatar_url: typeof peer.avatarUrl === "string" ? peer.avatarUrl : t.avatar_url ?? null,
-                };
-              } catch (cause) {
-                console.warn("[chat-list] could not resolve participant", cause);
-                return t;
-              }
-            }),
-          );
-          if (!isCurrent()) return;
-          const safeResolved = normalizeChatThreads(resolved);
-          setThreads(safeResolved);
-          cacheChatThreads(me, safeResolved);
-        } else if (error) {
-          setLoadError(error.message);
         }
+
+        const cachedById = new Map(
+          normalizeChatThreads(cacheGet<unknown>(chatThreadsCacheKey(me))).map((thread) => [
+            thread.id,
+            thread,
+          ]),
+        );
+        const entries = conversationInboxEntries(conversations, me)
+          .filter((entry) => !hiddenForUser.includes(entry.threadId));
+        const base = entries.map((entry) => {
+          const cached = cachedById.get(entry.threadId);
+          const latest = latestByThread.get(entry.threadId);
+          return {
+            ...cached,
+            ...latest,
+            id: entry.threadId,
+            peerId: entry.peerId,
+            name: latest?.name ?? cached?.name ?? "Chat",
+            lastMessage: latest?.lastMessage ?? cached?.lastMessage ?? "",
+            lastMessageAt: latest?.lastMessageAt ?? cached?.lastMessageAt,
+            unreadCount: latest?.unreadCount ?? cached?.unreadCount ?? 0,
+            avatar_url: cached?.avatar_url ?? null,
+          };
+        });
+        setLoadError(hiddenLoadError);
+        setThreads((prev) =>
+          base.map((thread) => {
+            const known = prev.find((item) => item.id === thread.id);
+            return known
+              ? { ...thread, name: known.name, avatar_url: known.avatar_url ?? thread.avatar_url }
+              : thread;
+          }),
+        );
+
+        // Older conversations remain in the inbox even when they fall outside
+        // the recent-message window. Fetch a preview only when neither the
+        // recent page nor this device's cache has one.
+        const needsPreview = entries.filter((entry) => {
+          const cached = cachedById.get(entry.threadId);
+          return !latestByThread.has(entry.threadId) && !cached?.lastMessageAt;
+        });
+        const previewByThread = new Map<
+          string,
+          { lastMessage: string; lastMessageAt?: string }
+        >();
+        for (let offset = 0; offset < needsPreview.length; offset += 8) {
+          const batch = needsPreview.slice(offset, offset + 8);
+          const previews = await Promise.all(batch.map(async (entry) => {
+            const { data: latestMessage, error: latestError } = await supabase
+              .from("messages" as never)
+              .select("content,media_url,voice_note_url,created_at" as never)
+              .eq("conversation_id" as never, entry.conversationId as never)
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle();
+            if (latestError || !latestMessage) return null;
+            const row = latestMessage as unknown as Record<string, unknown>;
+            return {
+              threadId: entry.threadId,
+              lastMessage:
+                (typeof row.content === "string" && row.content) ||
+                (row.voice_note_url ? "Voice note" : row.media_url ? "Media file" : "Message"),
+              lastMessageAt: typeof row.created_at === "string" ? row.created_at : undefined,
+            };
+          }));
+          if (!isCurrent()) return;
+          previews.forEach((preview) => {
+            if (preview) {
+              previewByThread.set(preview.threadId, {
+                lastMessage: preview.lastMessage,
+                lastMessageAt: preview.lastMessageAt,
+              });
+            }
+          });
+        }
+
+        const resolved = await Promise.all(
+          base.map(async (thread) => {
+            try {
+              const peer = await resolveThreadPeer(thread.id, me);
+              const preview = previewByThread.get(thread.id);
+              return {
+                ...thread,
+                name: typeof peer.peerName === "string" ? peer.peerName : thread.name,
+                peerId: typeof peer.peerId === "string" ? peer.peerId : thread.peerId,
+                avatar_url: typeof peer.avatarUrl === "string" ? peer.avatarUrl : thread.avatar_url ?? null,
+                ...(preview
+                  ? {
+                      lastMessage: preview.lastMessage,
+                      lastMessageAt: preview.lastMessageAt,
+                    }
+                  : {}),
+              };
+            } catch (cause) {
+              console.warn("[chat-list] could not resolve participant", cause);
+              return thread;
+            }
+          }),
+        );
+        if (!isCurrent()) return;
+        const safeResolved = normalizeChatThreads(resolved);
+        safeResolved.sort(
+          (a, b) => Date.parse(b.lastMessageAt ?? "") - Date.parse(a.lastMessageAt ?? ""),
+        );
+        setThreads(safeResolved);
+        cacheChatThreads(me, safeResolved);
       } catch (cause) {
         if (!isCurrent()) return;
-        setThreads([]);
+        // Keep the last good inbox/cache visible if a refresh fails. A
+        // transient network or query error must not make conversations vanish.
         setLoadError(cause instanceof Error ? cause.message : "Couldn't load your chats.");
       }
     }
