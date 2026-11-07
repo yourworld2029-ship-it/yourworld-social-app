@@ -1646,10 +1646,20 @@ function NativeChatThreadPage() {
   const [isRecording, setIsRecording] = useState(false);
   const [recordingTime, setRecordingTime] = useState(0);
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+  const activeVoiceAudioRef = useRef<{
+    id: string;
+    audio: HTMLAudioElement;
+  } | null>(null);
   const [audioDurations, setAudioDurations] = useState<Record<string, number>>({});
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [actionSheetId, setActionSheetId] = useState<string | null>(null);
+  useEffect(() => {
+    return () => {
+      activeVoiceAudioRef.current?.audio.pause();
+      activeVoiceAudioRef.current = null;
+    };
+  }, [threadId]);
   const hiddenMessageStorageKey = currentUserId
     ? `yourworld:chat-hidden-message-ids:${currentUserId}:${threadId}`
     : null;
@@ -4243,14 +4253,46 @@ function NativeChatThreadPage() {
                 />
                 <button
                   onClick={() => {
-                    const aud = new Audio(m.audio);
-                    if (playingAudioId === m.id) {
-                      setPlayingAudioId(null);
-                    } else {
-                      setPlayingAudioId(m.id);
-                      aud.play();
-                      aud.onended = () => setPlayingAudioId(null);
+                    const active = activeVoiceAudioRef.current;
+                    if (active?.id === m.id) {
+                      if (active.audio.paused) {
+                        setPlayingAudioId(m.id);
+                        void active.audio.play().catch(() => {
+                          if (activeVoiceAudioRef.current !== active) return;
+                          activeVoiceAudioRef.current = null;
+                          setPlayingAudioId(null);
+                        });
+                      } else {
+                        active.audio.pause();
+                        setPlayingAudioId(null);
+                      }
+                      return;
                     }
+
+                    if (active) {
+                      active.audio.pause();
+                      active.audio.currentTime = 0;
+                    }
+
+                    const audio = new Audio(m.audio);
+                    const nextActive = { id: m.id, audio };
+                    activeVoiceAudioRef.current = nextActive;
+                    audio.onended = () => {
+                      if (activeVoiceAudioRef.current !== nextActive) return;
+                      activeVoiceAudioRef.current = null;
+                      setPlayingAudioId(null);
+                    };
+                    audio.onerror = () => {
+                      if (activeVoiceAudioRef.current !== nextActive) return;
+                      activeVoiceAudioRef.current = null;
+                      setPlayingAudioId(null);
+                    };
+                    setPlayingAudioId(m.id);
+                    void audio.play().catch(() => {
+                      if (activeVoiceAudioRef.current !== nextActive) return;
+                      activeVoiceAudioRef.current = null;
+                      setPlayingAudioId(null);
+                    });
                   }}
                   className="p-2 bg-white/20 rounded-full"
                 >
