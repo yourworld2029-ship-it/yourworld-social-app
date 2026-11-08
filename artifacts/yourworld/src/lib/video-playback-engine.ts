@@ -129,6 +129,18 @@ export function canAutoplayPublicVideo(access: string | undefined, price?: numbe
   return access === "public" && Number(price ?? 0) <= 0;
 }
 
+export function canUseCachedPublicLongVideo(video: {
+  access?: string;
+  price?: number | null;
+  audienceRestricted?: boolean;
+}) {
+  return (
+    video.access === "public" &&
+    Number(video.price ?? 0) <= 0 &&
+    video.audienceRestricted !== true
+  );
+}
+
 export function mediaErrorName(error: unknown) {
   if (!error || typeof error !== "object" || !("name" in error)) return "";
   return typeof error.name === "string" ? error.name : "";

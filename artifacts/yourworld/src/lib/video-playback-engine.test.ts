@@ -4,6 +4,7 @@ import {
   attemptVideoPlay,
   isAutoplayPolicyError,
   canAutoplayPublicVideo,
+  canUseCachedPublicLongVideo,
   detectNativeVideoSupport,
   firstPlayablePlaybackFallback,
   isHlsMediaUrl,
@@ -14,6 +15,22 @@ import {
   supportsNativeHls,
 } from "./video-playback-engine";
 import { verifyRangedMp4PlaybackUrl } from "./video-range-probe";
+
+test("only unrestricted free public Long Videos can start from the feed cache", () => {
+  assert.equal(canUseCachedPublicLongVideo({ access: "public", price: 0 }), true);
+  assert.equal(canUseCachedPublicLongVideo({ access: "public" }), true);
+  assert.equal(canUseCachedPublicLongVideo({ access: "public", price: 1 }), false);
+  assert.equal(canUseCachedPublicLongVideo({ access: "vip", price: 0 }), false);
+  assert.equal(
+    canUseCachedPublicLongVideo({
+      access: "public",
+      price: 0,
+      audienceRestricted: true,
+    }),
+    false,
+  );
+  assert.equal(canUseCachedPublicLongVideo({ price: 0 }), false);
+});
 
 test("identifies HLS manifests with query strings and fragments", () => {
   assert.equal(isHlsMediaUrl("https://media.example/stream.m3u8?token=abc"), true);

@@ -1274,6 +1274,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const createPeer = useCallback(
     (stream: MediaStream, iceServers: RTCIceServer[] = callIceServersRef.current) => {
       // Pre-gather ICE candidates so the call connects near-instantly.
+      // Begin with audio-priority low-bandwidth encoding until RTP stats prove
+      // this connection is healthy; some mobile networks expose no early stats.
+      lowBandwidthCallRef.current = true;
       const pc = new RTCPeerConnection({
         iceServers,
         iceCandidatePoolSize: 4,

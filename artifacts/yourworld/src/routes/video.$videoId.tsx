@@ -27,8 +27,14 @@ import { setLongVideoCreatorHidden } from "@/lib/long-video-preferences";
 import { deleteMyPost } from "@/lib/profile-data";
 import {
   useLongVideos,
+  resolveLongVideoUrl,
   type LongVideo,
 } from "@/lib/video-data";
+import {
+  canUseCachedPublicLongVideo,
+  isHlsMediaUrl,
+  isPlayableMediaUrl,
+} from "@/lib/video-playback-engine";
 import {
   longVideoPlaybackQueryOptions,
   type VideoRouteData,
@@ -177,11 +183,23 @@ function VideoRouteComponent() {
     enabled: validVideoId,
     retry: false,
   });
+  const canUseCachedRouteData = Boolean(
+    query.data?.video.id === videoId &&
+      (query.data.video.userId === user?.id ||
+        canUseCachedPublicLongVideo(query.data.video)),
+  );
   const currentData =
-    query.data?.video.id === videoId && !query.isFetching && !query.data.locked
+    query.data?.video.id === videoId &&
+    !query.data.locked &&
+    (!query.isFetching || canUseCachedRouteData)
       ? query.data
       : null;
   const cachedFeedVideo = videos.find((item) => item.id === videoId) ?? null;
+  const canStartCachedFeedVideo = Boolean(
+    cachedFeedVideo &&
+      canUseCachedPublicLongVideo(cachedFeedVideo) &&
+      query.data?.locked !== true,
+  );
   const lastRouteData =
     lastPlayableData?.video.id === videoId ? lastPlayableData : null;
   const cachedRouteData: VideoRouteData | null = cachedFeedVideo
@@ -291,7 +309,11 @@ function VideoRouteComponent() {
     },
     [activeVideo?.id, isCurrentVideo, video, videoId],
   );
-  const isSwitching = query.isFetching || (!!video && video.id !== videoId);
+  const hasPlayableCurrentSource =
+    activeVideo?.id === videoId && Boolean(activeVideo.url);
+  const isSwitching =
+    (!!video && video.id !== videoId) ||
+    (query.isFetching && !currentData && !hasPlayableCurrentSource);
   const hasLikeOverride = Boolean(video && likeOverride?.videoId === video.id);
   const liked = hasLikeOverride
     ? Boolean(likeOverride?.liked)
@@ -410,12 +432,21 @@ function VideoRouteComponent() {
     if (
       activeVideo &&
       (!validVideoId ||
-        query.isError ||
+        (query.isError && !canStartCachedFeedVideo) ||
         (query.data?.video.id === videoId && query.data.locked && !query.isFetching))
     ) {
       closeVideo();
     }
-  }, [activeVideo, closeVideo, query.data, query.isError, query.isFetching, validVideoId, videoId]);
+  }, [
+    activeVideo,
+    canStartCachedFeedVideo,
+    closeVideo,
+    query.data,
+    query.isError,
+    query.isFetching,
+    validVideoId,
+    videoId,
+  ]);
 
   useEffect(() => {
     if (currentData) setLastPlayableData(currentData);
@@ -425,42 +456,39 @@ function VideoRouteComponent() {
     const data = query.data;
     if (
       !data ||
-      query.isFetching ||
       data.locked ||
       !data.url ||
-      data.video.id !== videoId
+      data.video.id !== videoId ||
+      (query.isFetching && !canUseCachedRouteData)
     ) return;
 
-    let active = true;
-    void (async () => {
-      let playbackUrl = data.url!;
-      if (useDataSaverRendition) {
-        try {
-          playbackUrl = await resolveLongVideoPlaybackQuality("480p");
-        } catch (error) {
-          console.warn(
-            "[data-saver] 480p rendition unavailable; keeping adaptive playback",
-            error,
-          );
-        }
-      }
-      if (!active) return;
-      activateVideo({
-        id: data.video.id,
-        url: playbackUrl,
-        title: data.video.title,
-        thumbnailUrl: data.video.thumbnailUrl,
-        fallbackUrls: data.fallbackUrls,
-        resolvePlaybackQuality: resolveLongVideoPlaybackQuality,
-        initialTime: resumeTimeRef.current ?? undefined,
-      });
-      resumeTimeRef.current = null;
-    })();
-    return () => {
-      active = false;
-    };
+    const alreadyPlayingCurrentVideo =
+      activeVideo?.id === data.video.id && Boolean(activeVideo.url);
+    const savedLowQualityUrl = data.qualityMediaUrls?.["480p"];
+    const playbackUrl =
+      !alreadyPlayingCurrentVideo &&
+      useDataSaverRendition &&
+      savedLowQualityUrl &&
+      isPlayableMediaUrl(savedLowQualityUrl) &&
+      !isHlsMediaUrl(data.url)
+        ? savedLowQualityUrl
+        : alreadyPlayingCurrentVideo
+          ? activeVideo.url
+          : data.url;
+    activateVideo({
+      id: data.video.id,
+      url: playbackUrl,
+      title: data.video.title,
+      thumbnailUrl: data.video.thumbnailUrl,
+      fallbackUrls: data.fallbackUrls,
+      resolvePlaybackQuality: resolveLongVideoPlaybackQuality,
+      initialTime: resumeTimeRef.current ?? undefined,
+    });
+    resumeTimeRef.current = null;
   }, [
     activateVideo,
+    activeVideo,
+    canUseCachedRouteData,
     query.data,
     query.isFetching,
     resolveLongVideoPlaybackQuality,
@@ -472,24 +500,42 @@ function VideoRouteComponent() {
     if (
       !cachedFeedVideo ||
       !validVideoId ||
+      !canStartCachedFeedVideo ||
       hasResolvedRouteData ||
-      query.isError ||
       query.data?.locked
     ) {
       return;
     }
     if (activeVideo?.id === cachedFeedVideo.id && activeVideo.url) return;
-
-    activateVideo({
-      id: cachedFeedVideo.id,
-      url: "",
-      title: cachedFeedVideo.title,
-      thumbnailUrl: cachedFeedVideo.thumbnailUrl,
+    let active = true;
+    const sourceUrl = cachedFeedVideo.mediaUrl.trim();
+    void (async () => {
+      const playbackUrl = isPlayableMediaUrl(sourceUrl)
+        ? sourceUrl
+        : await resolveLongVideoUrl(sourceUrl);
+      if (!active || !isPlayableMediaUrl(playbackUrl)) return;
+      activateVideo({
+        id: cachedFeedVideo.id,
+        url: playbackUrl,
+        title: cachedFeedVideo.title,
+        thumbnailUrl: cachedFeedVideo.thumbnailUrl,
+      });
+    })().catch((error) => {
+      if (active) {
+        console.warn("[video-playback] cached public source could not be resolved", {
+          videoId: cachedFeedVideo.id,
+          error: error instanceof Error ? error.message : "unknown error",
+        });
+      }
     });
+    return () => {
+      active = false;
+    };
   }, [
     activateVideo,
     activeVideo,
     cachedFeedVideo,
+    canStartCachedFeedVideo,
     hasResolvedRouteData,
     query.data?.locked,
     query.isError,
