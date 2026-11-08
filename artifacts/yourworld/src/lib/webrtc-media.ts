@@ -182,6 +182,18 @@ export type CallRtpStatsSample = {
   fractionLost?: number;
   packetsReceived?: number;
   packetsLost?: number;
+  state?: string;
+  selected?: boolean;
+  nominated?: boolean;
+  currentRoundTripTime?: number;
+  availableOutgoingBitrate?: number;
+  jitter?: number;
+};
+
+export type CallNetworkMetrics = {
+  roundTripTimeMs: number | null;
+  jitterMs: number | null;
+  availableOutgoingBitrate: number | null;
 };
 
 export type CallPacketLoss = {
@@ -244,18 +256,89 @@ export function collectCallPacketLoss(
   return loss;
 }
 
+export function collectCallNetworkMetrics(
+  reports: readonly CallRtpStatsSample[],
+): CallNetworkMetrics {
+  let roundTripTimeMs: number | null = null;
+  let jitterMs: number | null = null;
+  let availableOutgoingBitrate: number | null = null;
+
+  for (const report of reports) {
+    if (
+      report.type === "candidate-pair" &&
+      report.state === "succeeded" &&
+      (report.selected === true || report.nominated === true)
+    ) {
+      if (
+        typeof report.currentRoundTripTime === "number" &&
+        Number.isFinite(report.currentRoundTripTime) &&
+        report.currentRoundTripTime >= 0
+      ) {
+        roundTripTimeMs = report.currentRoundTripTime * 1_000;
+      }
+      if (
+        typeof report.availableOutgoingBitrate === "number" &&
+        Number.isFinite(report.availableOutgoingBitrate) &&
+        report.availableOutgoingBitrate > 0
+      ) {
+        availableOutgoingBitrate = report.availableOutgoingBitrate;
+      }
+    }
+
+    if (
+      report.type === "inbound-rtp" &&
+      (report.kind === "audio" || report.mediaType === "audio") &&
+      typeof report.jitter === "number" &&
+      Number.isFinite(report.jitter) &&
+      report.jitter >= 0
+    ) {
+      jitterMs = Math.max(jitterMs ?? 0, report.jitter * 1_000);
+    }
+  }
+
+  return { roundTripTimeMs, jitterMs, availableOutgoingBitrate };
+}
+
 export function classifyCallNetwork(
   audioLoss: number | null,
   videoLoss: number | null,
+  metrics: Partial<CallNetworkMetrics> = {},
 ): CallNetworkTier {
   const samples = [audioLoss, videoLoss].filter(
     (value): value is number => typeof value === "number" && Number.isFinite(value),
   );
-  if (!samples.length) return "unknown";
-  const worstLoss = Math.max(...samples);
-  if (worstLoss >= 0.25) return "critical";
-  if (worstLoss >= 0.08) return "degraded";
-  if (worstLoss <= 0.02) return "healthy";
+  const worstLoss = samples.length ? Math.max(...samples) : null;
+  const rtt = metrics.roundTripTimeMs;
+  const jitter = metrics.jitterMs;
+  const outgoing = metrics.availableOutgoingBitrate;
+  const hasMetrics = [rtt, jitter, outgoing].some(
+    (value) => typeof value === "number" && Number.isFinite(value),
+  );
+
+  if (
+    (worstLoss !== null && worstLoss >= 0.25) ||
+    (typeof outgoing === "number" && outgoing < 180_000) ||
+    (typeof rtt === "number" && rtt >= 1_500) ||
+    (typeof jitter === "number" && jitter >= 300)
+  ) {
+    return "critical";
+  }
+  if (
+    (worstLoss !== null && worstLoss >= 0.08) ||
+    (typeof outgoing === "number" && outgoing < 800_000) ||
+    (typeof rtt === "number" && rtt >= 600) ||
+    (typeof jitter === "number" && jitter >= 120)
+  ) {
+    return "degraded";
+  }
+  if (worstLoss !== null && worstLoss <= 0.02) return "healthy";
+  if (!samples.length && hasMetrics) {
+    const metricsAreHealthy =
+      (typeof outgoing !== "number" || outgoing >= 1_200_000) &&
+      (typeof rtt !== "number" || rtt < 300) &&
+      (typeof jitter !== "number" || jitter < 60);
+    if (metricsAreHealthy) return "healthy";
+  }
   return "unknown";
 }
 

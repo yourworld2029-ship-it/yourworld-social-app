@@ -14,7 +14,8 @@ export type HlsQualityLevel = {
   bitrate?: number | null;
 };
 
-export const HLS_REQUEST_TIMEOUT_MS = 4_000;
+export const HLS_REQUEST_TIMEOUT_MS = 8_000;
+export const HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS = 12_000;
 
 export function isHlsRequestTimeout(details: string) {
   return (
@@ -138,16 +139,21 @@ export function selectHlsLevelIndex(
 function getInitialBandwidthEstimate() {
   const downlink = getNetworkConnection()?.downlink;
   if (typeof downlink === "number" && Number.isFinite(downlink) && downlink > 0) {
-    return Math.max(350_000, Math.min(8_000_000, Math.round(downlink * 1_000_000 * 0.65)));
+    return Math.max(350_000, Math.min(8_000_000, Math.round(downlink * 1_000_000 * 0.5)));
   }
   const quality = getAdaptivePerformanceSnapshot().networkQuality;
   if (quality === "weak" || quality === "offline") return 650_000;
-  if (quality === "normal") return 1_500_000;
-  return 3_000_000;
+  // Network type and signal bars can overstate actual throughput. Start at a
+  // modest bitrate when no measured downlink is available, then let ABR step up.
+  return 1_500_000;
 }
 
 export function createVideoHlsConfig(startPosition = -1) {
   const lowBandwidth = getHlsNetworkHeightCap() <= 360;
+  const requestTimeoutMs = lowBandwidth
+    ? HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS
+    : HLS_REQUEST_TIMEOUT_MS;
+  const maxRetries = lowBandwidth ? 2 : 1;
   return {
     loader: HlsPrefetchCacheLoader,
     enableWorker: true,
@@ -158,15 +164,21 @@ export function createVideoHlsConfig(startPosition = -1) {
         ? startPosition
         : -1,
     startLevel: -1,
-    manifestLoadingTimeOut: HLS_REQUEST_TIMEOUT_MS,
-    manifestLoadingMaxRetry: 0,
-    levelLoadingTimeOut: HLS_REQUEST_TIMEOUT_MS,
-    levelLoadingMaxRetry: 0,
-    fragLoadingTimeOut: HLS_REQUEST_TIMEOUT_MS,
-    fragLoadingMaxRetry: 0,
-    maxBufferLength: lowBandwidth ? 1.5 : 3,
-    maxMaxBufferLength: lowBandwidth ? 3 : 6,
-    maxBufferSize: (lowBandwidth ? 3 : 6) * 1024 * 1024,
+    manifestLoadingTimeOut: requestTimeoutMs,
+    manifestLoadingMaxRetry: maxRetries,
+    manifestLoadingRetryDelay: 750,
+    manifestLoadingMaxRetryTimeout: requestTimeoutMs,
+    levelLoadingTimeOut: requestTimeoutMs,
+    levelLoadingMaxRetry: maxRetries,
+    levelLoadingRetryDelay: 750,
+    levelLoadingMaxRetryTimeout: requestTimeoutMs,
+    fragLoadingTimeOut: requestTimeoutMs,
+    fragLoadingMaxRetry: maxRetries,
+    fragLoadingRetryDelay: 750,
+    fragLoadingMaxRetryTimeout: requestTimeoutMs,
+    maxBufferLength: lowBandwidth ? 4 : 6,
+    maxMaxBufferLength: lowBandwidth ? 8 : 12,
+    maxBufferSize: (lowBandwidth ? 4 : 8) * 1024 * 1024,
     backBufferLength: 0,
     capLevelToPlayerSize: true,
     abrBandWidthFactor: 0.7,
@@ -184,9 +196,9 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
     const cap = getHlsNetworkHeightCap(measuredBandwidthBps);
     const capIndex = selectHlsLevelIndex(hls.levels, cap);
     hls.autoLevelCapping = capIndex;
-    hls.config.maxBufferLength = cap <= 360 ? 1.5 : 3;
-    hls.config.maxMaxBufferLength = cap <= 360 ? 3 : 6;
-    hls.config.maxBufferSize = (cap <= 360 ? 3 : 6) * 1024 * 1024;
+    hls.config.maxBufferLength = cap <= 360 ? 4 : 6;
+    hls.config.maxMaxBufferLength = cap <= 360 ? 8 : 12;
+    hls.config.maxBufferSize = (cap <= 360 ? 4 : 8) * 1024 * 1024;
 
     // Set only the next automatic fragment. Existing buffered media and the
     // currentTime remain intact while HLS.js moves down to a smaller rendition.

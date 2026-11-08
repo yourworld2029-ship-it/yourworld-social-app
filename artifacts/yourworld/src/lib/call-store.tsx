@@ -45,6 +45,7 @@ import {
 } from "@/lib/call-push-native";
 import {
   CALL_ICE_SERVERS,
+  collectCallNetworkMetrics,
   getCallMedia,
   getCallVideo,
   isCallMediaPermissionError,
@@ -1346,7 +1347,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
           const reports: CallRtpStatsSample[] = [];
           stats.forEach((report) => reports.push(report as CallRtpStatsSample));
           const loss = collectCallPacketLoss(reports, previousRtpCounters);
-          const tier = classifyCallNetwork(loss.audio, loss.video);
+          const metrics = collectCallNetworkMetrics(reports);
+          const tier = classifyCallNetwork(loss.audio, loss.video, metrics);
           if (tier === "degraded" || tier === "critical") {
             poorSamples += 1;
             healthySamples = 0;

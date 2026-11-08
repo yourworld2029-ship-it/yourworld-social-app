@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   callVideoScaleTo240p,
   classifyCallNetwork,
+  collectCallNetworkMetrics,
   collectCallPacketLoss,
   preferHardwareFriendlyCallVideoCodecs,
   prioritizeCallAudioSender,
@@ -35,6 +36,48 @@ test("call loss thresholds preserve a recovery hysteresis band", () => {
   assert.equal(classifyCallNetwork(0.08, 0), "degraded");
   assert.equal(classifyCallNetwork(0, 0.25), "critical");
   assert.equal(classifyCallNetwork(Number.NaN, null), "unknown");
+});
+
+test("call quality uses selected ICE-pair throughput and round-trip time", () => {
+  const metrics = collectCallNetworkMetrics([
+    {
+      type: "candidate-pair",
+      state: "succeeded",
+      selected: true,
+      currentRoundTripTime: 0.75,
+      availableOutgoingBitrate: 420_000,
+    },
+    { type: "inbound-rtp", kind: "audio", jitter: 0.14 },
+    {
+      type: "candidate-pair",
+      state: "failed",
+      selected: true,
+      currentRoundTripTime: 0.01,
+      availableOutgoingBitrate: 8_000_000,
+    },
+  ]);
+  assert.deepEqual(metrics, {
+    roundTripTimeMs: 750,
+    jitterMs: 140,
+    availableOutgoingBitrate: 420_000,
+  });
+  assert.equal(classifyCallNetwork(null, null, metrics), "degraded");
+  assert.equal(
+    classifyCallNetwork(null, null, {
+      roundTripTimeMs: 1_600,
+      jitterMs: null,
+      availableOutgoingBitrate: 120_000,
+    }),
+    "critical",
+  );
+  assert.equal(
+    classifyCallNetwork(null, null, {
+      roundTripTimeMs: 80,
+      jitterMs: 15,
+      availableOutgoingBitrate: 2_000_000,
+    }),
+    "healthy",
+  );
 });
 
 test("incoming packet loss uses interval deltas rather than lifetime totals", () => {
