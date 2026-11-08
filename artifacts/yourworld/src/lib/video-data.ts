@@ -20,6 +20,7 @@ import {
   timeAgo,
   type DbProfile,
 } from "@/lib/social-data";
+import { useProfiles } from "@/lib/profiles-map";
 import {
   IMMUTABLE_MEDIA_CACHE_CONTROL,
   STORAGE_BUCKETS,
@@ -844,7 +845,9 @@ async function loadLongVideoPage(
           options.includeLiveReplays
             ? Promise.resolve(published)
             : excludeLiveReplayPosts(published),
-          supabase.rpc("get_public_profiles", { ids: authorIds }),
+          options.fastHomeFeed
+            ? Promise.resolve({ data: null, error: null })
+            : supabase.rpc("get_public_profiles", { ids: authorIds }),
           options.fastHomeFeed
             ? Promise.resolve({ data: null, error: null })
             : liveLikesTable().select("post_id,user_id").in("post_id", ids),
@@ -1070,9 +1073,29 @@ export function useLongVideos() {
     // Retrying the entire multi-query feed multiplies weak-network startup waits.
     retry: false,
   });
-  const videos = useMemo(
+  const feedVideos = useMemo(
     () => feedQuery.data?.pages.flatMap((page) => page.videos) ?? [],
     [feedQuery.data],
+  );
+  const feedProfiles = useProfiles(feedVideos.map((video) => video.userId));
+  const videos = useMemo(
+    () =>
+      feedVideos.map((video) => {
+        const profile = feedProfiles.map[video.userId];
+        if (!profile) return video;
+        const name = profile.name || profile.username || video.author.name;
+        return {
+          ...video,
+          author: {
+            ...video.author,
+            name,
+            username: profile.username || video.author.username,
+            letter: name.charAt(0).toUpperCase() || "Y",
+            avatarUrl: profile.avatarUrl,
+          },
+        };
+      }),
+    [feedProfiles.map, feedVideos],
   );
   const me = feedQuery.data?.pages[0]?.currentUserId ?? null;
   const updateVideos = useCallback(

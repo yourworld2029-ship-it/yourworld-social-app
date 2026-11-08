@@ -53,9 +53,9 @@ The user explicitly identified the grey loading-box page as the unwanted startup
 
 Keep the home feed's loading surface visibly distinct from the black page background, and run independent feed metadata/visibility reads in parallel after the post IDs are known.
 
-**Why:** The launch recording showed the shell painting while the main feed stayed empty; sequential live-replay, author/interaction, and per-user suppression reads extended that gap. Persisting stale feed rows instead could briefly expose content that was deleted, made private, or suppressed.
+**Why:** The launch recording showed the shell painting while the main feed stayed empty; sequential live-replay, author/interaction, and per-user suppression reads extended that gap. The user explicitly chose strict server validation over cache-first display so deleted or newly private content is not shown from stale local feed data.
 
-**How to apply:** Preserve the current live visibility and per-user suppression rules, but overlap their reads with profiles, likes, comments, and replay checks. Do not skip security filters or use an unvalidated persisted feed as a startup shortcut.
+**How to apply:** Preserve the current live visibility and per-user suppression rules, but keep optional profile/interaction reads off the first-paint critical path. Do not skip security filters or display persisted feed content before the server validates it.
 
 Derive a DM participant's identity from its canonical thread key immediately; profile name/avatar requests must not gate security settings. Start the first-page message read on row press, start known-thread Vanish cleanup only on intentional open, and reuse those in-flight promises when the route mounts. Vanish and unknown-mode rows must wait for cleanup IDs; explicitly permanent rows need not wait for an unrelated Vanish purge.
 
