@@ -762,6 +762,7 @@ export async function publishLongVideo(opts: {
 
 /** Live list of published long videos (scheduled ones appear at their release time). */
 export const VIDEO_PAGE_SIZE = 12;
+const HOME_VIDEO_PAGE_SIZE = 6;
 
 type LongVideoPage = {
   videos: LongVideo[];
@@ -790,6 +791,7 @@ async function loadLongVideoPage(
   options: {
     includeLiveReplays?: boolean;
     bypassFeedSuppression?: boolean;
+    fastHomeFeed?: boolean;
   } = {},
 ): Promise<LongVideoPage> {
   const { data: sessionData } = await supabase.auth.getSession();
@@ -843,8 +845,12 @@ async function loadLongVideoPage(
             ? Promise.resolve(published)
             : excludeLiveReplayPosts(published),
           supabase.rpc("get_public_profiles", { ids: authorIds }),
-          liveLikesTable().select("post_id,user_id").in("post_id", ids),
-          supabase.from("comments").select("post_id").in("post_id", ids),
+          options.fastHomeFeed
+            ? Promise.resolve({ data: null, error: null })
+            : liveLikesTable().select("post_id,user_id").in("post_id", ids),
+          options.fastHomeFeed
+            ? Promise.resolve({ data: null, error: null })
+            : supabase.from("comments").select("post_id").in("post_id", ids),
           options.bypassFeedSuppression
             ? Promise.resolve({
                 hiddenPostIds: new Set<string>(),
@@ -939,9 +945,16 @@ async function loadLongVideoPage(
               profile?.profile_image ??
               null,
           },
-          likeCount: (likes ?? []).filter((like) => like.post_id === post.id).length,
-          commentCount: (comments ?? []).filter((comment) => comment.post_id === post.id).length,
-          likedByMe: !!uid && (likes ?? []).some((like) => like.post_id === post.id && like.user_id === uid),
+          likeCount: options.fastHomeFeed
+            ? Number(post.likes_count ?? 0)
+            : (likes ?? []).filter((like) => like.post_id === post.id).length,
+          commentCount: options.fastHomeFeed
+            ? Number(post.comments_count ?? 0)
+            : (comments ?? []).filter((comment) => comment.post_id === post.id).length,
+          likedByMe:
+            !options.fastHomeFeed &&
+            !!uid &&
+            (likes ?? []).some((like) => like.post_id === post.id && like.user_id === uid),
           hideLikeCount: !!post.hide_like_count,
           hideShareCount: !!post.hide_share_count,
           commentsOff: !!(post as typeof post & { comments_off?: boolean }).comments_off,
@@ -1048,9 +1061,14 @@ export function useLongVideos() {
     queryKey,
     initialPageParam: 0,
     queryFn: async ({ pageParam }) => {
-      return loadLongVideoPage(pageParam, VIDEO_PAGE_SIZE);
+      return loadLongVideoPage(pageParam, HOME_VIDEO_PAGE_SIZE, undefined, {
+        fastHomeFeed: true,
+      });
     },
     getNextPageParam: (lastPage) => lastPage.nextOffset ?? undefined,
+    // The Supabase read transport already retries transient GET failures.
+    // Retrying the entire multi-query feed multiplies weak-network startup waits.
+    retry: false,
   });
   const videos = useMemo(
     () => feedQuery.data?.pages.flatMap((page) => page.videos) ?? [],

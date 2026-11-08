@@ -1272,7 +1272,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   );
   logCallOutcomeRef.current = logCallOutcome;
   const createPeer = useCallback(
-    (stream: MediaStream, iceServers: RTCIceServer[] = callIceServersRef.current) => {
+    async (stream: MediaStream, iceServers: RTCIceServer[] = callIceServersRef.current) => {
       // Pre-gather ICE candidates so the call connects near-instantly.
       // Begin with audio-priority low-bandwidth encoding until RTP stats prove
       // this connection is healthy; some mobile networks expose no early stats.
@@ -1284,14 +1284,18 @@ export function CallProvider({ children }: { children: ReactNode }) {
       pcRef.current = pc;
       stream.getTracks().forEach((t) => pc.addTrack(t, stream));
       preferHardwareFriendlyCallVideoCodecs(pc);
-      for (const sender of pc.getSenders()) {
+      const senderProfiles = pc.getSenders().map((sender) => {
         if (sender.track?.kind === "video") {
-          void tuneCallVideoSender(sender, lowBandwidthCallRef.current);
+          return tuneCallVideoSender(sender, lowBandwidthCallRef.current);
         }
         if (sender.track?.kind === "audio") {
-          void prioritizeCallAudioSender(sender, lowBandwidthCallRef.current);
+          return prioritizeCallAudioSender(sender, lowBandwidthCallRef.current);
         }
-      }
+        return Promise.resolve();
+      });
+      // Install the conservative sender profile before creating or answering an
+      // offer, so weak mobile links don't briefly negotiate at camera defaults.
+      await Promise.all(senderProfiles);
       const previousRtpCounters = new Map<
         string,
         { received: number; lost: number; timestamp?: number }
@@ -1558,7 +1562,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
             if ((type === "CALL_ACCEPT" || type === "accept") && isCaller) {
               setPhase("connecting");
               const stream = localStream.current ?? (await getMedia(mode));
-              const peer = pcRef.current ?? createPeer(stream);
+              const peer = pcRef.current ?? (await createPeer(stream));
               // The caller already created and persisted an offer before the
               // ringing row was inserted. Reusing it avoids a second
               // negotiation that can race the receiver's accept broadcast.
@@ -1586,7 +1590,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
               const remoteOffer = asSessionDescription(payload.sdp);
               if (!remoteOffer) return;
               const stream = localStream.current ?? (await getMedia(mode));
-              const peer = pcRef.current ?? createPeer(stream);
+              const peer = pcRef.current ?? (await createPeer(stream));
               if (
                 peer.remoteDescription?.sdp &&
                 peer.remoteDescription.sdp === remoteOffer.sdp &&
@@ -2010,7 +2014,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       let callId: string | null = null;
       try {
         const stream = localStream.current!;
-        const peer = createPeer(stream, iceServers);
+        const peer = await createPeer(stream, iceServers);
         const offer = await peer.createOffer({
           offerToReceiveAudio: true,
           offerToReceiveVideo: mode === "video",
@@ -2178,7 +2182,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      createPeer(localStream.current!, iceServers);
+      await createPeer(localStream.current!, iceServers);
       await openSignalChannel(call.callId, call.mode, false);
       // The offer is already stored in signal_data. Marking the row accepted
       // lets the one-second poll know the receiver is ready to answer it.
