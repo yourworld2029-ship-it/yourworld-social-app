@@ -70,6 +70,7 @@ import Hls from "hls.js";
 import {
   bindHlsNetworkAwareLevelCap,
   createVideoHlsConfig,
+  HLS_STALL_RECOVERY_MS,
   isHlsRequestTimeout,
   selectHlsLevelAtOrBelow,
 } from "@/lib/video-hls-config";
@@ -1322,8 +1323,10 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
             });
             const source = { id: activeVideoId, url: activeVideoUrl };
             if (isHlsRequestTimeout(data.details)) {
+              const shouldRetry = scheduleAutomaticPlaybackRetry(source, attempt);
               if (hlsRef.current === hls) hlsRef.current = null;
               hls.destroy();
+              if (shouldRetry) return;
               if (!attemptStorageFallback(source)) {
                 reportMediaError(source, attempt);
               }
@@ -1387,6 +1390,51 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     setCurrentTime,
     setDuration,
   ]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    let stallTimer: number | null = null;
+    const clearStallTimer = () => {
+      if (stallTimer === null) return;
+      window.clearTimeout(stallTimer);
+      stallTimer = null;
+    };
+    const recoverIfStalled = () => {
+      if (stallTimer !== null || video.ended || video.paused) return;
+      const stalledAt = video.currentTime;
+      stallTimer = window.setTimeout(() => {
+        stallTimer = null;
+        if (
+          video.ended ||
+          video.paused ||
+          !activeSourceRef.current ||
+          Math.abs(video.currentTime - stalledAt) > 0.25
+        ) {
+          return;
+        }
+        scheduleAutomaticPlaybackRetry(
+          activeSourceRef.current,
+          playbackAttemptRef.current,
+        );
+      }, HLS_STALL_RECOVERY_MS);
+    };
+
+    video.addEventListener("waiting", recoverIfStalled);
+    video.addEventListener("stalled", recoverIfStalled);
+    video.addEventListener("playing", clearStallTimer);
+    video.addEventListener("timeupdate", clearStallTimer);
+    video.addEventListener("canplay", clearStallTimer);
+    return () => {
+      clearStallTimer();
+      video.removeEventListener("waiting", recoverIfStalled);
+      video.removeEventListener("stalled", recoverIfStalled);
+      video.removeEventListener("playing", clearStallTimer);
+      video.removeEventListener("timeupdate", clearStallTimer);
+      video.removeEventListener("canplay", clearStallTimer);
+    };
+  }, [scheduleAutomaticPlaybackRetry]);
 
   useEffect(
     () => () => {

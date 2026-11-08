@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import Hls from "hls.js";
 import {
+  bindHlsNetworkAwareLevelCap,
   createVideoHlsConfig,
+  getHlsFatalNetworkRetryDelayMs,
   getHlsNetworkHeightCap,
+  HLS_FATAL_NETWORK_RETRY_DELAYS_MS,
   HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS,
   HLS_REQUEST_TIMEOUT_MS,
   isHlsRequestTimeout,
@@ -20,38 +24,72 @@ test("HLS retries transient slow-network requests with a bounded timeout", () =>
   const config = createVideoHlsConfig();
   assert.equal(HLS_REQUEST_TIMEOUT_MS, 8_000);
   assert.equal(HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS, 12_000);
-  assert.equal(config.manifestLoadingTimeOut, HLS_REQUEST_TIMEOUT_MS);
-  assert.equal(config.levelLoadingTimeOut, HLS_REQUEST_TIMEOUT_MS);
-  assert.equal(config.fragLoadingTimeOut, HLS_REQUEST_TIMEOUT_MS);
-  assert.equal(config.manifestLoadingMaxRetry, 1);
-  assert.equal(config.levelLoadingMaxRetry, 1);
-  assert.equal(config.fragLoadingMaxRetry, 1);
+  assert.equal(config.manifestLoadingTimeOut, HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS);
+  assert.equal(config.levelLoadingTimeOut, HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS);
+  assert.equal(config.fragLoadingTimeOut, HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS);
+  assert.equal(config.manifestLoadingMaxRetry, 2);
+  assert.equal(config.levelLoadingMaxRetry, 2);
+  assert.equal(config.fragLoadingMaxRetry, 2);
   assert.equal(config.fragLoadingRetryDelay, 750);
-  assert.equal(config.maxBufferLength, 6);
-  assert.equal(config.maxMaxBufferLength, 12);
+  assert.equal(config.maxBufferLength, 4);
+  assert.equal(config.maxMaxBufferLength, 8);
 });
 
-test("HLS starts conservatively and gives weak links longer retry windows", () => {
+test("HLS starts conservatively on 4G until fragment bandwidth is verified", () => {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
     value: {
       connection: {
-        effectiveType: "2g",
-        downlink: 0.35,
+        effectiveType: "4g",
+        downlink: 5,
         saveData: false,
+        addEventListener: () => {},
+        removeEventListener: () => {},
       },
     },
   });
 
   try {
     const config = createVideoHlsConfig();
-    assert.equal(config.abrEwmaDefaultEstimate, 350_000);
+    assert.equal(config.abrEwmaDefaultEstimate, 1_500_000);
     assert.equal(config.manifestLoadingTimeOut, HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS);
     assert.equal(config.levelLoadingMaxRetry, 2);
     assert.equal(config.fragLoadingMaxRetry, 2);
     assert.equal(config.maxBufferLength, 4);
     assert.equal(config.maxMaxBufferLength, 8);
+
+    const handlers = new Map<string, (...args: unknown[]) => void>();
+    const levels = [
+      { height: 1080 },
+      { height: 720 },
+      { height: 480 },
+      { height: 360 },
+      { height: 240 },
+    ];
+    const fakeHls = {
+      levels,
+      config: {},
+      autoLevelEnabled: true,
+      currentLevel: 0,
+      autoLevelCapping: -1,
+      bandwidthEstimate: 1_500_000,
+      on: (event: string, handler: (...args: unknown[]) => void) => {
+        handlers.set(event, handler);
+      },
+      off: (event: string) => handlers.delete(event),
+    } as unknown as Hls;
+    bindHlsNetworkAwareLevelCap(fakeHls);
+    assert.equal(fakeHls.autoLevelCapping, 3, "unknown 4G starts at the 360p rung");
+
+    handlers.get(Hls.Events.FRAG_LOADED)?.();
+    assert.equal(fakeHls.autoLevelCapping, 3, "one fast fragment is not enough to upscale");
+    handlers.get(Hls.Events.FRAG_LOADED)?.();
+    assert.equal(
+      fakeHls.autoLevelCapping,
+      selectHlsLevelIndex(levels, getHlsNetworkHeightCap()),
+      "two fast fragments allow automatic quality selection",
+    );
   } finally {
     if (originalNavigator) {
       Object.defineProperty(globalThis, "navigator", originalNavigator);
@@ -59,6 +97,14 @@ test("HLS starts conservatively and gives weak links longer retry windows", () =
       delete (globalThis as { navigator?: Navigator }).navigator;
     }
   }
+});
+
+test("fatal HLS network retries are bounded with a short backoff", () => {
+  assert.deepEqual(HLS_FATAL_NETWORK_RETRY_DELAYS_MS, [750, 1_500]);
+  assert.equal(getHlsFatalNetworkRetryDelayMs(0), 750);
+  assert.equal(getHlsFatalNetworkRetryDelayMs(1), 1_500);
+  assert.equal(getHlsFatalNetworkRetryDelayMs(2), null);
+  assert.equal(getHlsFatalNetworkRetryDelayMs(-1), null);
 });
 
 test("only request-timeout HLS errors use the short fallback path", () => {

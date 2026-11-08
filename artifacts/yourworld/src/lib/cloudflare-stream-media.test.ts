@@ -8,12 +8,12 @@ import {
   selectHlsLevelIndex,
 } from "./video-hls-config";
 
-test("HLS playback starts on automatic quality with bounded 6/12-second buffers", () => {
+test("HLS playback starts on automatic quality with bounded 4/8-second buffers", () => {
   const config = createVideoHlsConfig();
   assert.equal(config.autoStartLoad, true);
   assert.equal(config.startLevel, -1);
-  assert.equal(config.maxBufferLength, 6);
-  assert.equal(config.maxMaxBufferLength, 12);
+  assert.equal(config.maxBufferLength, 4);
+  assert.equal(config.maxMaxBufferLength, 8);
 });
 
 test("HLS resume starts directly at the saved position", () => {

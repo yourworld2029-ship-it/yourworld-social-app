@@ -5,6 +5,8 @@ import Hls from "hls.js";
 import {
   bindHlsNetworkAwareLevelCap,
   createVideoHlsConfig,
+  getHlsFatalNetworkRetryDelayMs,
+  HLS_STALL_RECOVERY_MS,
   isHlsRequestTimeout,
 } from "@/lib/video-hls-config";
 import { cloudflareStreamPosterUrl } from "@/lib/cloudflare-stream-media";
@@ -920,8 +922,26 @@ export function ReelMedia({
     let alive = true;
     let hls: Hls | null = null;
     let retriedAuthorization = false;
+    let networkRetries = 0;
+    let networkRetryTimer: number | null = null;
     video.removeAttribute("src");
     video.load();
+
+    const retryNetworkPlayback = () => {
+      const delay = getHlsFatalNetworkRetryDelayMs(networkRetries);
+      if (delay === null || !hls) return false;
+      networkRetries += 1;
+      networkRetryTimer = window.setTimeout(() => {
+        networkRetryTimer = null;
+        if (!alive || !hls) return;
+        const resumeAt = Number.isFinite(video.currentTime)
+          ? Math.max(0, video.currentTime)
+          : 0;
+        hls.stopLoad();
+        hls.startLoad(resumeAt);
+      }, delay);
+      return true;
+    };
 
     const failToPoster = () => {
       if (!alive) return;
@@ -940,9 +960,22 @@ export function ReelMedia({
             void video.play().catch(() => undefined);
           }
         });
+        hls.on(Hls.Events.FRAG_BUFFERED, () => {
+          networkRetries = 0;
+          if (networkRetryTimer !== null) {
+            window.clearTimeout(networkRetryTimer);
+            networkRetryTimer = null;
+          }
+        });
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal || !alive || !hls) return;
-          if (isHlsRequestTimeout(data.details)) {
+          const responseCode = data.response?.code ?? 0;
+          const transientNetworkError =
+            isHlsRequestTimeout(data.details) ||
+            (data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+              (responseCode === 0 || responseCode >= 500));
+          if (transientNetworkError) {
+            if (retryNetworkPlayback()) return;
             hls.stopLoad();
             handleError();
             return;
@@ -972,6 +1005,7 @@ export function ReelMedia({
     void startPlayback().catch(failToPoster);
     return () => {
       alive = false;
+      if (networkRetryTimer !== null) window.clearTimeout(networkRetryTimer);
       if (hlsRef.current === hls) hlsRef.current = null;
       hls?.destroy();
       video.pause();
@@ -979,6 +1013,93 @@ export function ReelMedia({
       video.load();
     };
   }, [active, asImage, handleError, isHlsManifest, postId, src]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || asImage || !active) return;
+
+    let alive = true;
+    let stallTimer: number | null = null;
+    let restoreListener: (() => void) | null = null;
+    let stallRetries = 0;
+    let lastProgressTime = video.currentTime;
+    const clearStallTimer = () => {
+      if (stallTimer === null) return;
+      window.clearTimeout(stallTimer);
+      stallTimer = null;
+    };
+    const noteProgress = () => {
+      if (Math.abs(video.currentTime - lastProgressTime) > 0.1) {
+        lastProgressTime = video.currentTime;
+        stallRetries = 0;
+      }
+      clearStallTimer();
+    };
+    const recoverStall = () => {
+      if (stallTimer !== null || pausedRef.current || !active) return;
+      const stalledAt = video.currentTime;
+      stallTimer = window.setTimeout(() => {
+        stallTimer = null;
+        if (
+          !alive ||
+          pausedRef.current ||
+          Math.abs(video.currentTime - stalledAt) > 0.25
+        ) {
+          return;
+        }
+        if (stallRetries >= 3) {
+          handleError();
+          return;
+        }
+        stallRetries += 1;
+        const resumeAt = Math.max(0, video.currentTime);
+        const hls = hlsRef.current;
+        if (hls) {
+          hls.stopLoad();
+          hls.startLoad(resumeAt);
+          if (video.paused) void video.play().catch(() => undefined);
+          return;
+        }
+
+        const currentSource = video.currentSrc || src;
+        if (!currentSource) {
+          handleError();
+          return;
+        }
+        if (restoreListener) {
+          video.removeEventListener("loadedmetadata", restoreListener);
+        }
+        restoreListener = () => {
+          restoreListener = null;
+          if (resumeAt > 0 && Number.isFinite(video.duration) && video.duration > 0) {
+            video.currentTime = Math.min(resumeAt, Math.max(0, video.duration - 0.1));
+          }
+          if (!pausedRef.current && active) void video.play().catch(() => undefined);
+        };
+        video.addEventListener("loadedmetadata", restoreListener, { once: true });
+        video.src = currentSource;
+        video.load();
+      }, HLS_STALL_RECOVERY_MS);
+    };
+
+    video.addEventListener("waiting", recoverStall);
+    video.addEventListener("stalled", recoverStall);
+    video.addEventListener("playing", noteProgress);
+    video.addEventListener("timeupdate", noteProgress);
+    video.addEventListener("canplay", noteProgress);
+    return () => {
+      alive = false;
+      clearStallTimer();
+      if (restoreListener) {
+        video.removeEventListener("loadedmetadata", restoreListener);
+      }
+      video.removeEventListener("waiting", recoverStall);
+      video.removeEventListener("stalled", recoverStall);
+      video.removeEventListener("playing", noteProgress);
+      video.removeEventListener("timeupdate", noteProgress);
+      video.removeEventListener("canplay", noteProgress);
+    };
+  }, [active, asImage, handleError, src]);
 
   useEffect(() => {
     const v = videoRef.current;

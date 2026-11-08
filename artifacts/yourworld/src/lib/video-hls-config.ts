@@ -16,6 +16,14 @@ export type HlsQualityLevel = {
 
 export const HLS_REQUEST_TIMEOUT_MS = 8_000;
 export const HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS = 12_000;
+export const HLS_STALL_RECOVERY_MS = 8_000;
+export const HLS_FATAL_NETWORK_RETRY_DELAYS_MS = [750, 1_500] as const;
+export const HLS_UNVERIFIED_HEIGHT_CAP = 360;
+
+export function getHlsFatalNetworkRetryDelayMs(retriesUsed: number) {
+  if (!Number.isInteger(retriesUsed) || retriesUsed < 0) return null;
+  return HLS_FATAL_NETWORK_RETRY_DELAYS_MS[retriesUsed] ?? null;
+}
 
 export function isHlsRequestTimeout(details: string) {
   return (
@@ -139,17 +147,19 @@ export function selectHlsLevelIndex(
 function getInitialBandwidthEstimate() {
   const downlink = getNetworkConnection()?.downlink;
   if (typeof downlink === "number" && Number.isFinite(downlink) && downlink > 0) {
-    return Math.max(350_000, Math.min(8_000_000, Math.round(downlink * 1_000_000 * 0.5)));
+    return Math.max(350_000, Math.min(1_500_000, Math.round(downlink * 1_000_000 * 0.35)));
   }
   const quality = getAdaptivePerformanceSnapshot().networkQuality;
   if (quality === "weak" || quality === "offline") return 650_000;
-  // Network type and signal bars can overstate actual throughput. Start at a
-  // modest bitrate when no measured downlink is available, then let ABR step up.
-  return 1_500_000;
+  // The browser's 4G/Wi-Fi label can overstate actual throughput. Start with a
+  // small rendition and let measured fragment downloads raise quality.
+  return 650_000;
 }
 
 export function createVideoHlsConfig(startPosition = -1) {
-  const lowBandwidth = getHlsNetworkHeightCap() <= 360;
+  // Treat 4G and unmeasured Wi-Fi as weak until real fragment throughput proves
+  // otherwise. This gives the first manifest/segments enough time to arrive.
+  const lowBandwidth = getHlsNetworkHeightCap() <= 720;
   const requestTimeoutMs = lowBandwidth
     ? HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS
     : HLS_REQUEST_TIMEOUT_MS;
@@ -192,8 +202,12 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
   let disposed = false;
   let measuredBandwidthBps: number | null = null;
   let healthyFragments = 0;
+  let bandwidthVerified = false;
   const update = () => {
-    const cap = getHlsNetworkHeightCap(measuredBandwidthBps);
+    const observedCap = getHlsNetworkHeightCap(measuredBandwidthBps);
+    const cap = bandwidthVerified
+      ? observedCap
+      : Math.min(observedCap, HLS_UNVERIFIED_HEIGHT_CAP);
     const capIndex = selectHlsLevelIndex(hls.levels, cap);
     hls.autoLevelCapping = capIndex;
     hls.config.maxBufferLength = cap <= 360 ? 4 : 6;
@@ -217,11 +231,16 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
     if (estimate < 1_000_000) {
       measuredBandwidthBps = estimate;
       healthyFragments = 0;
-    } else if (estimate >= 1_250_000) {
+      bandwidthVerified = false;
+    } else if (estimate >= 1_000_000) {
       healthyFragments += 1;
-      if (healthyFragments >= 2) measuredBandwidthBps = null;
+      if (healthyFragments >= 2) {
+        measuredBandwidthBps = null;
+        bandwidthVerified = true;
+      }
     } else {
       healthyFragments = 0;
+      bandwidthVerified = false;
     }
     update();
   };
