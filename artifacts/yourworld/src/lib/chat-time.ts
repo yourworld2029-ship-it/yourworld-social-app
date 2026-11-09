@@ -1,8 +1,30 @@
 export function formatChatRelativeTime(value: string | number, now = Date.now()): string {
-  const timestamp = typeof value === "number" ? value : Date.parse(value);
-  if (!Number.isFinite(timestamp)) return "Just now";
+  const raw = typeof value === "string" ? value.trim() : value;
+  const numeric =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && /^\d{9,13}$/.test(raw)
+        ? Number(raw)
+        : null;
+  const timestamp =
+    numeric !== null
+      ? numeric < 1_000_000_000_000
+        ? numeric * 1000
+        : numeric
+      : typeof raw === "string"
+        ? Date.parse(raw)
+        : Number.NaN;
+  if (!Number.isFinite(timestamp)) return "";
 
-  const elapsedMs = Math.max(0, now - timestamp);
+  const elapsedMs = now - timestamp;
+  if (elapsedMs < -60_000) {
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(timestamp);
+  }
   const elapsedMinutes = Math.floor(elapsedMs / 60_000);
   if (elapsedMinutes < 1) return "Just now";
   if (elapsedMinutes < 60) return `${elapsedMinutes}m ago`;

@@ -39,7 +39,6 @@ interface ChatThread {
   lastMessage: string;
   lastMessageAt?: string;
   lastMessageId?: string;
-  time?: string;
   unreadCount?: number;
   avatar_url?: string | null;
 }
@@ -59,14 +58,25 @@ function normalizeChatThreads(value: unknown): ChatThread[] {
     if (!item || typeof item !== "object") return [];
     const row = item as Record<string, unknown>;
     if (typeof row.id !== "string" || !row.id) return [];
+    const rawLastMessageAt = row.lastMessageAt;
+    let lastMessageAt: string | undefined;
+    if (typeof rawLastMessageAt === "string" && Number.isFinite(Date.parse(rawLastMessageAt))) {
+      lastMessageAt = rawLastMessageAt;
+    } else if (typeof rawLastMessageAt === "number" && Number.isFinite(rawLastMessageAt)) {
+      const milliseconds =
+        rawLastMessageAt < 1_000_000_000_000
+          ? rawLastMessageAt * 1000
+          : rawLastMessageAt;
+      const date = new Date(milliseconds);
+      if (Number.isFinite(date.getTime())) lastMessageAt = date.toISOString();
+    }
     return [{
       id: row.id,
       name: typeof row.name === "string" ? row.name : "Chat",
       peerId: typeof row.peerId === "string" ? row.peerId : null,
       lastMessage: typeof row.lastMessage === "string" ? row.lastMessage : "",
-      lastMessageAt: typeof row.lastMessageAt === "string" ? row.lastMessageAt : undefined,
+      lastMessageAt,
       lastMessageId: typeof row.lastMessageId === "string" ? row.lastMessageId : undefined,
-      time: typeof row.time === "string" ? row.time : undefined,
       unreadCount:
         typeof row.unreadCount === "number" && Number.isFinite(row.unreadCount)
           ? Math.max(0, row.unreadCount)
@@ -322,7 +332,7 @@ function NativeChatListPage() {
           string,
           { lastMessage: string; lastMessageAt?: string; lastMessageId?: string }
         >();
-        for (let offset = 0; canUseServerPreview && offset < needsPreview.length; offset += 8) {
+        for (let offset = 0; offset < needsPreview.length; offset += 8) {
           const batch = needsPreview.slice(offset, offset + 8);
           const conversationIds = batch.map((entry) => entry.conversationId);
           const { data: batchHiddenRows, error: batchHiddenError } = await supabase
@@ -356,7 +366,11 @@ function NativeChatListPage() {
                 .eq("conversation_id" as never, entry.conversationId as never)
                 .order("created_at", { ascending: false })
                 .range(pageOffset, pageOffset + 29);
-              if (latestError || !page?.length) return null;
+              if (latestError) {
+                console.warn("[chat-list] conversation timestamp lookup failed", latestError);
+                return null;
+              }
+              if (!page?.length) return null;
               const visible = latestVisibleChatPreview(
                 (page as unknown as Array<Record<string, unknown>>)
                   .filter((row) => row.is_deleted !== true),
@@ -742,7 +756,9 @@ function NativeChatListPage() {
 
                 <div className="flex flex-col items-end gap-1">
                   <span className="text-[10px] text-gray-500">
-                    {chat.lastMessageAt ? formatChatRelativeTime(chat.lastMessageAt, relativeNow) : chat.time ?? "Just now"}
+                    {chat.lastMessageAt
+                      ? formatChatRelativeTime(chat.lastMessageAt, relativeNow)
+                      : ""}
                   </span>
                   {chat.unreadCount && chat.unreadCount > 0 ? (
                     <span className="bg-pink-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">
