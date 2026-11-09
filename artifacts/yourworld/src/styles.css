@@ -1840,7 +1840,7 @@ html[data-app-theme="light"] [data-light-theme-surface="profile"] [class*="bg-bl
   color: white !important;
 }
 
-html[data-app-theme="light"] [data-light-theme-surface="profile"] [data-testid="badge-national-award-profile"] {
+html[data-app-theme="light"] [data-light-theme-surface="profile"]:not(.profile-dark-surface) [data-testid="badge-national-award-profile"] {
   color: oklch(0.38 0.08 75) !important;
   background: oklch(0.98 0.035 90);
   border-color: oklch(0.82 0.11 85);
@@ -1884,6 +1884,45 @@ html[data-app-theme="light"] [data-light-theme-surface="bottom-nav"] .bg-pink-60
 
 html[data-app-theme="light"] [data-light-theme-surface="bottom-nav"] .ring-black {
   --tw-ring-color: var(--card);
+}
+
+/* Keep all profile surfaces in the app's midnight palette while other pages
+   continue to follow the selected Light Mode theme. */
+html[data-app-theme="light"] :is(.profile-dark-surface, .profile-dark-nav) {
+  color-scheme: dark;
+  --background: oklch(0 0 0);
+  --foreground: oklch(0.97 0.006 280);
+  --card: oklch(0.09 0.008 280);
+  --card-foreground: oklch(0.97 0.006 280);
+  --popover: oklch(0.075 0.008 280);
+  --popover-foreground: oklch(0.97 0.006 280);
+  --primary: oklch(0.7 0.22 292);
+  --primary-foreground: oklch(0.98 0.004 280);
+  --primary-glow: oklch(0.78 0.17 205);
+  --secondary: oklch(0.16 0.01 280);
+  --secondary-foreground: oklch(0.94 0.008 280);
+  --muted: oklch(0.13 0.008 280);
+  --muted-foreground: oklch(0.68 0.018 280);
+  --accent: oklch(0.78 0.17 205);
+  --accent-foreground: oklch(0.12 0.01 280);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.7 0.22 292);
+  --surface-strong: oklch(0.055 0.004 280);
+  --surface-soft: oklch(0.15 0.008 280);
+  --surface-overlay: oklch(0.02 0 0 / 0.88);
+  --theme-accent: oklch(0.7 0.22 292);
+  --theme-accent-secondary: oklch(0.78 0.17 205);
+  --gradient-brand: linear-gradient(135deg, var(--accent) 0%, var(--primary) 55%, var(--primary-glow) 100%);
+  --shadow-glow: 0 12px 40px -12px oklch(0.7 0.22 292 / 0.5);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="bottom-nav"].profile-dark-nav .text-pink-500 {
+  color: rgb(236 72 153) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="bottom-nav"].profile-dark-nav .ring-black {
+  --tw-ring-color: #000;
 }
 
 @media (prefers-reduced-motion: no-preference) {

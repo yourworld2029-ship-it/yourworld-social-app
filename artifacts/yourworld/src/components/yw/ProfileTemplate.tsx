@@ -364,7 +364,7 @@ export function ProfileTemplate({
   return (
     <main
       data-light-theme-surface="profile"
-      className="relative min-h-[100dvh] overflow-hidden bg-black pb-8"
+      className="profile-dark-surface dark relative min-h-[100dvh] overflow-hidden bg-black pb-8"
     >
       <header
         className="profile-header header-lux sticky top-0 z-40 flex items-center justify-between gap-3 px-3.5 pb-4 sm:px-6"
