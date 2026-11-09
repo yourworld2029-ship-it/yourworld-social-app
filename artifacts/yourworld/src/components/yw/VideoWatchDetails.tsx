@@ -205,7 +205,10 @@ export function VideoWatchDetails({
   }, [video.id, video.commentCount]);
 
   return (
-    <main className="min-h-full bg-[#0b0b0d] px-3 pb-8 pt-0 text-white sm:px-4">
+    <main
+      data-light-theme-surface="video-details"
+      className="min-h-full bg-[#0b0b0d] px-3 pb-8 pt-0 text-white sm:px-4"
+    >
       {isSwitching ? (
         <div className="mb-2 flex items-center gap-2 text-xs text-zinc-400" role="status">
           <span className="h-3 w-3 animate-spin rounded-full border border-white/20 border-t-white/80" />

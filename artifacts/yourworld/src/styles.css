@@ -207,38 +207,38 @@ html[data-theme="midnight"]:not([data-app-theme="light"]) {
 
 html[data-app-theme="light"] {
   color-scheme: light;
-  --background: oklch(0.99 0.002 280);
-  --foreground: oklch(0.18 0.01 280);
-  --card: oklch(0.97 0.004 280);
-  --card-foreground: oklch(0.18 0.01 280);
+  --background: oklch(0.975 0.006 285);
+  --foreground: oklch(0.2 0.012 285);
+  --card: oklch(0.995 0.002 280);
+  --card-foreground: oklch(0.2 0.012 285);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.18 0.01 280);
-  --primary: oklch(0.62 0.245 356);
+  --popover-foreground: oklch(0.2 0.012 285);
+  --primary: oklch(0.56 0.22 356);
   --primary-foreground: oklch(0.99 0.005 300);
   --primary-glow: oklch(0.72 0.19 12);
-  --secondary: oklch(0.94 0.006 280);
-  --secondary-foreground: oklch(0.22 0.01 280);
-  --muted: oklch(0.94 0.006 280);
-  --muted-foreground: oklch(0.48 0.015 280);
+  --secondary: oklch(0.94 0.012 285);
+  --secondary-foreground: oklch(0.25 0.014 285);
+  --muted: oklch(0.945 0.009 285);
+  --muted-foreground: oklch(0.43 0.018 285);
   --accent: oklch(0.88 0.04 195);
   --accent-foreground: oklch(0.2 0.02 195);
-  --border: oklch(0.86 0.008 280);
-  --input: oklch(0.82 0.008 280);
-  --ring: oklch(0.62 0.245 356);
-  --sidebar: oklch(0.97 0.004 280);
-  --sidebar-foreground: oklch(0.18 0.01 280);
-  --sidebar-primary: oklch(0.62 0.245 356);
+  --border: oklch(0.89 0.009 285);
+  --input: oklch(0.84 0.01 285);
+  --ring: oklch(0.56 0.22 356);
+  --sidebar: oklch(0.985 0.004 285);
+  --sidebar-foreground: oklch(0.2 0.012 285);
+  --sidebar-primary: oklch(0.56 0.22 356);
   --sidebar-primary-foreground: oklch(0.99 0.005 300);
-  --sidebar-accent: oklch(0.94 0.006 280);
-  --sidebar-accent-foreground: oklch(0.22 0.01 280);
-  --sidebar-border: oklch(0.86 0.008 280);
-  --sidebar-ring: oklch(0.62 0.245 356);
-  --surface-strong: oklch(0.94 0.006 280);
-  --surface-soft: oklch(0.97 0.004 280);
-  --surface-overlay: oklch(0.96 0.004 280 / 0.94);
-  --theme-accent: oklch(0.62 0.245 356);
+  --sidebar-accent: oklch(0.94 0.012 285);
+  --sidebar-accent-foreground: oklch(0.25 0.014 285);
+  --sidebar-border: oklch(0.89 0.009 285);
+  --sidebar-ring: oklch(0.56 0.22 356);
+  --surface-strong: oklch(0.94 0.012 285);
+  --surface-soft: oklch(0.99 0.003 285);
+  --surface-overlay: oklch(0.985 0.004 285 / 0.96);
+  --theme-accent: oklch(0.56 0.22 356);
   --theme-accent-secondary: oklch(0.58 0.13 205);
-  --gradient-brand: linear-gradient(135deg, var(--accent) 0%, var(--primary) 55%, var(--primary-glow) 100%);
+  --gradient-brand: linear-gradient(135deg, oklch(0.58 0.22 356) 0%, oklch(0.54 0.21 305) 58%, oklch(0.62 0.18 12) 100%);
 }
 
 /* Recolor the app's common hard-coded dark surfaces and text in light mode. */
@@ -1713,4 +1713,183 @@ nav.top-nav,
 
 .report-review-video::-webkit-media-controls-overflow-button {
   display: none !important;
+}
+
+/*
+ * Light Mode corrections. These selectors are deliberately opt-in so the
+ * existing dark appearance and media-player controls remain unchanged.
+ */
+html[data-app-theme="light"] body,
+html[data-app-theme="light"] #root {
+  color-scheme: light;
+}
+
+html[data-app-theme="light"] .feed-header {
+  background-color: color-mix(in oklab, var(--card) 94%, transparent) !important;
+  border-color: var(--border) !important;
+  box-shadow: 0 1px 0 color-mix(in oklab, var(--foreground) 3%, transparent);
+}
+
+html[data-app-theme="light"] .feed-header :is(.text-neutral-200, .hover\:bg-neutral-900:hover) {
+  color: var(--foreground) !important;
+}
+
+html[data-app-theme="light"] .feed-post-list {
+  color: var(--foreground);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="feed-video-card"] {
+  background: var(--card) !important;
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: 0 8px 24px -18px oklch(0.2 0.012 285 / 0.45);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="feed-video-card"] .text-pink-200 {
+  color: oklch(0.48 0.2 356) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="feed-video-card"] .bg-pink-500.text-white {
+  color: white !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="video-details"] {
+  background: var(--background) !important;
+  color: var(--foreground) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="video-details"] [data-testid="video-action-row"] {
+  border-color: var(--border) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="video-details"] [data-testid="video-action-row"] :is(button, [role="button"]) {
+  border-color: var(--border) !important;
+  background: var(--card) !important;
+  color: var(--foreground) !important;
+  box-shadow: 0 2px 8px -5px oklch(0.2 0.012 285 / 0.45);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="video-details"] [data-testid="video-action-row"] .text-pink-300 {
+  color: var(--primary) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="video-details"] [data-testid^="video-recommendation-"] {
+  border-color: var(--border) !important;
+  background: var(--card) !important;
+  box-shadow: 0 5px 18px -14px oklch(0.2 0.012 285 / 0.5);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="video-details"] [data-testid="button-video-comments"] {
+  background: var(--card) !important;
+  color: var(--foreground) !important;
+  border: 1px solid var(--border);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] {
+  background: var(--background) !important;
+  color: var(--foreground);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] .profile-header {
+  background-color: color-mix(in oklab, var(--background) 88%, transparent);
+  border-bottom-color: var(--border);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] [data-testid="stats-profile"] {
+  border-color: var(--border) !important;
+  color: var(--foreground);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] [data-testid="stats-profile"] > :not(:last-child) {
+  border-color: var(--border) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] [role="tab"] {
+  color: var(--muted-foreground) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] [role="tab"][data-state="active"] {
+  color: var(--foreground) !important;
+  border-bottom-color: var(--foreground) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] [data-testid="text-profile-category"] {
+  color: var(--primary) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] [data-testid="button-share-profile"] {
+  background: var(--card) !important;
+  border-color: var(--border) !important;
+  color: var(--foreground) !important;
+  box-shadow: 0 3px 10px -8px oklch(0.2 0.012 285 / 0.55);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] [data-testid="button-edit-profile"] {
+  color: white !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] [data-testid="button-follow-profile"][class~="bg-white/[0.08]"] {
+  background: var(--card) !important;
+  border-color: var(--border) !important;
+  color: var(--foreground) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] [class*="bg-black/"].text-white,
+html[data-app-theme="light"] [data-light-theme-surface="profile"] [class*="bg-black/"] [class~="text-white"] {
+  color: white !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="profile"] [data-testid="badge-national-award-profile"] {
+  color: oklch(0.38 0.08 75) !important;
+  background: oklch(0.98 0.035 90);
+  border-color: oklch(0.82 0.11 85);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="reel-player"] {
+  color: white;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="reel-player"] :is([class~="text-white"], [class~="text-white/90"], [class~="text-white/85"], [class~="text-white/80"], [class~="text-white/70"], [class~="text-white/60"], [class~="text-gray-300"], [class~="text-zinc-400"], [class~="text-muted-foreground"]) {
+  color: rgb(255 255 255 / 0.94) !important;
+  text-shadow: 0 1px 5px rgb(0 0 0 / 0.72);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="reel-player"] [class~="text-white"] {
+  color: white !important;
+}
+
+html[data-app-theme="light"] [data-testid^="button-feed-mute-"] {
+  color: white !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="bottom-nav"] {
+  background: color-mix(in oklab, var(--card) 94%, transparent) !important;
+  border-color: var(--border) !important;
+  box-shadow: 0 -8px 24px -20px oklch(0.2 0.012 285 / 0.45);
+  backdrop-filter: blur(20px) saturate(150%);
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="bottom-nav"] :is(a, button):not(.text-pink-500) {
+  color: var(--muted-foreground) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="bottom-nav"] .text-pink-500 {
+  color: var(--primary) !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="bottom-nav"] .bg-pink-600.text-white {
+  color: white !important;
+}
+
+html[data-app-theme="light"] [data-light-theme-surface="bottom-nav"] .ring-black {
+  --tw-ring-color: var(--card);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html[data-app-theme="light"] [data-light-theme-surface="feed-video-card"],
+  html[data-app-theme="light"] [data-light-theme-surface="video-details"] [data-testid^="video-recommendation-"],
+  html[data-app-theme="light"] [data-light-theme-surface="profile"] [data-testid="button-share-profile"] {
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  }
 }

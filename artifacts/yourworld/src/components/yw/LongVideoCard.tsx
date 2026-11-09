@@ -110,6 +110,7 @@ export function LongVideoCard({
   return (
     <>
     <article
+      data-light-theme-surface="feed-video-card"
       className="feed-post-card overflow-hidden bg-[#141418]"
     >
       <div className="relative">

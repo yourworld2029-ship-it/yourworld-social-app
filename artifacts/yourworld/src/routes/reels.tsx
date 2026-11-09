@@ -682,6 +682,7 @@ function ReelsList() {
       {items.map(({ reel, author, likedByMe, mediaUrl, mediaType, mediaBucket, thumbnailUrl, access, sourcePost, collaborator, isPending }, i) => (
         <section
           key={reel.id}
+          data-light-theme-surface="reel-player"
           data-index={i}
           ref={(el) => {
             nodes.current[i] = el;

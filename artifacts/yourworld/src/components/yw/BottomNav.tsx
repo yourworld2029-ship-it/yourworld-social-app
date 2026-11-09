@@ -22,6 +22,7 @@ export const BottomNav = memo(function BottomNav({ onOpenCreate }: BottomNavProp
   return (
     <nav 
       aria-label={t("mainNavigation")}
+      data-light-theme-surface="bottom-nav"
       className="fixed bottom-0 left-0 right-0 z-50 bg-black/95 backdrop-blur-md border-t border-neutral-900 select-none pointer-events-auto"
       style={{ paddingBottom: "max(env(safe-area-inset-bottom, 0px), 16px)" }}
     >
