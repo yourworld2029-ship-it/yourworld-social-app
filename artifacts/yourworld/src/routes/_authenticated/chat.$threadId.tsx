@@ -48,6 +48,8 @@ import { useCall } from "@/lib/call-store";
 import { fetchMomentById, type NewMoment } from "@/lib/moment-store";
 import { useMoments } from "@/lib/moment-context";
 import { formatChatRelativeTime } from "@/lib/chat-time";
+import { clearChatPreviewForThread } from "@/lib/chat-inbox";
+import { cacheGet, cacheSet } from "@/lib/local-cache";
 import { useChatNames, setChatNameLocal } from "@/lib/chat-names";
 import { setAndroidActiveChatConversation } from "@/lib/call-push-native";
 import { useChatSettings } from "@/lib/chat-settings";
@@ -1056,6 +1058,7 @@ function NativeChatThreadPage() {
     send: sendToDb,
     conversationId,
     remove: removeFromDb,
+    notifyHidden,
     clearForEveryone,
     markRead,
     markThreadRead,
@@ -1195,7 +1198,13 @@ function NativeChatThreadPage() {
   const [replyTo, setReplyTo] = useState<ReplyPreview | null>(null);
   const [swipeState, setSwipeState] = useState<{ id: string; offset: number } | null>(null);
   const [localMessages, setLocalMessages] = useState<Message[]>([]);
-  const [hiddenIds, setHiddenIds] = useState<string[]>([]);
+  const [hiddenIds, setHiddenIds] = useState<string[]>(() =>
+    readHiddenMessageIds(
+      currentUserId
+        ? `yourworld:chat-hidden-message-ids:${currentUserId}:${threadId}`
+        : null,
+    ),
+  );
   const [countdownNow, setCountdownNow] = useState(() => Date.now());
   const [relativeNow, setRelativeNow] = useState(() => Date.now());
   const lastIncomingScreenshotAtRef = useRef(0);
@@ -2573,6 +2582,16 @@ function NativeChatThreadPage() {
     const persistedIds = allowedIds.filter((id) => dbMessages.some((message) => message.id === id));
 
     setHiddenIds((prev) => [...new Set([...prev, ...allowedIds])]);
+    if (currentUserId) {
+      const cacheKey = `chat-threads:${currentUserId}`;
+      const cachedThreads = cacheGet<unknown>(cacheKey);
+      if (Array.isArray(cachedThreads)) {
+        cacheSet(
+          cacheKey,
+          clearChatPreviewForThread(cachedThreads as Array<Record<string, unknown>>, threadId),
+        );
+      }
+    }
     let savedOnDevice = false;
     try {
       if (hiddenMessageStorageKey) {
@@ -2620,6 +2639,7 @@ function NativeChatThreadPage() {
       }
       return;
     }
+    notifyHidden(persistedIds);
     showChatActionNotice("Message deleted for you.", "success");
   };
   const unsendIds = async (ids: string[]) => {
@@ -2635,6 +2655,16 @@ function NativeChatThreadPage() {
 
     setLocalMessages((previous) => previous.filter((message) => !allowedIds.includes(message.id)));
     setHiddenIds((previous) => [...new Set([...previous, ...allowedIds])]);
+    if (currentUserId) {
+      const cacheKey = `chat-threads:${currentUserId}`;
+      const cachedThreads = cacheGet<unknown>(cacheKey);
+      if (Array.isArray(cachedThreads)) {
+        cacheSet(
+          cacheKey,
+          clearChatPreviewForThread(cachedThreads as Array<Record<string, unknown>>, threadId),
+        );
+      }
+    }
     setSelectedIds([]);
     if (!persistedIds.length) return;
 

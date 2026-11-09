@@ -202,7 +202,7 @@ function NativeChatListPage() {
               .or(`participant_one_id.eq.${me},participant_two_id.eq.${me}`),
             supabase
               .from("messages" as never)
-              .select("id,sender_id,receiver_id,conversation_id,content,media_url,voice_note_url,is_read,created_at" as never)
+              .select("id,sender_id,receiver_id,conversation_id,content,media_url,voice_note_url,is_read,is_deleted,created_at" as never)
               .or(`sender_id.eq.${me},receiver_id.eq.${me}`)
               .order("created_at", { ascending: false })
               .limit(50),

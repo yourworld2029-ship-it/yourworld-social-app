@@ -2455,6 +2455,7 @@ export function useThreadMessages(
   const meRef = useRef<string | null>(initialUserId);
   const clearChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const deletionChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const hiddenChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const clearGenerationRef = useRef(0);
   const threadCacheGeneration = clearGenerationRef.current;
   const cacheHydrationKey = JSON.stringify([
@@ -2984,6 +2985,9 @@ export function useThreadMessages(
         cacheSet(`thread:${threadId}`, messagesRef.current);
         saveCachedThread(`social:${threadId}`, messagesRef.current);
       },
+      (channel) => {
+        hiddenChannelRef.current = channel;
+      },
     );
   }, [conversationId, threadId]);
   useEffect(() => {
@@ -3467,7 +3471,7 @@ export function useThreadMessages(
     if (!me || !conversationIdRef.current) return;
     for (const messageId of new Set(ids)) {
       sendChatBroadcastSafely(
-        deletionChannelRef.current,
+        hiddenChannelRef.current,
         "MESSAGE_HIDDEN",
         {
           conversationId: conversationIdRef.current,
