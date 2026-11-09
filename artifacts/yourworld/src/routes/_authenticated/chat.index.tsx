@@ -19,7 +19,11 @@ import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
 import { ProtectedCanvasText } from "@/components/yw/ProtectedCanvasContent";
 import { formatChatRelativeTime } from "@/lib/chat-time";
 import { CHAT_ROUTE_PENDING_MS, chatConversationHintKey } from "@/lib/chat-entry-loading";
-import { conversationInboxEntries } from "@/lib/chat-inbox";
+import {
+  conversationInboxEntries,
+  latestVisibleChatPreview,
+  resolveChatPreview,
+} from "@/lib/chat-inbox";
 
 export const Route = createFileRoute("/_authenticated/chat/")({
   pendingComponent: ChatOpeningPending,
@@ -34,6 +38,7 @@ interface ChatThread {
   peerId?: string | null;
   lastMessage: string;
   lastMessageAt?: string;
+  lastMessageId?: string;
   time?: string;
   unreadCount?: number;
   avatar_url?: string | null;
@@ -60,6 +65,7 @@ function normalizeChatThreads(value: unknown): ChatThread[] {
       peerId: typeof row.peerId === "string" ? row.peerId : null,
       lastMessage: typeof row.lastMessage === "string" ? row.lastMessage : "",
       lastMessageAt: typeof row.lastMessageAt === "string" ? row.lastMessageAt : undefined,
+      lastMessageId: typeof row.lastMessageId === "string" ? row.lastMessageId : undefined,
       time: typeof row.time === "string" ? row.time : undefined,
       unreadCount:
         typeof row.unreadCount === "number" && Number.isFinite(row.unreadCount)
@@ -209,9 +215,38 @@ function NativeChatListPage() {
         const messageRows = Array.isArray(messages)
           ? (messages as unknown as Array<Record<string, unknown>>)
           : [];
-        if (!messageError) {
+        const entries = conversationInboxEntries(conversations, me)
+          .filter((entry) => !hiddenForUser.includes(entry.threadId));
+        const recentMessageIds = messageRows
+          .map((message) => message.id)
+          .filter((id): id is string => typeof id === "string" && id.length > 0);
+        const hiddenRecentIds = new Set<string>();
+        let hiddenRecentQuerySucceeded = true;
+        if (!messageError && recentMessageIds.length) {
+          const { data: hiddenRows, error: hiddenError } = await supabase
+            .from("chat_message_hides" as never)
+            .select("message_id" as never)
+            .eq("user_id" as never, me as never)
+            .in("message_id" as never, recentMessageIds as never);
+          if (hiddenError) {
+            hiddenRecentQuerySucceeded = false;
+            console.warn("[chat-list] hidden message preview filter failed", hiddenError);
+          } else {
+            ((hiddenRows ?? []) as unknown as Array<{ message_id: string }>).forEach((row) => {
+              if (typeof row.message_id === "string") hiddenRecentIds.add(row.message_id);
+            });
+          }
+        }
+        if (!isCurrent()) return;
+        const canUseServerPreview = !messageError && hiddenRecentQuerySucceeded;
+        if (canUseServerPreview) {
           messageRows.forEach((msg) => {
             if (typeof msg.sender_id !== "string" || typeof msg.receiver_id !== "string") return;
+            if (
+              typeof msg.id !== "string" ||
+              hiddenRecentIds.has(msg.id) ||
+              msg.is_deleted === true
+            ) return;
             const senderId = msg.sender_id;
             const receiverId = msg.receiver_id;
             if (!senderId || !receiverId) return;
@@ -233,6 +268,7 @@ function NativeChatListPage() {
                   (typeof msg.content === "string" && msg.content) ||
                   (msg.voice_note_url ? "Voice note" : msg.media_url ? "Media file" : "Message"),
                 lastMessageAt: typeof msg.created_at === "string" ? msg.created_at : undefined,
+                lastMessageId: msg.id,
                 unreadCount: unread,
               });
             } else {
@@ -247,19 +283,19 @@ function NativeChatListPage() {
             thread,
           ]),
         );
-        const entries = conversationInboxEntries(conversations, me)
-          .filter((entry) => !hiddenForUser.includes(entry.threadId));
         const base = entries.map((entry) => {
           const cached = cachedById.get(entry.threadId);
           const latest = latestByThread.get(entry.threadId);
+          const preview = resolveChatPreview(latest, cached, !messageError);
           return {
             ...cached,
             ...latest,
             id: entry.threadId,
             peerId: entry.peerId,
             name: latest?.name ?? cached?.name ?? "Chat",
-            lastMessage: latest?.lastMessage ?? cached?.lastMessage ?? "",
-            lastMessageAt: latest?.lastMessageAt ?? cached?.lastMessageAt,
+            lastMessage: preview.lastMessage,
+            lastMessageAt: preview.lastMessageAt,
+            lastMessageId: preview.lastMessageId,
             unreadCount: latest?.unreadCount ?? cached?.unreadCount ?? 0,
             avatar_url: cached?.avatar_url ?? null,
           };
@@ -279,31 +315,66 @@ function NativeChatListPage() {
         // recent page nor this device's cache has one.
         const needsPreview = entries.filter((entry) => {
           const cached = cachedById.get(entry.threadId);
-          return !latestByThread.has(entry.threadId) && !cached?.lastMessageAt;
+          return !latestByThread.has(entry.threadId) &&
+            (canUseServerPreview || !cached?.lastMessageAt);
         });
         const previewByThread = new Map<
           string,
-          { lastMessage: string; lastMessageAt?: string }
+          { lastMessage: string; lastMessageAt?: string; lastMessageId?: string }
         >();
-        for (let offset = 0; offset < needsPreview.length; offset += 8) {
+        for (let offset = 0; canUseServerPreview && offset < needsPreview.length; offset += 8) {
           const batch = needsPreview.slice(offset, offset + 8);
+          const conversationIds = batch.map((entry) => entry.conversationId);
+          const { data: batchHiddenRows, error: batchHiddenError } = await supabase
+            .from("chat_message_hides" as never)
+            .select("conversation_id,message_id" as never)
+            .eq("user_id" as never, me as never)
+            .in("conversation_id" as never, conversationIds as never);
+          if (batchHiddenError) {
+            console.warn("[chat-list] older hidden-message preview filter failed", batchHiddenError);
+            continue;
+          }
+          const hiddenByConversation = new Map<string, Set<string>>();
+          ((batchHiddenRows ?? []) as unknown as Array<{
+            conversation_id: string;
+            message_id: string;
+          }>).forEach((row) => {
+            if (!row.conversation_id || !row.message_id) return;
+            let hidden = hiddenByConversation.get(row.conversation_id);
+            if (!hidden) {
+              hidden = new Set<string>();
+              hiddenByConversation.set(row.conversation_id, hidden);
+            }
+            hidden.add(row.message_id);
+          });
           const previews = await Promise.all(batch.map(async (entry) => {
-            const { data: latestMessage, error: latestError } = await supabase
-              .from("messages" as never)
-              .select("content,media_url,voice_note_url,created_at" as never)
-              .eq("conversation_id" as never, entry.conversationId as never)
-              .order("created_at", { ascending: false })
-              .limit(1)
-              .maybeSingle();
-            if (latestError || !latestMessage) return null;
-            const row = latestMessage as unknown as Record<string, unknown>;
-            return {
-              threadId: entry.threadId,
-              lastMessage:
-                (typeof row.content === "string" && row.content) ||
-                (row.voice_note_url ? "Voice note" : row.media_url ? "Media file" : "Message"),
-              lastMessageAt: typeof row.created_at === "string" ? row.created_at : undefined,
-            };
+            const hiddenIds = hiddenByConversation.get(entry.conversationId) ?? new Set<string>();
+            for (let pageOffset = 0; pageOffset < 600; pageOffset += 30) {
+              const { data: page, error: latestError } = await supabase
+                .from("messages" as never)
+                .select("id,content,media_url,voice_note_url,created_at,is_deleted" as never)
+                .eq("conversation_id" as never, entry.conversationId as never)
+                .order("created_at", { ascending: false })
+                .range(pageOffset, pageOffset + 29);
+              if (latestError || !page?.length) return null;
+              const visible = latestVisibleChatPreview(
+                (page as unknown as Array<Record<string, unknown>>)
+                  .filter((row) => row.is_deleted !== true),
+                hiddenIds,
+              );
+              if (visible) {
+                return {
+                  threadId: entry.threadId,
+                  lastMessage:
+                    (typeof visible.content === "string" && visible.content) ||
+                    (visible.voice_note_url ? "Voice note" : visible.media_url ? "Media file" : "Message"),
+                  lastMessageAt: typeof visible.created_at === "string" ? visible.created_at : undefined,
+                  lastMessageId: typeof visible.id === "string" ? visible.id : undefined,
+                };
+              }
+              if (page.length < 30) return null;
+            }
+            return null;
           }));
           if (!isCurrent()) return;
           previews.forEach((preview) => {
@@ -311,6 +382,7 @@ function NativeChatListPage() {
               previewByThread.set(preview.threadId, {
                 lastMessage: preview.lastMessage,
                 lastMessageAt: preview.lastMessageAt,
+                lastMessageId: preview.lastMessageId,
               });
             }
           });
@@ -330,6 +402,7 @@ function NativeChatListPage() {
                   ? {
                       lastMessage: preview.lastMessage,
                       lastMessageAt: preview.lastMessageAt,
+                      lastMessageId: preview.lastMessageId,
                     }
                   : {}),
               };

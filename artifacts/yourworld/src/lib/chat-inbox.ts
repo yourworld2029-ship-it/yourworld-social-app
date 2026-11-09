@@ -4,6 +4,44 @@ export interface ConversationInboxEntry {
   peerId: string;
 }
 
+export interface ChatPreview {
+  lastMessage: string;
+  lastMessageAt?: string;
+  lastMessageId?: string;
+}
+
+export function resolveChatPreview(
+  latest: ChatPreview | undefined,
+  cached: ChatPreview | undefined,
+  serverQuerySucceeded: boolean,
+): ChatPreview {
+  if (latest) return latest;
+  if (serverQuerySucceeded) return { lastMessage: "" };
+  return cached ?? { lastMessage: "" };
+}
+
+export function latestVisibleChatPreview<T extends { id?: unknown }>(
+  rows: T[],
+  hiddenMessageIds: ReadonlySet<string>,
+): T | null {
+  return rows.find(
+    (row) => typeof row.id === "string" && !hiddenMessageIds.has(row.id),
+  ) ?? null;
+}
+
+export function clearChatPreviewForThread<T extends {
+  id?: unknown;
+  lastMessage?: unknown;
+  lastMessageAt?: unknown;
+  lastMessageId?: unknown;
+}>(threads: T[], threadId: string): T[] {
+  return threads.map((thread) =>
+    thread.id === threadId
+      ? { ...thread, lastMessage: "", lastMessageAt: undefined, lastMessageId: undefined }
+      : thread,
+  );
+}
+
 export function conversationInboxEntries(
   value: unknown,
   ownerId: string,

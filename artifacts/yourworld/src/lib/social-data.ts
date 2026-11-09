@@ -2965,6 +2965,28 @@ export function useThreadMessages(
     );
   }, [conversationId, threadId]);
   useEffect(() => {
+    if (!conversationId) return;
+    return maintainChatBroadcastSubscription(
+      `social-chat-hidden-${conversationId}`,
+      "MESSAGE_HIDDEN",
+      "message hide",
+      (payload) => {
+        if (
+          payload.conversationId !== conversationId ||
+          payload.userId !== meRef.current ||
+          typeof payload.messageId !== "string"
+        ) return;
+        clearGenerationRef.current += 1;
+        messagesRef.current = messagesRef.current.filter(
+          (message) => message.id !== payload.messageId,
+        );
+        setMessages(messagesRef.current);
+        cacheSet(`thread:${threadId}`, messagesRef.current);
+        saveCachedThread(`social:${threadId}`, messagesRef.current);
+      },
+    );
+  }, [conversationId, threadId]);
+  useEffect(() => {
     const sweep = () => {
       try {
         setMessages((prev) =>
@@ -3441,6 +3463,21 @@ export function useThreadMessages(
     }
     return { error: null };
   }, [me, threadId]);
+  const notifyHidden = useCallback((ids: string[]) => {
+    if (!me || !conversationIdRef.current) return;
+    for (const messageId of new Set(ids)) {
+      sendChatBroadcastSafely(
+        deletionChannelRef.current,
+        "MESSAGE_HIDDEN",
+        {
+          conversationId: conversationIdRef.current,
+          messageId,
+          userId: me,
+        },
+        "message hidden",
+      );
+    }
+  }, [me]);
   const clearForEveryone = useCallback(async () => {
     if (!me || !conversationId) {
       return { error: "Chat is still syncing. Try again in a moment." };
@@ -3743,6 +3780,7 @@ export function useThreadMessages(
     conversationId,
     send,
     remove,
+    notifyHidden,
     clearForEveryone,
     markRead,
     markThreadRead,
@@ -3760,6 +3798,7 @@ export function useThreadMessages(
     conversationId,
     send,
     remove,
+    notifyHidden,
     clearForEveryone,
     markRead,
     markThreadRead,

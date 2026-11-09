@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import { CHAT_ROUTE_PENDING_MS } from "./chat-entry-loading";
 
 test("chat route boundaries suppress short fallback flashes without a minimum hold", () => {
-  assert.equal(CHAT_ROUTE_PENDING_MS, 150);
+  assert.equal(CHAT_ROUTE_PENDING_MS, 250);
   for (const route of ["route.tsx", "chat.index.tsx", "chat.$threadId.tsx"]) {
     const source = readFileSync(new URL(`../routes/_authenticated/${route}`, import.meta.url), "utf8");
     assert.match(source, /pendingMs: CHAT_ROUTE_PENDING_MS/);

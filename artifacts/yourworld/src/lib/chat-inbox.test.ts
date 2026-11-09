@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { conversationInboxEntries } from "./chat-inbox";
+import {
+  conversationInboxEntries,
+  clearChatPreviewForThread,
+  latestVisibleChatPreview,
+  resolveChatPreview,
+} from "./chat-inbox";
 
 const me = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const peerOne = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -57,4 +62,45 @@ test("inbox entries exclude unrelated and invalid conversation rows", () => {
   );
 
   assert.deepEqual(entries, []);
+});
+
+test("a deleted latest message never falls back to its stale cached preview", () => {
+  assert.deepEqual(
+    resolveChatPreview(undefined, {
+      lastMessage: "deleted text",
+      lastMessageAt: "2026-11-09T10:00:00Z",
+    }, true),
+    { lastMessage: "" },
+  );
+  assert.deepEqual(
+    resolveChatPreview(undefined, {
+      lastMessage: "cached while offline",
+      lastMessageAt: "2026-11-09T10:00:00Z",
+    }, false),
+    {
+      lastMessage: "cached while offline",
+      lastMessageAt: "2026-11-09T10:00:00Z",
+    },
+  );
+});
+
+test("a hidden message is skipped when selecting the inbox preview", () => {
+  const preview = latestVisibleChatPreview(
+    [{ id: "hidden", content: "deleted" }, { id: "visible", content: "keep" }],
+    new Set(["hidden"]),
+  );
+  assert.deepEqual(preview, { id: "visible", content: "keep" });
+});
+
+test("deleting a message clears its cached inbox preview immediately", () => {
+  assert.deepEqual(
+    clearChatPreviewForThread([
+      { id: "thread-a", lastMessage: "deleted", lastMessageAt: "yesterday", lastMessageId: "msg-a" },
+      { id: "thread-b", lastMessage: "keep", lastMessageId: "msg-b" },
+    ], "thread-a"),
+    [
+      { id: "thread-a", lastMessage: "", lastMessageAt: undefined, lastMessageId: undefined },
+      { id: "thread-b", lastMessage: "keep", lastMessageId: "msg-b" },
+    ],
+  );
 });
