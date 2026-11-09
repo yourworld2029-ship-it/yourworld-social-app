@@ -17,7 +17,8 @@
 html,
 body,
 #root {
-  background-color: #000000 !important;
+  background-color: var(--background) !important;
+  color: var(--foreground);
   color-scheme: dark;
   min-height: 100%;
   overscroll-behavior-y: none;
@@ -175,7 +176,7 @@ body,
 }
 
 /* Fixed midnight OLED palette. */
-html[data-theme="midnight"] {
+html[data-theme="midnight"]:not([data-app-theme="light"]) {
   color-scheme: dark;
   --background: oklch(0 0 0);
   --foreground: oklch(0.97 0.006 280);
@@ -202,6 +203,92 @@ html[data-theme="midnight"] {
   --theme-accent-secondary: oklch(0.78 0.17 205);
   --gradient-brand: linear-gradient(135deg, var(--accent) 0%, var(--primary) 55%, var(--primary-glow) 100%);
   --shadow-glow: 0 12px 40px -12px oklch(0.7 0.22 292 / 0.5);
+}
+
+html[data-app-theme="light"] {
+  color-scheme: light;
+  --background: oklch(0.99 0.002 280);
+  --foreground: oklch(0.18 0.01 280);
+  --card: oklch(0.97 0.004 280);
+  --card-foreground: oklch(0.18 0.01 280);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.18 0.01 280);
+  --primary: oklch(0.62 0.245 356);
+  --primary-foreground: oklch(0.99 0.005 300);
+  --primary-glow: oklch(0.72 0.19 12);
+  --secondary: oklch(0.94 0.006 280);
+  --secondary-foreground: oklch(0.22 0.01 280);
+  --muted: oklch(0.94 0.006 280);
+  --muted-foreground: oklch(0.48 0.015 280);
+  --accent: oklch(0.88 0.04 195);
+  --accent-foreground: oklch(0.2 0.02 195);
+  --border: oklch(0.86 0.008 280);
+  --input: oklch(0.82 0.008 280);
+  --ring: oklch(0.62 0.245 356);
+  --sidebar: oklch(0.97 0.004 280);
+  --sidebar-foreground: oklch(0.18 0.01 280);
+  --sidebar-primary: oklch(0.62 0.245 356);
+  --sidebar-primary-foreground: oklch(0.99 0.005 300);
+  --sidebar-accent: oklch(0.94 0.006 280);
+  --sidebar-accent-foreground: oklch(0.22 0.01 280);
+  --sidebar-border: oklch(0.86 0.008 280);
+  --sidebar-ring: oklch(0.62 0.245 356);
+  --surface-strong: oklch(0.94 0.006 280);
+  --surface-soft: oklch(0.97 0.004 280);
+  --surface-overlay: oklch(0.96 0.004 280 / 0.94);
+  --theme-accent: oklch(0.62 0.245 356);
+  --theme-accent-secondary: oklch(0.58 0.13 205);
+  --gradient-brand: linear-gradient(135deg, var(--accent) 0%, var(--primary) 55%, var(--primary-glow) 100%);
+}
+
+/* Recolor the app's common hard-coded dark surfaces and text in light mode. */
+html[data-app-theme="light"] :is(
+  .bg-black,
+  .bg-zinc-950,
+  .bg-zinc-900,
+  .bg-zinc-800,
+  .bg-neutral-950,
+  .bg-neutral-900
+) {
+  background-color: var(--background) !important;
+}
+
+html[data-app-theme="light"] :is(
+  .text-white,
+  .text-zinc-50,
+  .text-zinc-100,
+  .text-zinc-200,
+  .text-zinc-300,
+  .text-gray-50,
+  .text-gray-100,
+  .text-gray-200,
+  .text-neutral-50,
+  .text-neutral-100,
+  .text-neutral-200
+) {
+  color: var(--foreground) !important;
+}
+
+html[data-app-theme="light"] :is(
+  .text-zinc-400,
+  .text-zinc-500,
+  .text-gray-300,
+  .text-gray-400,
+  .text-neutral-300,
+  .text-neutral-400
+) {
+  color: var(--muted-foreground) !important;
+}
+
+html[data-app-theme="light"] :is(
+  .border-white\/10,
+  .border-white\/\[0\.08\],
+  .border-white\/\[0\.1\],
+  .border-zinc-800,
+  .border-zinc-900,
+  .border-neutral-800
+) {
+  border-color: var(--border) !important;
 }
 
 @layer base {

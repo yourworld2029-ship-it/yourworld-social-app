@@ -53,6 +53,7 @@ import {
 import { dmThreadId } from "@/lib/social-data";
 import { nativeChatBackDestination } from "@/lib/chat-entry-loading";
 import { supabase } from "@/integrations/supabase/client";
+import { APP_THEME_BOOTSTRAP_SCRIPT, useAppTheme } from "@/lib/app-theme";
 
 function NotFoundComponent() {
   return (
@@ -156,8 +157,9 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className="dark" data-theme="midnight">
+    <html lang="en" className="dark" data-theme="midnight" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: APP_THEME_BOOTSTRAP_SCRIPT }} />
         <HeadContent />
       </head>
       <body>
@@ -236,6 +238,7 @@ function shouldIgnoreTabSwipeTarget(
 }
 
 function RootComponent() {
+  useAppTheme();
   const navigate = useNavigate();
   useEffect(() => {
     const onNativeChatBack = (event: Event) => {

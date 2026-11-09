@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   User, BarChart2, Lock, Bell, HelpCircle, Info, LogOut, ChevronRight, ArrowLeft, X, Wallet,
   Star, Search, Gauge, MessageCircle, Clock3, Languages, ShieldCheck,
+  SunMoon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-store";
@@ -25,6 +26,7 @@ import {
   syncDailyUsageSeconds,
 } from "@/lib/daily-usage";
 import { useAppLanguage } from "@/lib/app-language";
+import { useAppTheme, type AppTheme } from "@/lib/app-theme";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -59,7 +61,8 @@ type PanelId =
   | "messages-privacy"
   | "comments-hidden-words"
   | "time-management"
-  | "app-language";
+  | "app-language"
+  | "display-appearance";
 
 type BlockedAccount = {
   id: string;
@@ -100,6 +103,7 @@ function SettingsPage() {
       adminAccess.status === "checking" ||
       adminAccess.status === "allowed");
   const { language, setLanguage, t } = useAppLanguage();
+  const { theme, setTheme } = useAppTheme();
   const queryClient = useQueryClient();
   const { preferences, savePreference, loading: preferencesLoading } = useUserPreferences(user?.id);
   const [panel, setPanel] = useState<PanelId | null>(null);
@@ -451,6 +455,12 @@ function SettingsPage() {
           onClick={() => setPanel("data-quality")}
         />
         <SettingsEntry
+          icon={<SunMoon className="text-muted-foreground" size={20} />}
+          label="Display & Appearance"
+          hint="Choose your app theme"
+          onClick={() => setPanel("display-appearance")}
+        />
+        <SettingsEntry
           icon={<Languages className="text-muted-foreground" size={20} />}
           label={t("appLanguage")}
           hint={t("appLanguageHint")}
@@ -608,6 +618,42 @@ function SettingsPage() {
               </span>
             </button>
           ))}
+          </div>
+        </Panel>
+      )}
+
+      {panel === "display-appearance" && (
+        <Panel
+          title="Display & Appearance"
+          onClose={() => setPanel(null)}
+          backLabel={t("backToSettings")}
+        >
+          <div role="radiogroup" aria-label="Display & Appearance">
+            {([
+              ["system", "System Default"],
+              ["light", "Light Mode"],
+              ["dark", "Dark Mode"],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={theme === value}
+                data-testid={`app-theme-option-${value}`}
+                onClick={() => setTheme(value as AppTheme)}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-3 text-left text-sm hover:bg-muted/60"
+              >
+                <span>{label}</span>
+                <span
+                  aria-hidden="true"
+                  className={`grid h-5 w-5 place-items-center rounded-full border ${
+                    theme === value ? "border-primary" : "border-muted-foreground/50"
+                  }`}
+                >
+                  {theme === value ? <span className="h-2.5 w-2.5 rounded-full bg-primary" /> : null}
+                </span>
+              </button>
+            ))}
           </div>
         </Panel>
       )}
