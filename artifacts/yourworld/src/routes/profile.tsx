@@ -1094,7 +1094,7 @@ function ProfilePage() {
   if (loading || (userId !== null && profile.id !== userId)) {
     return (
       <main
-        className="min-h-screen bg-background px-4 pb-8"
+        className="profile-dark-surface dark min-h-screen bg-background px-4 pb-8"
         role="status"
         aria-label="Loading profile"
         aria-busy="true"
