@@ -16,22 +16,26 @@ export function formatChatRelativeTime(value: string | number, now = Date.now())
         : Number.NaN;
   if (!Number.isFinite(timestamp)) return "";
 
-  const elapsedMs = now - timestamp;
-  if (elapsedMs < -60_000) {
+  const messageDate = new Date(timestamp);
+  const currentDate = new Date(now);
+  const dayNumber = (date: Date) =>
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+  const dayDifference = dayNumber(currentDate) - dayNumber(messageDate);
+
+  if (dayDifference === 0) {
     return new Intl.DateTimeFormat(undefined, {
-      month: "short",
-      day: "numeric",
       hour: "numeric",
       minute: "2-digit",
-    }).format(timestamp);
+    }).format(messageDate);
   }
-  const elapsedMinutes = Math.floor(elapsedMs / 60_000);
-  if (elapsedMinutes < 1) return "Just now";
-  if (elapsedMinutes < 60) return `${elapsedMinutes}m ago`;
+  if (dayDifference === 1) return "Yesterday";
+  if (dayDifference > 1 && dayDifference < 7) {
+    return new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(messageDate);
+  }
 
-  const elapsedHours = Math.floor(elapsedMinutes / 60);
-  if (elapsedHours < 24) return `${elapsedHours}h ago`;
-  if (elapsedHours < 48) return "Yesterday";
-
-  return `${Math.floor(elapsedHours / 24)}d ago`;
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(messageDate.getFullYear() !== currentDate.getFullYear() ? { year: "numeric" as const } : {}),
+  }).format(messageDate);
 }

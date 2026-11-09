@@ -296,7 +296,10 @@ function NativeChatListPage() {
         const base = entries.map((entry) => {
           const cached = cachedById.get(entry.threadId);
           const latest = latestByThread.get(entry.threadId);
-          const preview = resolveChatPreview(latest, cached, !messageError);
+          // The recent-message query is capped; no result here does not prove
+          // that an older thread has no visible message. Keep its cached preview
+          // until the per-conversation lookup finishes.
+          const preview = resolveChatPreview(latest, cached, false);
           return {
             ...cached,
             ...latest,
@@ -332,6 +335,7 @@ function NativeChatListPage() {
           string,
           { lastMessage: string; lastMessageAt?: string; lastMessageId?: string }
         >();
+        const confirmedEmptyPreviews = new Set<string>();
         for (let offset = 0; offset < needsPreview.length; offset += 8) {
           const batch = needsPreview.slice(offset, offset + 8);
           const conversationIds = batch.map((entry) => entry.conversationId);
@@ -368,9 +372,11 @@ function NativeChatListPage() {
                 .range(pageOffset, pageOffset + 29);
               if (latestError) {
                 console.warn("[chat-list] conversation timestamp lookup failed", latestError);
-                return null;
+                return { threadId: entry.threadId, status: "error" as const };
               }
-              if (!page?.length) return null;
+              if (!page?.length) {
+                return { threadId: entry.threadId, status: "empty" as const };
+              }
               const visible = latestVisibleChatPreview(
                 (page as unknown as Array<Record<string, unknown>>)
                   .filter((row) => row.is_deleted !== true),
@@ -378,6 +384,7 @@ function NativeChatListPage() {
               );
               if (visible) {
                 return {
+                  status: "found" as const,
                   threadId: entry.threadId,
                   lastMessage:
                     (typeof visible.content === "string" && visible.content) ||
@@ -386,18 +393,22 @@ function NativeChatListPage() {
                   lastMessageId: typeof visible.id === "string" ? visible.id : undefined,
                 };
               }
-              if (page.length < 30) return null;
+              if (page.length < 30) {
+                return { threadId: entry.threadId, status: "empty" as const };
+              }
             }
-            return null;
+            return { threadId: entry.threadId, status: "error" as const };
           }));
           if (!isCurrent()) return;
           previews.forEach((preview) => {
-            if (preview) {
+            if (preview.status === "found") {
               previewByThread.set(preview.threadId, {
                 lastMessage: preview.lastMessage,
                 lastMessageAt: preview.lastMessageAt,
                 lastMessageId: preview.lastMessageId,
               });
+            } else if (preview.status === "empty") {
+              confirmedEmptyPreviews.add(preview.threadId);
             }
           });
         }
@@ -418,6 +429,8 @@ function NativeChatListPage() {
                       lastMessageAt: preview.lastMessageAt,
                       lastMessageId: preview.lastMessageId,
                     }
+                  : confirmedEmptyPreviews.has(thread.id)
+                    ? { lastMessage: "", lastMessageAt: undefined, lastMessageId: undefined }
                   : {}),
               };
             } catch (cause) {
