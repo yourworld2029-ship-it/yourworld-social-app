@@ -19,6 +19,7 @@ import {
 import { needsProtectionWarning, PLATFORM_PROTECTION_WARNING_TITLE, PLATFORM_PROTECTION_WARNING_BODY } from "@/lib/chat-compliance";
 import { LazyImage } from "@/components/yw/LazyImage";
 import { ChatCameraCapture } from "@/components/yw/ChatCameraCapture";
+import { ChatMediaZoomSurface } from "@/components/yw/ChatMediaZoomSurface";
 import { ChatVideoPlayer } from "@/components/yw/ChatVideoPlayer";
 import { ChatVideoBubbleThumbnail } from "@/components/yw/ChatVideoBubbleThumbnail";
 import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
@@ -64,6 +65,7 @@ import {
 } from "@/lib/secret-chats";
 import { PinDialog } from "@/components/yw/PinDialog";
 import { toast } from "sonner";
+import { isChatMediaDoubleTap } from "@/lib/chat-media-gestures";
 import {
   acceptSocialMessageRequest,
   declineSocialMessageRequest,
@@ -1014,6 +1016,7 @@ function NativeChatThreadPage() {
     mimeType?: string;
   } | null>(null);
   const [sentMediaViewer, setSentMediaViewer] = useState<{
+    messageId: string;
     url: string;
     kind: "image" | "video";
     mimeType?: string;
@@ -1804,6 +1807,13 @@ function NativeChatThreadPage() {
   const [forwardSendingTargetId, setForwardSendingTargetId] = useState<string | null>(null);
   const forwardRecipientLoadRef = useRef(0);
   const lastMessageTapRef = useRef<{ id: string; at: number } | null>(null);
+  const attachmentTapRef = useRef<{
+    messageId: string;
+    at: number;
+    timer: number;
+    viewer: { messageId: string; url: string; kind: "image" | "video"; mimeType?: string };
+  } | null>(null);
+  const suppressMediaClickRef = useRef<{ messageId: string; until: number } | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const swipeRef = useRef<{
@@ -1814,6 +1824,11 @@ function NativeChatThreadPage() {
     active: boolean;
   } | null>(null);
   const messageInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => () => {
+    if (attachmentTapRef.current) window.clearTimeout(attachmentTapRef.current.timer);
+    attachmentTapRef.current = null;
+  }, []);
 
   useEffect(() => {
     setHiddenIds(readHiddenMessageIds(hiddenMessageStorageKey));
@@ -2485,6 +2500,58 @@ function NativeChatThreadPage() {
     }
     lastMessageTapRef.current = { id, at: now };
   };
+  const handleAttachmentClick = (
+    messageToOpen: Message,
+    event: React.MouseEvent<HTMLButtonElement>,
+  ) => {
+    event.stopPropagation();
+    if (selectMode) {
+      toggleSelect(messageToOpen.id);
+      return;
+    }
+
+    const now = Date.now();
+    const suppressed = suppressMediaClickRef.current;
+    if (suppressed?.messageId === messageToOpen.id && now <= suppressed.until) {
+      suppressMediaClickRef.current = null;
+      event.preventDefault();
+      return;
+    }
+    if (suppressed && now > suppressed.until) suppressMediaClickRef.current = null;
+
+    const previousTap = attachmentTapRef.current;
+    if (
+      isChatMediaDoubleTap(
+        previousTap ? { messageId: previousTap.messageId, at: previousTap.at } : null,
+        messageToOpen.id,
+        now,
+      )
+    ) {
+      window.clearTimeout(previousTap!.timer);
+      attachmentTapRef.current = null;
+      toggleLikeReaction(messageToOpen.id);
+      return;
+    }
+
+    if (previousTap) {
+      window.clearTimeout(previousTap.timer);
+      setSentMediaViewer(previousTap.viewer);
+      attachmentTapRef.current = null;
+    }
+
+    const viewer = {
+      messageId: messageToOpen.id,
+      url: messageToOpen.image!,
+      kind: messageAttachmentKind(messageToOpen),
+      mimeType: messageToOpen.mediaMimeType,
+    };
+    const timer = window.setTimeout(() => {
+      if (attachmentTapRef.current?.messageId !== messageToOpen.id) return;
+      attachmentTapRef.current = null;
+      setSentMediaViewer(viewer);
+    }, 300);
+    attachmentTapRef.current = { messageId: messageToOpen.id, at: now, timer, viewer };
+  };
   const translateMessage = async (id: string) => {
     const target = messages.find((item) => item.id === id);
     const text = target?.text?.trim();
@@ -2645,6 +2712,12 @@ function NativeChatThreadPage() {
     cancelLongPress();
     if (gesture?.id === messageToReply.id && gesture.active && Math.abs(gesture.offset) >= 64) {
       setReplyTo(createReplyPreview(messageToReply));
+      if (messageToReply.image) {
+        suppressMediaClickRef.current = {
+          messageId: messageToReply.id,
+          until: Date.now() + 500,
+        };
+      }
       requestAnimationFrame(() => messageInputRef.current?.focus());
     }
     swipeRef.current = null;
@@ -4349,19 +4422,8 @@ function NativeChatThreadPage() {
               <button
                 type="button"
                 aria-label={`Open ${m.sender === "me" ? "sent " : ""}${messageAttachmentKind(m)} full screen`}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (selectMode) {
-                    toggleSelect(m.id);
-                    return;
-                  }
-                  setSentMediaViewer({
-                    url: m.image!,
-                    kind: messageAttachmentKind(m),
-                    mimeType: m.mediaMimeType,
-                  });
-                }}
+                data-chat-attachment={m.id}
+                onClick={(event) => handleAttachmentClick(m, event)}
                 className={`group relative block overflow-hidden rounded-2xl border border-zinc-800 text-left shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                   messageAttachmentKind(m) === "video" ? "w-[220px] max-w-[75%]" : "max-w-[75%]"
                 }`}
@@ -4904,20 +4966,24 @@ function NativeChatThreadPage() {
       onClick={(event) => event.stopPropagation()}
     >
       {sentMediaViewer.kind === "video" ? (
-        <ChatVideoPlayer
-          src={sentMediaViewer.url}
-          mimeType={sentMediaViewer.mimeType}
-          label="Chat video"
-          preload="auto"
-          className="h-full w-full"
-          onError={() => toast.error("This chat video could not be loaded.")}
-        />
+        <ChatMediaZoomSurface className="h-full w-full">
+          <ChatVideoPlayer
+            src={sentMediaViewer.url}
+            mimeType={sentMediaViewer.mimeType}
+            label="Chat video"
+            preload="auto"
+            className="h-full w-full"
+            onError={() => toast.error("This chat video could not be loaded.")}
+          />
+        </ChatMediaZoomSurface>
       ) : (
-        <ProtectedCanvasImage
-          src={sentMediaViewer.url}
-          alt="Chat photo"
-          className="max-h-full max-w-full rounded-lg object-contain"
-        />
+        <ChatMediaZoomSurface className="h-full w-full">
+          <ProtectedCanvasImage
+            src={sentMediaViewer.url}
+            alt="Chat photo"
+            className="max-h-full max-w-full rounded-lg object-contain"
+          />
+        </ChatMediaZoomSurface>
       )}
     </div>
   </div>
