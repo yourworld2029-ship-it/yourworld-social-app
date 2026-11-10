@@ -460,6 +460,19 @@ function HomePage() {
     direction: "undecided" | "horizontal" | "vertical";
   } | null>(null);
   React.useEffect(() => setHydrated(true), []);
+  React.useEffect(() => {
+    if (!hydrated || loading || !user?.id) return;
+    const timer = window.setTimeout(() => {
+      void import("@/lib/own-profile-cache")
+        .then(({ warmOwnProfileSummaryCache }) =>
+          warmOwnProfileSummaryCache(user.id, user.email ?? ""),
+        )
+        .catch((error) => {
+          console.debug("[profile] background profile warmup skipped", error);
+        });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, loading, user?.email, user?.id]);
 
   const handleHomeTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
     const touch = event.touches[0];

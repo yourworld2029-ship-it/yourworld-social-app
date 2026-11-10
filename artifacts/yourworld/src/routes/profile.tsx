@@ -105,6 +105,7 @@ import { PostEditDialog } from "@/components/yw/PostEditDialog";
 import {
   type MediaDownloadLease,
 } from "@/lib/media-concurrency";
+import { useAuth } from "@/lib/auth-store";
 
 
 
@@ -163,6 +164,7 @@ export const Route = createFileRoute("/profile")({
 const DOWNLOADS_DEVICE_SCOPE = "device";
 
 function ProfilePage() {
+  const { user: authUser } = useAuth();
   const queryClient = useQueryClient();
   const {
     profile,
@@ -181,7 +183,7 @@ function ProfilePage() {
     removePost,
     patchPost,
   } =
-    useMyProfile();
+    useMyProfile(authUser?.id ?? null);
   const navigate = useNavigate();
   const { connections, tab, replay } = Route.useSearch();
   const savedVideosQuery = useQuery({
@@ -1091,7 +1093,11 @@ function ProfilePage() {
     );
   }
 
-  if (loading || (userId !== null && profile.id !== userId)) {
+  if (
+    loading ||
+    (userId !== null && profile.id !== userId) ||
+    (authUser?.id != null && profile.id !== authUser.id)
+  ) {
     return (
       <main
         className="profile-dark-surface dark min-h-screen bg-background px-4 pb-8"

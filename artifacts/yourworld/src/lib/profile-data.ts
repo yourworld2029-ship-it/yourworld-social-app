@@ -7,6 +7,14 @@ import { STORAGE_BUCKETS, uploadWithProgress, type ProgressFn } from "@/lib/stor
 import { resolveMediaUrl, type DbPost } from "@/lib/social-data";
 import { announcePostDeleted, isPostDeleted } from "@/lib/post-deletion";
 import { writeCompat } from "@/lib/supabase-compat";
+import {
+  clearOwnProfileCache,
+  profileFromRow,
+  readOwnProfileCache,
+  requestOwnProfileRow,
+  writeOwnProfileCache,
+} from "@/lib/own-profile-cache";
+import type { OwnerProfileCacheSnapshot } from "@/lib/profile-cache";
 import { isEvidenceFlaggedForReview } from "@/lib/verification-review";
 import {
   VERIFICATION_DOCUMENT_MAX_BYTES,
@@ -22,7 +30,6 @@ import {
 import {
   isSportsIdentityCategory,
   normalizeNormalProfileCategories,
-  resolveNormalProfileCategories,
 } from "@/lib/profile-category";
 import {
   isIndiaSportsCountry,
@@ -892,16 +899,33 @@ export async function deleteSportsIntroduction(ownerId: string, path: string) {
 }
 
 /** Real signed-in profile: row from the database plus the user's own media. */
-export function useMyProfile() {
+export function useMyProfile(initialOwnerId?: string | null) {
   const queryClient = useQueryClient();
-  const [userId, setUserId] = useState<string | null>(null);
-  const [profile, setProfile] = useState<MyProfile>(empty);
+  const [cachedAtMount] = useState(() =>
+    initialOwnerId ? readOwnProfileCache(initialOwnerId) : null,
+  );
+  const cachedPostsAtMount = (cachedAtMount?.posts ?? []).filter(
+    (post) => !isPostDeleted(post.id),
+  );
+  const [userId, setUserId] = useState<string | null>(
+    cachedAtMount?.profile.id ?? null,
+  );
+  const [profile, setProfile] = useState<MyProfile>(
+    cachedAtMount?.profile ?? empty,
+  );
   const [avatarSrc, setAvatarSrc] = useState<string | null>(null);
   const [coverSrc, setCoverSrc] = useState<string | null>(null);
-  const [posts, setPosts] = useState<DbPost[]>([]);
-  const [postCount, setPostCount] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [mediaLoading, setMediaLoading] = useState(true);
+  const [posts, setPosts] = useState<DbPost[]>(cachedPostsAtMount);
+  const [postCount, setPostCount] = useState<number | null>(
+    cachedAtMount?.postCount ??
+      (cachedAtMount
+        ? countProfileMediaRows(cachedPostsAtMount.filter(isActiveProfileMedia))
+        : null),
+  );
+  const [loading, setLoading] = useState(!cachedAtMount);
+  const [mediaLoading, setMediaLoading] = useState(
+    !cachedAtMount?.mediaLoaded,
+  );
   const profilePostCountQuery = useQuery({
     queryKey: ["profile-post-count", userId],
     enabled: Boolean(userId),
@@ -914,6 +938,10 @@ export function useMyProfile() {
   const pendingForce = useRef(false);
   const loadRef = useRef<(force?: boolean) => Promise<void>>(() => Promise.resolve());
   const loadedUserId = useRef<string | null>(null);
+  const displayedOwnerId = useRef<string | null>(
+    cachedAtMount?.profile.id ?? null,
+  );
+  const mediaLoadedRef = useRef(cachedAtMount?.mediaLoaded === true);
   const loadGeneration = useRef(0);
 
   const load = useCallback(async (force = false) => {
@@ -929,10 +957,13 @@ export function useMyProfile() {
       if (generation !== loadGeneration.current) return;
       if (!forceThisRequest && loadedUserId.current !== null && uid === loadedUserId.current) return;
 
-      setLoading(true);
       setUserId(uid);
       if (!uid) {
+        const previousOwnerId = loadedUserId.current ?? displayedOwnerId.current;
+        if (previousOwnerId) clearOwnProfileCache(previousOwnerId);
         loadedUserId.current = null;
+        displayedOwnerId.current = null;
+        mediaLoadedRef.current = false;
         setProfile(empty);
         setAvatarSrc(null);
         setCoverSrc(null);
@@ -943,50 +974,80 @@ export function useMyProfile() {
         return;
       }
 
-      // The profile row is the critical path. Posts and media
-      // URLs are independent secondary data and must not delay the shell.
-      const { data: row } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", uid)
-        .maybeSingle();
+      const cached = initialOwnerId ? readOwnProfileCache(uid) : null;
+      if (displayedOwnerId.current !== uid && cached) {
+        const safeCachedPosts = cached.posts.filter(
+          (post) => !isPostDeleted(post.id),
+        );
+        displayedOwnerId.current = uid;
+        mediaLoadedRef.current = cached.mediaLoaded === true;
+        setProfile(cached.profile);
+        setPosts(safeCachedPosts);
+        setPostCount(
+          cached.postCount ??
+            countProfileMediaRows(
+              safeCachedPosts.filter(isActiveProfileMedia),
+            ),
+        );
+        setMediaLoading(!cached.mediaLoaded);
+        setAvatarSrc(null);
+        setCoverSrc(null);
+      }
+      const hasVisibleProfile = displayedOwnerId.current === uid;
+      setLoading(!hasVisibleProfile);
+      if (!hasVisibleProfile) {
+        setProfile(empty);
+        setPosts([]);
+        setPostCount(null);
+        setMediaLoading(true);
+      }
+
+      // Start the profile and media reads together. A slow profile-row request
+      // should not postpone the first media page, and cached data stays visible.
+      const mediaRequest = fetchCompleteProfilePosts(uid, true).then(
+        (result) => ({ result }),
+        (error: unknown) => ({ error }),
+      );
+      const profileResponse = await requestOwnProfileRow(uid);
       if (generation !== loadGeneration.current) return;
 
+      const row = profileResponse.row;
+      const profileReadFailed = profileResponse.failed;
       const email = sessionData.session?.user.email ?? "";
-      const next: MyProfile = {
-        id: uid,
-        username: row?.username ?? email.split("@")[0] ?? `user${uid.slice(0, 4)}`,
-        display_name: row?.display_name ?? row?.username ?? "YourWorld user",
-        bio: row?.bio ?? "",
-        country: row?.country ?? "",
-        country_change_count: Number(row?.country_change_count ?? 0),
-        country_locked: row?.country_locked === true,
-        category: row?.category ?? "",
-        normal_categories: resolveNormalProfileCategories(row?.normal_categories, row?.category ?? ""),
-        location: row?.location ?? "",
-        website: row?.website ?? "",
-        avatar_url: row?.avatar_url ?? null,
-        cover_url: row?.cover_url ?? null,
-        is_verified: row?.is_verified === true,
-        verification_requested: row?.verification_requested === true,
-      };
+      const next = profileFromRow(uid, row ?? null, email);
 
       loadedUserId.current = uid;
-      setProfile(next);
       setLoading(false);
-      setMediaLoading(true);
+      if (!profileReadFailed || !hasVisibleProfile) {
+        setProfile(next);
+        displayedOwnerId.current = uid;
+      }
 
-      void Promise.all([signedIfNeeded(next.avatar_url), signedIfNeeded(next.cover_url)]).then(
-        ([nextAvatarSrc, nextCoverSrc]) => {
+      if (!profileReadFailed || !hasVisibleProfile) {
+        void Promise.all([
+          signedIfNeeded(next.avatar_url),
+          signedIfNeeded(next.cover_url),
+        ]).then(([nextAvatarSrc, nextCoverSrc]) => {
           if (generation !== loadGeneration.current) return;
           setAvatarSrc(nextAvatarSrc);
           setCoverSrc(nextCoverSrc);
-        },
-      );
+        });
+      } else if (cached) {
+        void Promise.all([
+          signedIfNeeded(cached.profile.avatar_url),
+          signedIfNeeded(cached.profile.cover_url),
+        ]).then(([nextAvatarSrc, nextCoverSrc]) => {
+          if (generation !== loadGeneration.current) return;
+          setAvatarSrc(nextAvatarSrc);
+          setCoverSrc(nextCoverSrc);
+        });
+      }
 
       const loadSecondary = async () => {
         try {
-          const myPosts = await fetchCompleteProfilePosts(uid, true);
+          const mediaResult = await mediaRequest;
+          if ("error" in mediaResult) throw mediaResult.error;
+          const myPosts = mediaResult.result;
           if (generation !== loadGeneration.current) return;
 
           setPosts(
@@ -994,11 +1055,14 @@ export function useMyProfile() {
               .filter((post) => !isPostDeleted(post.id)) as DbPost[],
           );
           setPostCount(countProfileMediaRows(myPosts.filter(isActiveProfileMedia).filter((post) => !isPostDeleted(post.id))));
+          mediaLoadedRef.current = true;
         } catch (cause) {
           if (generation === loadGeneration.current) {
             console.error("[profile] own profile media load failed", cause);
-            setPosts([]);
-            setPostCount(null);
+            if (!hasVisibleProfile) {
+              setPosts([]);
+              setPostCount(null);
+            }
           }
         } finally {
           if (generation === loadGeneration.current) setMediaLoading(false);
@@ -1024,9 +1088,15 @@ export function useMyProfile() {
     void load();
     const { data: sub } = supabase.auth.onAuthStateChange((event) => {
       if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") {
+        const previousOwnerId = loadedUserId.current ?? displayedOwnerId.current;
+        if (event === "SIGNED_OUT" && previousOwnerId) {
+          clearOwnProfileCache(previousOwnerId);
+        }
         loadGeneration.current += 1;
         loadInFlight.current = null;
         loadedUserId.current = null;
+        displayedOwnerId.current = null;
+        mediaLoadedRef.current = false;
         setUserId(null);
         setProfile(empty);
         setAvatarSrc(null);
@@ -1040,6 +1110,32 @@ export function useMyProfile() {
     });
     return () => sub.subscription.unsubscribe();
   }, [load]);
+
+  useEffect(() => {
+    if (
+      !initialOwnerId ||
+      userId !== initialOwnerId ||
+      profile.id !== userId ||
+      loading ||
+      mediaLoading ||
+      !mediaLoadedRef.current
+    ) {
+      return;
+    }
+    const snapshot: OwnerProfileCacheSnapshot<MyProfile, DbPost> = {
+      profile,
+      posts: posts.filter((post) => !isPostDeleted(post.id)),
+      postCount:
+        postCount ??
+        countProfileMediaRows(
+          posts.filter(
+            (post) => !isPostDeleted(post.id) && isActiveProfileMedia(post),
+          ),
+        ),
+      mediaLoaded: true,
+    };
+    writeOwnProfileCache(userId, snapshot);
+  }, [initialOwnerId, loading, mediaLoading, postCount, posts, profile, userId]);
 
   const refreshPostCount = useCallback(async () => {
     const targetUserId = userId;
