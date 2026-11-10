@@ -4,6 +4,7 @@ import {
   conversationInboxEntries,
   clearChatPreviewForThread,
   latestVisibleChatPreview,
+  latestVisibleChatPairPreview,
   resolveChatPreview,
 } from "./chat-inbox";
 
@@ -90,6 +91,20 @@ test("a hidden message is skipped when selecting the inbox preview", () => {
     new Set(["hidden"]),
   );
   assert.deepEqual(preview, { id: "visible", content: "keep" });
+});
+
+test("pair fallback finds legacy messages and skips hidden or deleted rows", () => {
+  const rows = [
+    { id: "hidden", sender_id: "me", receiver_id: "peer", is_deleted: false },
+    { id: "deleted", sender_id: "peer", receiver_id: "me", is_deleted: true },
+    { id: "legacy", sender_id: "peer", receiver_id: "me", is_deleted: false },
+    { id: "other", sender_id: "me", receiver_id: "other-peer", is_deleted: false },
+  ];
+
+  assert.equal(
+    latestVisibleChatPairPreview(rows, ["me", "peer"], new Set(["hidden"]))?.id,
+    "legacy",
+  );
 });
 
 test("deleting a message clears its cached inbox preview immediately", () => {

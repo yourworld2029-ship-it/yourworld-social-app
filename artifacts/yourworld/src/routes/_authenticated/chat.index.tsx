@@ -22,6 +22,7 @@ import { CHAT_ROUTE_PENDING_MS, chatConversationHintKey } from "@/lib/chat-entry
 import {
   conversationInboxEntries,
   latestVisibleChatPreview,
+  latestVisibleChatPairPreview,
   resolveChatPreview,
 } from "@/lib/chat-inbox";
 
@@ -363,6 +364,7 @@ function NativeChatListPage() {
           });
           const previews = await Promise.all(batch.map(async (entry) => {
             const hiddenIds = hiddenByConversation.get(entry.conversationId) ?? new Set<string>();
+            let visibleConversationMessage: Record<string, unknown> | null = null;
             for (let pageOffset = 0; pageOffset < 600; pageOffset += 30) {
               const { data: page, error: latestError } = await supabase
                 .from("messages" as never)
@@ -372,32 +374,91 @@ function NativeChatListPage() {
                 .range(pageOffset, pageOffset + 29);
               if (latestError) {
                 console.warn("[chat-list] conversation timestamp lookup failed", latestError);
-                return { threadId: entry.threadId, status: "error" as const };
+                break;
               }
-              if (!page?.length) {
-                return { threadId: entry.threadId, status: "empty" as const };
-              }
-              const visible = latestVisibleChatPreview(
+              if (!page?.length) break;
+              visibleConversationMessage = latestVisibleChatPreview(
                 (page as unknown as Array<Record<string, unknown>>)
                   .filter((row) => row.is_deleted !== true),
                 hiddenIds,
               );
-              if (visible) {
-                return {
-                  status: "found" as const,
-                  threadId: entry.threadId,
-                  lastMessage:
-                    (typeof visible.content === "string" && visible.content) ||
-                    (visible.voice_note_url ? "Voice note" : visible.media_url ? "Media file" : "Message"),
-                  lastMessageAt: typeof visible.created_at === "string" ? visible.created_at : undefined,
-                  lastMessageId: typeof visible.id === "string" ? visible.id : undefined,
-                };
-              }
+              if (visibleConversationMessage) break;
               if (page.length < 30) {
-                return { threadId: entry.threadId, status: "empty" as const };
+                break;
               }
             }
-            return { threadId: entry.threadId, status: "error" as const };
+            if (visibleConversationMessage) {
+              return {
+                status: "found" as const,
+                threadId: entry.threadId,
+                lastMessage:
+                  (typeof visibleConversationMessage.content === "string" && visibleConversationMessage.content) ||
+                  (visibleConversationMessage.voice_note_url ? "Voice note" : visibleConversationMessage.media_url ? "Media file" : "Message"),
+                lastMessageAt: typeof visibleConversationMessage.created_at === "string"
+                  ? visibleConversationMessage.created_at
+                  : undefined,
+                lastMessageId: typeof visibleConversationMessage.id === "string"
+                  ? visibleConversationMessage.id
+                  : undefined,
+              };
+            }
+
+            // Older messages can still be attached to a direct sender/receiver
+            // pair without the canonical conversation_id. The chat screen
+            // already supports that legacy history, so use the same fallback
+            // to keep its inbox preview and timestamp visible.
+            const [senderId, receiverId] = [me, entry.peerId];
+            const { data: pairRows, error: pairError } = await supabase
+              .from("messages" as never)
+              .select("id,sender_id,receiver_id,content,media_url,voice_note_url,created_at,is_deleted" as never)
+              .or(
+                `and(sender_id.eq.${senderId},receiver_id.eq.${receiverId}),and(sender_id.eq.${receiverId},receiver_id.eq.${senderId})`,
+              )
+              .order("created_at", { ascending: false })
+              .limit(100);
+            if (pairError) {
+              console.warn("[chat-list] legacy pair preview lookup failed", pairError);
+              return { threadId: entry.threadId, status: "error" as const };
+            }
+            const pairMessageRows = (pairRows ?? []) as unknown as Array<Record<string, unknown>>;
+            const pairMessageIds = pairMessageRows
+              .map((row) => row.id)
+              .filter((id): id is string => typeof id === "string" && id.length > 0);
+            const { data: pairHiddenRows, error: pairHiddenError } = pairMessageIds.length
+              ? await supabase
+                  .from("chat_message_hides" as never)
+                  .select("message_id" as never)
+                  .eq("user_id" as never, me as never)
+                  .in("message_id" as never, pairMessageIds as never)
+              : { data: [], error: null };
+            if (pairHiddenError) {
+              console.warn("[chat-list] legacy hidden preview lookup failed", pairHiddenError);
+              return { threadId: entry.threadId, status: "error" as const };
+            }
+            const pairHiddenIds = new Set(
+              ((pairHiddenRows ?? []) as unknown as Array<{ message_id: string }>)
+                .map((row) => row.message_id)
+                .filter((id): id is string => typeof id === "string"),
+            );
+            const visiblePairMessage = latestVisibleChatPairPreview(
+              pairMessageRows,
+              [senderId, receiverId],
+              pairHiddenIds,
+            );
+            if (!visiblePairMessage) return { threadId: entry.threadId, status: "empty" as const };
+            return {
+              status: "found" as const,
+              threadId: entry.threadId,
+              lastMessage:
+                (typeof visiblePairMessage.content === "string" && visiblePairMessage.content) ||
+                (visiblePairMessage.voice_note_url ? "Voice note" : visiblePairMessage.media_url ? "Media file" : "Message"),
+              lastMessageAt: typeof visiblePairMessage.created_at === "string"
+                ? visiblePairMessage.created_at
+                : undefined,
+              lastMessageId: typeof visiblePairMessage.id === "string"
+                ? visiblePairMessage.id
+                : undefined,
+            };
           }));
           if (!isCurrent()) return;
           previews.forEach((preview) => {

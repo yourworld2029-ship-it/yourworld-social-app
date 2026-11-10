@@ -29,6 +29,24 @@ export function latestVisibleChatPreview<T extends { id?: unknown }>(
   ) ?? null;
 }
 
+export function latestVisibleChatPairPreview<
+  T extends { id?: unknown; sender_id?: unknown; receiver_id?: unknown; is_deleted?: unknown },
+>(
+  rows: T[],
+  pair: readonly [string, string],
+  hiddenMessageIds: ReadonlySet<string>,
+): T | null {
+  return rows.find((row) => {
+    if (typeof row.id !== "string" || hiddenMessageIds.has(row.id) || row.is_deleted === true) {
+      return false;
+    }
+    return (
+      (row.sender_id === pair[0] && row.receiver_id === pair[1]) ||
+      (row.sender_id === pair[1] && row.receiver_id === pair[0])
+    );
+  }) ?? null;
+}
+
 export function clearChatPreviewForThread<T extends {
   id?: unknown;
   lastMessage?: unknown;
