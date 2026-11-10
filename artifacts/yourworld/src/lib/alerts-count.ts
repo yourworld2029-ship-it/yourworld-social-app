@@ -1,7 +1,8 @@
 import { useNotifications } from "@/lib/notifications-store";
+import { selectNotificationBadgeCounts } from "@/lib/notification-badge";
 
-/** The heart badge and notification list share the same account-scoped read state. */
+/** Notification shortcut counts share the feed's account-scoped read state. */
 export function useAlertsCount() {
-  const { unread } = useNotifications();
-  return { count: unread };
+  const { unreadByKind } = useNotifications();
+  return { counts: selectNotificationBadgeCounts(unreadByKind) };
 }

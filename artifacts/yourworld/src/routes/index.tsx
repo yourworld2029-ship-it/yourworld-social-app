@@ -17,10 +17,11 @@ import {
   type LongVideo,
 } from "@/lib/video-data";
 import { setVideoQueue } from "@/lib/video-queue";
-import { Search, Heart, Plus } from "lucide-react";
+import { Search, Heart, MessageCircle, Plus, UserRound } from "lucide-react";
 import { useMoments } from "@/lib/moment-context";
 import { useAlertsCount } from "@/lib/alerts-count";
 import { useNotifications } from "@/lib/notifications-store";
+import { formatNotificationBadgeCount, type NotificationBadgeCounts } from "@/lib/notification-badge";
 import { useAuth } from "@/lib/auth-store";
 import { useActiveLiveStreams } from "@/lib/live-data";
 import ywLogo from "@/assets/yw-logo.png";
@@ -84,12 +85,23 @@ function isVerticalLongVideo(video: LongVideo) {
 }
 
 const FeedTopBar = React.memo(function FeedTopBar({
-  alertCount,
+  notificationCounts,
   onOpenNotifications,
 }: {
-  alertCount: number;
+  notificationCounts: NotificationBadgeCounts;
   onOpenNotifications: () => void;
 }) {
+  const visibleCounts = [
+    { count: notificationCounts.comments, Icon: MessageCircle },
+    { count: notificationCounts.likes, Icon: Heart },
+    { count: notificationCounts.followers, Icon: UserRound },
+  ].filter(({ count }) => count > 0);
+  const activitySummary = [
+    notificationCounts.comments > 0 ? `${notificationCounts.comments} comments` : null,
+    notificationCounts.likes > 0 ? `${notificationCounts.likes} likes` : null,
+    notificationCounts.followers > 0 ? `${notificationCounts.followers} new followers` : null,
+  ].filter(Boolean).join(", ");
+
   return (
     <header
       className="feed-header sticky top-0 z-50 flex min-h-14 items-center justify-between gap-3 border-b border-neutral-900 bg-black px-4 pb-2"
@@ -116,13 +128,21 @@ const FeedTopBar = React.memo(function FeedTopBar({
         <Link
           to="/notifications"
           onClick={onOpenNotifications}
-          aria-label={alertCount > 0 ? `Notifications, ${alertCount} unread` : "Notifications"}
+          aria-label={activitySummary ? `Notifications: ${activitySummary}` : "Notifications"}
           className="relative grid size-10 place-items-center rounded-full text-neutral-200 transition-colors hover:bg-neutral-900"
         >
           <Heart className="size-6 max-h-6 max-w-6" strokeWidth={1.8} aria-hidden="true" />
-          {alertCount > 0 && (
-            <span className="absolute right-0.5 top-0.5 flex size-4 items-center justify-center rounded-full bg-pink-600 text-[10px] font-bold text-white">
-              {alertCount > 9 ? "9+" : alertCount}
+          {visibleCounts.length > 0 && (
+            <span
+              aria-hidden="true"
+              className="absolute right-0 top-[calc(100%-2px)] z-[60] inline-flex min-h-7 items-center gap-2 rounded-full bg-[#ff3040] px-2.5 text-[12px] font-semibold leading-none text-white shadow-md ring-2 ring-black/80"
+            >
+              {visibleCounts.map(({ count, Icon }, index) => (
+                <span key={index} className="inline-flex items-center gap-0.5">
+                  <Icon className="size-3.5 shrink-0" fill={Icon === Heart ? "currentColor" : "none"} strokeWidth={2.4} />
+                  <span>{formatNotificationBadgeCount(count)}</span>
+                </span>
+              ))}
             </span>
           )}
         </Link>
@@ -436,7 +456,7 @@ function HomePage() {
   const { moments } = useMoments();
   const { user } = useAuth();
   const { streams: liveStreams } = useActiveLiveStreams();
-  const { count: alertCount } = useAlertsCount();
+  const { counts: notificationCounts } = useAlertsCount();
   const { markAllRead } = useNotifications();
   const prepareContinuePlayback = React.useCallback(
     (item: ContinueWatchingItem) => {
@@ -779,7 +799,7 @@ function HomePage() {
         event.currentTarget.style.transform = "translate3d(0, 0, 0)";
       }}
     >
-      <FeedTopBar alertCount={alertCount} onOpenNotifications={markAllRead} />
+      <FeedTopBar notificationCounts={notificationCounts} onOpenNotifications={markAllRead} />
       <ContinueWatchingShelf
         items={visibleContinueWatchingItems}
         onPrepare={prepareContinuePlayback}
