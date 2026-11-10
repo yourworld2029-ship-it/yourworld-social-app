@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 
-export type MessagePermission = "everyone" | "following";
+export type MessagePermission = "everyone" | "followers" | "following";
 export type DailyLimitMinutes = 30 | 60 | 120 | null;
 export type NotificationSettings = {
   likes: boolean;
@@ -103,7 +103,10 @@ export function normalizeUserPreferences(value: unknown): UserPreferences {
     uploadHighestQuality: typeof raw.uploadHighestQuality === "boolean"
       ? raw.uploadHighestQuality
       : DEFAULT_USER_PREFERENCES.uploadHighestQuality,
-    whoCanMessage: raw.whoCanMessage === "following" ? "following" : "everyone",
+    whoCanMessage:
+      raw.whoCanMessage === "followers" || raw.whoCanMessage === "following"
+        ? raw.whoCanMessage
+        : "everyone",
     readReceipts: typeof raw.readReceipts === "boolean"
       ? raw.readReceipts
       : DEFAULT_USER_PREFERENCES.readReceipts,

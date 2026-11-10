@@ -275,6 +275,10 @@ function SettingsPage() {
     key: K,
     value: (typeof preferences)[K],
   ) => {
+    if (key === "whoCanMessage" && toggles.privateAccount && value !== "followers") {
+      toast.message("Private accounts route new messages through Followers.");
+      return;
+    }
     void savePreference(key, value).then((saved) => {
       if (!saved) toast.error("Could not save this setting. Check your connection and try again.");
     });
@@ -339,6 +343,13 @@ function SettingsPage() {
     const nextValue = !toggles.privateAccount;
     setPrivateAccountSaving(true);
     try {
+      if (nextValue) {
+        const saved = await savePreference("whoCanMessage", "followers");
+        if (!saved) {
+          toast.error("Could not sync direct-message privacy settings.");
+          return;
+        }
+      }
       const { data, error } = await supabase
         .from("profiles")
         .update({ is_private: nextValue })
@@ -690,14 +701,15 @@ function SettingsPage() {
           <PreferenceChoice
             label={t("whoCanMessage")}
             hint={t("whoCanMessageHint")}
-            value={preferences.whoCanMessage}
-            disabled={preferencesLoading}
+            value={toggles.privateAccount ? "followers" : preferences.whoCanMessage}
+            disabled={preferencesLoading || !privateAccountReady}
             options={[
               { value: "everyone", label: t("everyone") },
+              { value: "followers", label: t("followers") },
               { value: "following", label: t("onlyPeopleYouFollow") },
             ]}
             onChange={(value) =>
-              persistPreference("whoCanMessage", value as "everyone" | "following")
+              persistPreference("whoCanMessage", value as "everyone" | "followers" | "following")
             }
           />
           <Toggle

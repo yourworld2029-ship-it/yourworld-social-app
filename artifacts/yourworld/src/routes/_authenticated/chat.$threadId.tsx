@@ -65,6 +65,12 @@ import {
 import { PinDialog } from "@/components/yw/PinDialog";
 import { toast } from "sonner";
 import {
+  acceptSocialMessageRequest,
+  declineSocialMessageRequest,
+  loadSocialMessageRequest,
+  type SocialMessageRequest,
+} from "@/lib/social-message-requests";
+import {
   AUTO_DELETE_OPTIONS,
   VANISH_TIMER_OPTIONS,
   autoDeleteLabel,
@@ -1072,6 +1078,86 @@ function NativeChatThreadPage() {
     staleTime: Infinity,
     initialUserId: authUser?.id ?? null,
   });
+  const [messageRequest, setMessageRequest] = useState<SocialMessageRequest | null>(null);
+  const [messageRequestLoading, setMessageRequestLoading] = useState(false);
+  const [messageRequestAction, setMessageRequestAction] = useState<"accept" | "decline" | null>(null);
+  useEffect(() => {
+    if (!conversationId || !currentUserId) {
+      setMessageRequest(null);
+      setMessageRequestLoading(false);
+      return;
+    }
+    let alive = true;
+    setMessageRequestLoading(true);
+    const refreshRequest = async () => {
+      const result = await loadSocialMessageRequest(conversationId);
+      if (!alive) return;
+      if (result.error) {
+        console.warn("[social-chat] request status could not be loaded", result.error);
+      }
+      setMessageRequest(result.data);
+      setMessageRequestLoading(false);
+    };
+    void refreshRequest();
+    const channel = supabase
+      .channel(`social-dm-request-${conversationId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "social_message_requests",
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        () => void refreshRequest(),
+      )
+      .subscribe();
+    return () => {
+      alive = false;
+      cleanupChatRealtimeChannel(channel, "message request status cleanup");
+    };
+  }, [conversationId, currentUserId]);
+  const isPendingRequestRecipient =
+    messageRequest?.status === "pending" &&
+    messageRequest.recipient_id === currentUserId;
+  const isPendingRequestSender =
+    messageRequest?.status === "pending" &&
+    messageRequest.requester_id === currentUserId;
+  const isUnacceptedRequestRecipient =
+    messageRequest !== null &&
+    messageRequest.status !== "accepted" &&
+    messageRequest.recipient_id === currentUserId;
+  const isUnacceptedRequestSender =
+    messageRequest !== null &&
+    messageRequest.status !== "accepted" &&
+    messageRequest.requester_id === currentUserId;
+  const callsBlockedByMessageRequest =
+    messageRequestLoading || isUnacceptedRequestRecipient || isUnacceptedRequestSender;
+  const respondToMessageRequest = async (action: "accept" | "decline") => {
+    if (!conversationId || !isPendingRequestRecipient || messageRequestAction) return;
+    setMessageRequestAction(action);
+    const result = action === "accept"
+      ? await acceptSocialMessageRequest(conversationId)
+      : await declineSocialMessageRequest(conversationId);
+    setMessageRequestAction(null);
+    if (result.error || !result.completed) {
+      toast.error(result.error?.message ?? "Could not update this message request.");
+      return;
+    }
+    if (action === "accept") {
+      setMessageRequest((previous) => previous ? {
+        ...previous,
+        status: "accepted",
+        accepted_at: new Date().toISOString(),
+      } : previous);
+      window.dispatchEvent(new Event("yw:chat-inbox-refresh"));
+      toast.success("Message request accepted.");
+      return;
+    }
+    setMessageRequest(null);
+    window.dispatchEvent(new Event("yw:chat-inbox-refresh"));
+    navigate({ to: "/chat" });
+  };
   const cachedFirstUnreadId = currentUserId
     ? dbMessages.find(
         (message) =>
@@ -1582,7 +1668,11 @@ function NativeChatThreadPage() {
   // Read receipts: any visible incoming message is marked read.
   useEffect(() => {
     const readyKey = currentUserId ? `${threadId}:${currentUserId}` : null;
-    if (!currentUserId || initialUnreadReadyKey !== readyKey) return;
+    if (
+      !currentUserId ||
+      isUnacceptedRequestRecipient ||
+      initialUnreadReadyKey !== readyKey
+    ) return;
     const unread = dbMessages
       .filter(
         (m) =>
@@ -1604,16 +1694,27 @@ function NativeChatThreadPage() {
           console.warn("[social-chat] marking messages read failed", cause);
         });
     }
-  }, [dbMessages, currentUserId, initialUnreadReadyKey, markRead, threadId]);
+  }, [
+    dbMessages,
+    currentUserId,
+    initialUnreadReadyKey,
+    isUnacceptedRequestRecipient,
+    markRead,
+    threadId,
+  ]);
 
   useEffect(() => {
     window.dispatchEvent(
       new CustomEvent("yw:chat-thread-opened", { detail: { threadId } }),
     );
     if (!currentUserId) return;
+    const readyKey = `${threadId}:${currentUserId}`;
+    if (isUnacceptedRequestRecipient) {
+      setInitialUnreadReadyKey(readyKey);
+      return;
+    }
 
     let active = true;
-    const readyKey = `${threadId}:${currentUserId}`;
     void markThreadRead()
       .then((result) => {
         if (!active) return;
@@ -1642,7 +1743,7 @@ function NativeChatThreadPage() {
     return () => {
       active = false;
     };
-  }, [threadId, currentUserId, markThreadRead]);
+  }, [threadId, currentUserId, isUnacceptedRequestRecipient, markThreadRead]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -3460,6 +3561,7 @@ function NativeChatThreadPage() {
 
         <div className="flex shrink-0 items-center gap-1 text-zinc-300">
           <button
+            disabled={callsBlockedByMessageRequest}
             onClick={() =>
               void startCall({
                 threadId,
@@ -3473,11 +3575,13 @@ function NativeChatThreadPage() {
               })
             }
             aria-label="Voice call"
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-white/10 hover:text-white"
+            title={callsBlockedByMessageRequest ? "Calls are available after the message request is accepted." : "Voice call"}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Phone size={20} />
           </button>
           <button
+            disabled={callsBlockedByMessageRequest}
             onClick={() =>
               void startCall({
                 threadId,
@@ -3491,7 +3595,8 @@ function NativeChatThreadPage() {
               })
             }
             aria-label="Video call"
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-white/10 hover:text-white"
+            title={callsBlockedByMessageRequest ? "Calls are available after the message request is accepted." : "Video call"}
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full hover:bg-white/10 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Video size={20} />
           </button>
@@ -3840,6 +3945,38 @@ function NativeChatThreadPage() {
           </div>
         </div>
       )}
+
+      {isPendingRequestRecipient ? (
+        <div className="flex shrink-0 items-center gap-3 border-b border-zinc-800 bg-zinc-900 px-4 py-3">
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-zinc-300">
+            Message request · Accept to reply, share read receipts, or call.
+          </p>
+          <button
+            type="button"
+            disabled={messageRequestAction !== null}
+            onClick={() => void respondToMessageRequest("decline")}
+            className="rounded-full border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 disabled:opacity-50"
+          >
+            Decline
+          </button>
+          <button
+            type="button"
+            disabled={messageRequestAction !== null}
+            onClick={() => void respondToMessageRequest("accept")}
+            className="rounded-full bg-pink-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            {messageRequestAction === "accept" ? "Accepting…" : "Accept"}
+          </button>
+        </div>
+      ) : isPendingRequestSender ? (
+        <div className="shrink-0 border-b border-zinc-800 bg-zinc-900 px-4 py-2 text-center text-xs text-zinc-400">
+          Message request sent · Calls and read receipts are unavailable until accepted.
+        </div>
+      ) : isUnacceptedRequestRecipient || isUnacceptedRequestSender ? (
+        <div className="shrink-0 border-b border-zinc-800 bg-zinc-900 px-4 py-2 text-center text-xs text-zinc-400">
+          This message request was declined.
+        </div>
+      ) : null}
 
       {/* MESSAGES AREA */}
       {selectMode && (
@@ -4612,6 +4749,11 @@ function NativeChatThreadPage() {
         {blocked ? (
           <p className="flex-1 text-center text-xs font-semibold text-zinc-500 py-2">
             You blocked {displayName}. Unblock from the menu to message.
+          </p>
+        ) : isUnacceptedRequestRecipient ||
+          (messageRequest?.status === "declined" && isUnacceptedRequestSender) ? (
+          <p className="flex-1 py-2 text-center text-xs font-semibold text-zinc-500">
+            Accept this request before replying.
           </p>
         ) : isRecording ? (
           <div className="flex-1 flex items-center justify-between bg-red-950/40 border border-red-500/50 rounded-full px-4 py-2 text-red-400">

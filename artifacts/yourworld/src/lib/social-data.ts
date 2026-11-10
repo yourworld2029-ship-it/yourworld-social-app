@@ -3623,6 +3623,20 @@ export function useThreadMessages(
   }, [conversationId, me, threadId]);
   const markRead = useCallback(async (ids: string[]) => {
     if (!me || !ids.length) return { error: null };
+    if (conversationId) {
+      const { data: pendingRequest, error: requestError } = await supabase
+        .from("social_message_requests" as never)
+        .select("recipient_id,status" as never)
+        .eq("conversation_id" as never, conversationId as never)
+        .maybeSingle();
+      if (
+        !requestError &&
+        (pendingRequest as unknown as { recipient_id?: string; status?: string } | null)?.status !== "accepted" &&
+        (pendingRequest as unknown as { recipient_id?: string } | null)?.recipient_id === me
+      ) {
+        return { error: null };
+      }
+    }
     const receiptsEnabled = getUserPreferences(me).readReceipts;
     if (receiptsEnabled) {
       const { error: updateError } = await supabase
@@ -3676,7 +3690,7 @@ export function useThreadMessages(
         : m)
       );
     return { error: null };
-  }, [me]);
+  }, [conversationId, me]);
 
   const markThreadRead = useCallback(async () => {
     if (!me || !pair) return { error: null, firstUnreadMessageId: null };

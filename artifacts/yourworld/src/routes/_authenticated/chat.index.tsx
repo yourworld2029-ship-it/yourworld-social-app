@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate, useRouter } from "@tanstack/react-r
 import { ChatOpeningPending } from "@/components/yw/ChatOpeningShell";
 import { useState, useEffect, useRef } from "react";
 import { Search, SquarePen, MessageSquare, X, Check, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-store";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -18,6 +19,11 @@ import { useSecretChats } from "@/lib/secret-chats";
 import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
 import { ProtectedCanvasText } from "@/components/yw/ProtectedCanvasContent";
 import { formatChatRelativeTime } from "@/lib/chat-time";
+import {
+  acceptSocialMessageRequest,
+  declineSocialMessageRequest,
+  type SocialMessageRequest,
+} from "@/lib/social-message-requests";
 import { CHAT_ROUTE_PENDING_MS, chatConversationHintKey } from "@/lib/chat-entry-loading";
 import {
   conversationInboxEntries,
@@ -42,6 +48,8 @@ interface ChatThread {
   lastMessageId?: string;
   unreadCount?: number;
   avatar_url?: string | null;
+  conversationId?: string;
+  requestId?: string;
 }
 
 interface DiscoverProfile {
@@ -146,6 +154,10 @@ function NativeChatListPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [hidden, setHidden] = useState<string[]>(() => hiddenThreadIds());
   const [deleting, setDeleting] = useState(false);
+  const [inboxFolder, setInboxFolder] = useState<"chats" | "requests">("chats");
+  const [messageRequests, setMessageRequests] = useState<ChatThread[]>([]);
+  const [requestsLoadError, setRequestsLoadError] = useState<string | null>(null);
+  const [requestActionId, setRequestActionId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [relativeNow, setRelativeNow] = useState(() => Date.now());
   const pressTimer = useRef<number | null>(null);
@@ -220,7 +232,7 @@ function NativeChatListPage() {
         if (!isCurrent()) return;
         hiddenForUser = [...new Set([...hiddenForUser, ...pendingHiddenRef.current])];
         setHidden(hiddenForUser);
-        const [conversationResult, recentMessageResult] =
+        const [conversationResult, recentMessageResult, requestResult] =
           await Promise.all([
             supabase
               .from("conversations" as never)
@@ -232,11 +244,26 @@ function NativeChatListPage() {
               .or(`sender_id.eq.${me},receiver_id.eq.${me}`)
               .order("created_at", { ascending: false })
               .limit(50),
+            supabase
+              .from("social_message_requests" as never)
+              .select("conversation_id,requester_id,recipient_id,status,created_at,updated_at,accepted_at" as never)
+              .eq("recipient_id" as never, me as never)
+              .eq("status" as never, "pending" as never)
+              .order("created_at" as never, { ascending: false }),
           ]);
 
         if (!isCurrent()) return;
         const { data: conversations, error: conversationError } = conversationResult;
         let { data: messages, error: messageError } = recentMessageResult;
+        const requestRows = requestResult.error
+          ? []
+          : (requestResult.data ?? []) as unknown as SocialMessageRequest[];
+        if (requestResult.error) {
+          console.warn("[chat-list] message requests could not be loaded", requestResult.error);
+          setRequestsLoadError("Message requests are temporarily unavailable.");
+        } else {
+          setRequestsLoadError(null);
+        }
         if (conversationError) throw conversationError;
         if (messageError) {
           // Older production schemas may not expose newer chat metadata
@@ -257,8 +284,43 @@ function NativeChatListPage() {
         const messageRows = Array.isArray(messages)
           ? (messages as unknown as Array<Record<string, unknown>>)
           : [];
+        const requestConversationIds = new Set(requestRows.map((request) => request.conversation_id));
         const entries = conversationInboxEntries(conversations, me)
-          .filter((entry) => !hiddenForUser.includes(entry.threadId));
+          .filter((entry) =>
+            !hiddenForUser.includes(entry.threadId) &&
+            !requestConversationIds.has(entry.conversationId),
+          );
+        if (requestRows.length) {
+          const requesterIds = [...new Set(requestRows.map((request) => request.requester_id))];
+          const { data: requestProfiles, error: requestProfilesError } = await supabase.rpc(
+            "get_public_profiles",
+            { ids: requesterIds },
+          );
+          if (!isCurrent()) return;
+          if (requestProfilesError) {
+            console.warn("[chat-list] message request profiles could not be loaded", requestProfilesError);
+          }
+          const profileById = new Map(
+            ((requestProfiles ?? []) as DiscoverProfile[]).map((profile) => [profile.id, profile]),
+          );
+          setMessageRequests(requestRows.map((request) => {
+            const profile = profileById.get(request.requester_id);
+            const displayName = profile?.display_name?.trim() || profile?.username?.trim() || "Message request";
+            return {
+              id: dmThreadId(me, request.requester_id),
+              peerId: request.requester_id,
+              name: displayName,
+              lastMessage: "Message request",
+              lastMessageAt: request.created_at,
+              unreadCount: 0,
+              avatar_url: profile?.avatar_url ?? profile?.profile_pic ?? profile?.profile_image ?? null,
+              conversationId: request.conversation_id,
+              requestId: request.conversation_id,
+            };
+          }));
+        } else {
+          setMessageRequests([]);
+        }
         const recentMessageIds = messageRows
           .map((message) => message.id)
           .filter((id): id is string => typeof id === "string" && id.length > 0);
@@ -600,6 +662,10 @@ function NativeChatListPage() {
             } catch (cause) {
               console.error("[chat-list] realtime refresh failed", cause);
             }
+          })
+          .on("postgres_changes", { event: "*", schema: "public", table: "social_message_requests" }, () => {
+            if (!alive || channel !== nextChannel) return;
+            void loadThreads();
           });
         channel = nextChannel;
         nextChannel.subscribe((status) => {
@@ -636,14 +702,19 @@ function NativeChatListPage() {
     const resyncOnOnline = () => {
       if (alive) void loadThreads();
     };
+    const resyncOnRequestChange = () => {
+      if (alive) void loadThreads();
+    };
     document.addEventListener("visibilitychange", resyncOnVisible);
     window.addEventListener("online", resyncOnOnline);
+    window.addEventListener("yw:chat-inbox-refresh", resyncOnRequestChange);
     return () => {
       alive = false;
       requestGeneration += 1;
       if (retry) window.clearTimeout(retry);
       document.removeEventListener("visibilitychange", resyncOnVisible);
       window.removeEventListener("online", resyncOnOnline);
+      window.removeEventListener("yw:chat-inbox-refresh", resyncOnRequestChange);
       if (channel) cleanupChatRealtimeChannel(channel, "chat list cleanup");
       channel = null;
     };
@@ -731,8 +802,36 @@ function NativeChatListPage() {
   // An exact Secret Code match is always the first result. A query change
   // removes it synchronously because revealed is keyed to the exact query.
   const filteredThreads = [...revealedThreads, ...matchingThreads];
+  const filteredRequests = messageRequests.filter((request) => {
+    if (request.peerId && isHidden(request.peerId)) return false;
+    if (!normalizedQuery) return true;
+    return request.name.toLocaleLowerCase().includes(normalizedQuery);
+  });
+  const displayedThreads = inboxFolder === "requests" ? filteredRequests : filteredThreads;
 
   const allSelected = filteredThreads.length > 0 && selected.length === filteredThreads.length;
+
+  const handleMessageRequest = async (chat: ChatThread, action: "accept" | "decline") => {
+    if (!chat.requestId || requestActionId) return;
+    setRequestActionId(chat.requestId);
+    const result = action === "accept"
+      ? await acceptSocialMessageRequest(chat.requestId)
+      : await declineSocialMessageRequest(chat.requestId);
+    setRequestActionId(null);
+    if (result.error || !result.completed) {
+      toast.error(result.error?.message ?? "Could not update this message request.");
+      return;
+    }
+    setMessageRequests((previous) => previous.filter((item) => item.requestId !== chat.requestId));
+    window.dispatchEvent(new Event("yw:chat-inbox-refresh"));
+    if (action === "accept" && me && chat.conversationId) {
+      const hintKey = chatConversationHintKey(chat.id, me);
+      if (hintKey) cacheSet(hintKey, chat.conversationId);
+      primeChatThreadOpen(chat.id, me);
+      document.documentElement.classList.add("yw-chat-fixed-open");
+      navigate({ to: "/chat/$threadId", params: { threadId: chat.id } });
+    }
+  };
 
   const removeSelected = async () => {
     const ids = [...selected];
@@ -817,7 +916,7 @@ function NativeChatListPage() {
           <>
             <h1 className="text-2xl font-bold">Chats</h1>
             <div className="flex items-center gap-1">
-              {filteredThreads.length > 0 ? (
+              {inboxFolder === "chats" && filteredThreads.length > 0 ? (
                 <button
                   onClick={() => setSelecting(true)}
                   className="rounded-full border border-zinc-700 px-3 py-1.5 text-xs font-semibold hover:bg-zinc-800"
@@ -837,6 +936,29 @@ function NativeChatListPage() {
         )}
       </div>
 
+      <div className="mb-3 flex gap-2 border-b border-zinc-800">
+        {([
+          ["chats", "Chats"],
+          ["requests", `Requests${messageRequests.length ? ` (${messageRequests.length})` : ""}`],
+        ] as const).map(([folder, label]) => (
+          <button
+            key={folder}
+            type="button"
+            onClick={() => {
+              if (selecting) exitSelect();
+              setInboxFolder(folder);
+            }}
+            aria-pressed={inboxFolder === folder}
+            className={`border-b-2 px-3 pb-2 text-sm font-medium ${
+              inboxFolder === folder
+                ? "border-pink-500 text-white"
+                : "border-transparent text-zinc-400"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
       {/* Search Bar */}
       <div className="relative mb-4">
@@ -856,13 +978,22 @@ function NativeChatListPage() {
       {/* Chat List */}
       <div className="flex-1 overflow-y-auto space-y-2">
          {loadError ? <p role="alert" className="rounded-xl border border-red-900 bg-red-950/40 p-3 text-xs text-red-300">{loadError}</p> : null}
-        {!secretChatsReady || !me ? null : filteredThreads.length === 0 ? (
+        {inboxFolder === "requests" && requestsLoadError ? (
+          <p role="alert" className="rounded-xl border border-amber-900 bg-amber-950/30 p-3 text-xs text-amber-200">
+            {requestsLoadError}
+          </p>
+        ) : null}
+        {!secretChatsReady || !me ? null : displayedThreads.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-40 text-gray-500">
             <MessageSquare className="h-10 w-10 mb-2 opacity-50" />
-            <p className="text-sm">No chats found. Click top icon to start!</p>
+            <p className="text-sm">
+              {inboxFolder === "requests"
+                ? "No message requests."
+                : "No chats found. Click top icon to start!"}
+            </p>
           </div>
         ) : (
-          filteredThreads.map((chat) => {
+          displayedThreads.map((chat) => {
             const isSel = selected.includes(chat.id);
             const body = (
               <>
@@ -915,6 +1046,51 @@ function NativeChatListPage() {
                 >
                   {body}
                 </button>
+              );
+            }
+
+            if (inboxFolder === "requests") {
+              return (
+                <div key={chat.id} className="rounded-xl border border-zinc-800 bg-zinc-950">
+                  <Link
+                    to="/chat/$threadId"
+                    params={{ threadId: chat.id }}
+                    preload="intent"
+                    data-tab-swipe-ignore="true"
+                    onClick={() => {
+                      if (me && chat.conversationId) {
+                        const hintKey = chatConversationHintKey(chat.id, me);
+                        if (hintKey) cacheSet(hintKey, chat.conversationId);
+                        primeChatThreadOpen(chat.id, me);
+                        document.documentElement.classList.add("yw-chat-fixed-open");
+                        window.dispatchEvent(
+                          new CustomEvent("yw:chat-thread-opened", { detail: { threadId: chat.id } }),
+                        );
+                      }
+                    }}
+                    className="flex items-center justify-between p-3"
+                  >
+                    {body}
+                  </Link>
+                  <div className="flex justify-end gap-2 px-3 pb-3">
+                    <button
+                      type="button"
+                      disabled={requestActionId === chat.requestId}
+                      onClick={() => void handleMessageRequest(chat, "decline")}
+                      className="rounded-full border border-zinc-700 px-3 py-1.5 text-xs text-zinc-300 disabled:opacity-50"
+                    >
+                      Decline
+                    </button>
+                    <button
+                      type="button"
+                      disabled={requestActionId === chat.requestId}
+                      onClick={() => void handleMessageRequest(chat, "accept")}
+                      className="rounded-full bg-pink-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                    >
+                      Accept
+                    </button>
+                  </div>
+                </div>
               );
             }
 
