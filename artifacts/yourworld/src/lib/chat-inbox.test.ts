@@ -1,16 +1,45 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  countUnreadMessagesByPeer,
   conversationInboxEntries,
   clearChatPreviewForThread,
   latestVisibleChatPreview,
   latestVisibleChatPairPreview,
   resolveChatPreview,
+  sortChatThreadsByActivity,
 } from "./chat-inbox";
 
 const me = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const peerOne = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const peerTwo = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+test("unread inbox counts include only incoming unread messages per peer", () => {
+  assert.deepEqual(
+    countUnreadMessagesByPeer(
+      [
+        { sender_id: peerOne, receiver_id: me, is_read: false },
+        { sender_id: peerOne, receiver_id: me, is_read: false },
+        { sender_id: peerTwo, receiver_id: me, is_read: false },
+        { sender_id: peerOne, receiver_id: me, is_read: true },
+        { sender_id: me, receiver_id: peerOne, is_read: false },
+      ],
+      me,
+    ),
+    new Map([[peerOne, 2], [peerTwo, 1]]),
+  );
+});
+
+test("chat activity sort keeps newest conversations at the top and handles missing times", () => {
+  assert.deepEqual(
+    sortChatThreadsByActivity([
+      { id: "older", lastMessageAt: "2026-11-01T10:00:00Z" },
+      { id: "missing" },
+      { id: "newest", lastMessageAt: "2026-11-10T10:00:00Z" },
+    ]).map((thread) => thread.id),
+    ["newest", "older", "missing"],
+  );
+});
 
 test("inbox entries come from every persistent conversation, not a recent-message window", () => {
   const entries = conversationInboxEntries(

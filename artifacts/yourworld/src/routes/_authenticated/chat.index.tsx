@@ -27,9 +27,11 @@ import {
 import { CHAT_ROUTE_PENDING_MS, chatConversationHintKey } from "@/lib/chat-entry-loading";
 import {
   conversationInboxEntries,
+  countUnreadMessagesByPeer,
   latestVisibleChatPreview,
   latestVisibleChatPairPreview,
   resolveChatPreview,
+  sortChatThreadsByActivity,
 } from "@/lib/chat-inbox";
 
 export const Route = createFileRoute("/_authenticated/chat/")({
@@ -232,7 +234,7 @@ function NativeChatListPage() {
         if (!isCurrent()) return;
         hiddenForUser = [...new Set([...hiddenForUser, ...pendingHiddenRef.current])];
         setHidden(hiddenForUser);
-        const [conversationResult, recentMessageResult, requestResult] =
+        const [conversationResult, recentMessageResult, requestResult, unreadMessageResult] =
           await Promise.all([
             supabase
               .from("conversations" as never)
@@ -250,6 +252,11 @@ function NativeChatListPage() {
               .eq("recipient_id" as never, me as never)
               .eq("status" as never, "pending" as never)
               .order("created_at" as never, { ascending: false }),
+            supabase
+              .from("messages" as never)
+              .select("sender_id,receiver_id,is_read" as never)
+              .eq("receiver_id" as never, me as never)
+              .eq("is_read" as never, false),
           ]);
 
         if (!isCurrent()) return;
@@ -271,7 +278,7 @@ function NativeChatListPage() {
           // cannot hide every conversation preview and timestamp.
           const basicRecentMessages = await supabase
             .from("messages" as never)
-            .select("id,sender_id,receiver_id,conversation_id,content,media_url,created_at" as never)
+            .select("id,sender_id,receiver_id,conversation_id,content,media_url,is_read,created_at" as never)
             .or(`sender_id.eq.${me},receiver_id.eq.${me}`)
             .order("created_at", { ascending: false })
             .limit(50);
@@ -279,6 +286,13 @@ function NativeChatListPage() {
           messageError = basicRecentMessages.error;
         }
         if (!isCurrent()) return;
+
+        const unreadCountByPeer = unreadMessageResult.error
+          ? null
+          : countUnreadMessagesByPeer(unreadMessageResult.data, me);
+        if (unreadMessageResult.error) {
+          console.warn("[chat-list] unread counts could not be loaded", unreadMessageResult.error);
+        }
 
         const latestByThread = new Map<string, ChatThread>();
         const messageRows = Array.isArray(messages)
@@ -404,19 +418,37 @@ function NativeChatListPage() {
             lastMessage: preview.lastMessage,
             lastMessageAt: preview.lastMessageAt,
             lastMessageId: preview.lastMessageId,
-            unreadCount: latest?.unreadCount ?? cached?.unreadCount ?? 0,
+            unreadCount:
+              unreadCountByPeer?.get(entry.peerId) ??
+              latest?.unreadCount ??
+              cached?.unreadCount ??
+              0,
             avatar_url: cached?.avatar_url ?? null,
           };
         });
         setLoadError(hiddenLoadError);
-        setThreads((prev) =>
-          base.map((thread) => {
-            const known = prev.find((item) => item.id === thread.id);
-            return known
-              ? { ...thread, name: known.name, avatar_url: known.avatar_url ?? thread.avatar_url }
-              : thread;
-          }),
-        );
+        // Keep the cached order on screen until previews and participant names
+        // are resolved together. Publishing this partial, unsorted list first
+        // makes the top conversations jump during refresh.
+        setThreads((prev) => {
+          if (!prev.length) return sortChatThreadsByActivity(base);
+          const baseById = new Map(base.map((thread) => [thread.id, thread]));
+          const previousIds = new Set(prev.map((thread) => thread.id));
+          const retained = prev.flatMap((known) => {
+            const thread = baseById.get(known.id);
+            return thread
+              ? [{
+                  ...thread,
+                  name: known.name,
+                  avatar_url: known.avatar_url ?? thread.avatar_url,
+                }]
+              : [];
+          });
+          return [
+            ...retained,
+            ...base.filter((thread) => !previousIds.has(thread.id)),
+          ];
+        });
 
         // Older conversations remain in the inbox even when they fall outside
         // the recent-message window. Fetch a preview only when neither the
@@ -623,11 +655,9 @@ function NativeChatListPage() {
         );
         if (!isCurrent()) return;
         const safeResolved = normalizeChatThreads(resolved);
-        safeResolved.sort(
-          (a, b) => Date.parse(b.lastMessageAt ?? "") - Date.parse(a.lastMessageAt ?? ""),
-        );
-        setThreads(safeResolved);
-        cacheChatThreads(me, safeResolved);
+        const sortedResolved = sortChatThreadsByActivity(safeResolved);
+        setThreads(sortedResolved);
+        cacheChatThreads(me, sortedResolved);
       } catch (cause) {
         if (!isCurrent()) return;
         // Keep the last good inbox/cache visible if a refresh fails. A
@@ -997,7 +1027,7 @@ function NativeChatListPage() {
             const isSel = selected.includes(chat.id);
             const body = (
               <>
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
                   {selecting ? (
                     <span
                       className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${
@@ -1007,18 +1037,18 @@ function NativeChatListPage() {
                       {isSel ? <Check className="h-3 w-3" /> : null}
                     </span>
                   ) : null}
-                  <div className="h-12 w-12 rounded-full bg-gradient-to-tr from-purple-500 to-pink-500 flex items-center justify-center font-bold text-lg">
+                   <div className="h-12 w-12 shrink-0 rounded-full bg-gradient-to-tr from-purple-500 to-pink-500 flex items-center justify-center font-bold text-lg">
                     <ProfileAvatar user={{ full_name: chat.name, avatar_url: chat.avatar_url }} />
                   </div>
-                  <div>
-                    <h4 className="font-semibold text-sm">{nameFor(chat.peerId, chat.name)}</h4>
+                   <div className="min-w-0 flex-1">
+                     <h4 className="truncate font-semibold text-sm">{nameFor(chat.peerId, chat.name)}</h4>
                     <p className="text-xs text-gray-400 line-clamp-1">
                       <ProtectedCanvasText text={chat.lastMessage} maxLines={1} />
                     </p>
                   </div>
                 </div>
 
-                <div className="flex flex-col items-end gap-1">
+                <div className="flex shrink-0 flex-col items-end gap-1">
                   <span className="text-[10px] text-gray-500">
                     {chat.lastMessageAt
                       ? formatChatRelativeTime(chat.lastMessageAt, relativeNow)

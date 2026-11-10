@@ -10,6 +10,39 @@ export interface ChatPreview {
   lastMessageId?: string;
 }
 
+export function countUnreadMessagesByPeer(
+  rows: unknown,
+  ownerId: string,
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  if (!Array.isArray(rows) || !ownerId) return counts;
+
+  for (const value of rows) {
+    if (!value || typeof value !== "object") continue;
+    const row = value as Record<string, unknown>;
+    const senderId = row.sender_id;
+    if (
+      row.receiver_id !== ownerId ||
+      row.is_read !== false ||
+      typeof senderId !== "string" ||
+      !senderId ||
+      senderId === ownerId
+    ) continue;
+    counts.set(senderId, (counts.get(senderId) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export function sortChatThreadsByActivity<T extends { lastMessageAt?: string }>(
+  threads: T[],
+): T[] {
+  return [...threads].sort((a, b) => {
+    const aTime = Date.parse(a.lastMessageAt ?? "");
+    const bTime = Date.parse(b.lastMessageAt ?? "");
+    return (Number.isFinite(bTime) ? bTime : 0) - (Number.isFinite(aTime) ? aTime : 0);
+  });
+}
+
 export function resolveChatPreview(
   latest: ChatPreview | undefined,
   cached: ChatPreview | undefined,
