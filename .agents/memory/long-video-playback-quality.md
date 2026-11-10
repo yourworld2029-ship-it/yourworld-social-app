@@ -17,6 +17,12 @@ Manual quality labels apply to both portrait and landscape long videos. Match HL
 
 **Why:** The user reported slow manual quality changes in the long-video recording. A quality change must preserve continuous playback while the selected rendition loads; it cannot guarantee a network download in microseconds.
 
+For direct MP4 playback, an uncached quality can trigger a complete source fetch, FFmpeg conversion, and storage write on the first request; this has taken over 100 seconds for the same clip. Reuse the owner-scoped rendition cache and share in-flight requests; acknowledge the selection immediately, but do not claim the decoded media can switch in microseconds.
+
+**Why:** The recorded 480p selection remained in “Preparing” while the server performed first-use conversion, rather than because the menu itself was unresponsive.
+
+**How to apply:** Prefer already prepared long-video renditions and let HLS switch at the next safe fragment boundary. Any background preparation must stay scoped to the active long video, share cache promises with taps, and stop when the viewer leaves; keep Reels unchanged.
+
 Prepare adaptive streaming qualities ahead of taps for existing long videos, preserving original files and existing access/download rules. Keep this processing limited to long videos, not Reels or UI changes.
 
 **Why:** The user explicitly approved preparing existing long videos on Cloudflare after the first-use MP4 conversion delay was explained.

@@ -1,8 +1,13 @@
 import type { VideoQualityTier } from "@/lib/video-quality";
 
+export type PlaybackQualityTier = Extract<
+  VideoQualityTier,
+  "360p" | "480p" | "720p" | "1080p"
+>;
+
 export async function warmPlaybackQualityTiers(
-  qualities: readonly VideoQualityTier[],
-  resolveQuality: (quality: VideoQualityTier) => Promise<unknown>,
+  qualities: readonly PlaybackQualityTier[],
+  resolveQuality: (quality: PlaybackQualityTier) => Promise<unknown>,
   shouldContinue: () => boolean = () => true,
 ) {
   for (const quality of qualities) {
