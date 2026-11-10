@@ -1,0 +1,94 @@
+import { supabase } from "@/integrations/supabase/client";
+import { mediaApiUrl } from "@/lib/media-api-url";
+
+export const LONG_VIDEO_CAPTION_LANGUAGES = [
+  { id: "auto", label: "Original (auto-detect)" },
+  { id: "en", label: "English" },
+  { id: "es", label: "Spanish" },
+  { id: "fr", label: "French" },
+  { id: "hi", label: "Hindi" },
+  { id: "pt", label: "Portuguese" },
+  { id: "de", label: "German" },
+  { id: "it", label: "Italian" },
+  { id: "ar", label: "Arabic" },
+] as const;
+
+export type LongVideoCaptionLanguage =
+  (typeof LONG_VIDEO_CAPTION_LANGUAGES)[number]["id"];
+
+export type LongVideoCaptionCue = {
+  start: number;
+  end: number;
+  text: string;
+};
+
+export type LongVideoCaptionDocument = {
+  version: 1;
+  language: LongVideoCaptionLanguage;
+  sourceLanguage: "auto";
+  cues: LongVideoCaptionCue[];
+  vtt: string;
+};
+
+export function isLongVideoCaptionDocument(
+  value: unknown,
+): value is LongVideoCaptionDocument {
+  if (!value || typeof value !== "object") return false;
+  const row = value as Record<string, unknown>;
+  return (
+    row.version === 1 &&
+    LONG_VIDEO_CAPTION_LANGUAGES.some((language) => language.id === row.language) &&
+    row.sourceLanguage === "auto" &&
+    typeof row.vtt === "string" &&
+    row.vtt.startsWith("WEBVTT\n") &&
+    Array.isArray(row.cues) &&
+    row.cues.every(
+      (cue) =>
+        !!cue &&
+        typeof cue === "object" &&
+        Number.isFinite((cue as LongVideoCaptionCue).start) &&
+        Number.isFinite((cue as LongVideoCaptionCue).end) &&
+        typeof (cue as LongVideoCaptionCue).text === "string",
+    )
+  );
+}
+
+export function longVideoCaptionLanguageLabel(language: LongVideoCaptionLanguage) {
+  return LONG_VIDEO_CAPTION_LANGUAGES.find((option) => option.id === language)?.label ?? "Captions";
+}
+
+export async function fetchLongVideoCaptions(
+  postId: string,
+  language: LongVideoCaptionLanguage,
+  signal?: AbortSignal,
+): Promise<LongVideoCaptionDocument> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  const accessToken = data.session?.access_token;
+  if (!accessToken) throw new Error("Sign in to generate captions for this video.");
+
+  const response = await fetch(mediaApiUrl("/api/media/captions"), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ postId, language }),
+    signal: signal ?? AbortSignal.timeout(20 * 60 * 1000),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message =
+      payload &&
+      typeof payload === "object" &&
+      "error" in payload &&
+      typeof payload.error === "string"
+        ? payload.error
+        : "Captions could not be generated for this video.";
+    throw new Error(message);
+  }
+  if (!isLongVideoCaptionDocument(payload)) {
+    throw new Error("The caption service returned invalid timed subtitles.");
+  }
+  return payload;
+}

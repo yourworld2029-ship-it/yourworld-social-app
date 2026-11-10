@@ -29,6 +29,19 @@ import { resolveMediaUrl } from "@/lib/social-data";
 import { VideoPlayerErrorBoundary } from "@/components/yw/VideoPlayerErrorBoundary";
 import { VIDEO_POSTER_FALLBACK } from "@/components/yw/LazyVideoThumbnail";
 import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
+import {
+  fetchLongVideoCaptions,
+  LONG_VIDEO_CAPTION_LANGUAGES,
+  longVideoCaptionLanguageLabel,
+  type LongVideoCaptionLanguage,
+} from "@/lib/long-video-captions";
+import {
   cacheVideoPoster,
   getResolvedVideoCover,
 } from "@/lib/video-prefetch";
@@ -86,6 +99,19 @@ const QUALITY_OPTIONS = [
 
 export type QualityId = (typeof QUALITY_OPTIONS)[number]["id"];
 export type QualityUrls = Partial<Record<VideoQualityTier, string>>;
+
+type ActiveCaptionTrack = {
+  videoId: string;
+  language: LongVideoCaptionLanguage;
+  url: string;
+};
+
+function readSavedCaptionLanguage(): LongVideoCaptionLanguage | null {
+  if (typeof window === "undefined") return null;
+  const saved = window.localStorage.getItem("yw:long-video-captions-language");
+  if (!saved || saved === "off") return null;
+  return LONG_VIDEO_CAPTION_LANGUAGES.find((language) => language.id === saved)?.id ?? null;
+}
 
 function qualityLabel(quality: QualityId, activeHeight?: number | null) {
   if (quality === "auto") {
@@ -455,6 +481,14 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   const isAndroidApp =
     Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
   const [settingsMenu, setSettingsMenu] = useState<"closed" | "root" | "speed" | "quality">("closed");
+  const [captionLanguage, setCaptionLanguage] =
+    useState<LongVideoCaptionLanguage | null>(readSavedCaptionLanguage);
+  const [captionTrack, setCaptionTrack] = useState<ActiveCaptionTrack | null>(null);
+  const captionTrackUrlRef = useRef<string | null>(null);
+  const [captionSheetOpen, setCaptionSheetOpen] = useState(false);
+  const [captionLoadingVideoId, setCaptionLoadingVideoId] = useState<string | null>(null);
+  const [captionLoadNonce, setCaptionLoadNonce] = useState(0);
+  const [visibleCaptionText, setVisibleCaptionText] = useState("");
   const [settingsMenuPlacement, setSettingsMenuPlacement] =
     useState<PlayerMenuPlacement | null>(null);
   const [longVideoPlayerMenuActions, setLongVideoPlayerMenuActionsState] =
@@ -884,6 +918,116 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
 
   const detailVideoId = getDetailVideoId(location.pathname);
   const isLongVideoWatchRoute = detailVideoId !== null;
+  const openCaptionSelection = useCallback(() => {
+    setSettingsMenu("closed");
+    setControlsVisible(true);
+    setCaptionSheetOpen(true);
+  }, []);
+  const selectCaptionLanguage = useCallback(
+    (language: LongVideoCaptionLanguage | null) => {
+      setCaptionLanguage(language);
+      setCaptionSheetOpen(false);
+      setCaptionLoadNonce((nonce) => nonce + 1);
+      try {
+        window.localStorage.setItem(
+          "yw:long-video-captions-language",
+          language ?? "off",
+        );
+      } catch {
+        // Caption selection still applies for this session if storage is unavailable.
+      }
+    },
+    [],
+  );
+  useEffect(() => {
+    const videoId = activeVideo?.id;
+    const language = captionLanguage;
+    const previousUrl = captionTrackUrlRef.current;
+    if (previousUrl) URL.revokeObjectURL(previousUrl);
+    captionTrackUrlRef.current = null;
+    setCaptionTrack(null);
+    setVisibleCaptionText("");
+
+    if (!isLongVideoWatchRoute || !videoId || !language) {
+      setCaptionLoadingVideoId(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    setCaptionLoadingVideoId(videoId);
+    void fetchLongVideoCaptions(videoId, language, controller.signal)
+      .then((document) => {
+        if (
+          controller.signal.aborted ||
+          activeVideoRef.current?.id !== videoId
+        ) {
+          return;
+        }
+        const url = URL.createObjectURL(
+          new Blob([document.vtt], { type: "text/vtt;charset=utf-8" }),
+        );
+        captionTrackUrlRef.current = url;
+        setCaptionTrack({ videoId, language, url });
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Captions could not be generated for this video.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setCaptionLoadingVideoId(null);
+      });
+
+    return () => {
+      controller.abort();
+      const currentUrl = captionTrackUrlRef.current;
+      if (currentUrl) URL.revokeObjectURL(currentUrl);
+      captionTrackUrlRef.current = null;
+    };
+  }, [
+    activeVideo?.id,
+    captionLanguage,
+    captionLoadNonce,
+    isLongVideoWatchRoute,
+  ]);
+  useEffect(() => {
+    const video = videoRef.current;
+    const trackElement = video?.querySelector<HTMLTrackElement>(
+      "track[data-long-video-captions]",
+    );
+    if (!trackElement) {
+      setVisibleCaptionText("");
+      return;
+    }
+
+    const textTrack = trackElement.track;
+    const updateActiveCue = () => {
+      const activeCues = textTrack.activeCues;
+      const text = activeCues
+        ? Array.from(activeCues)
+            .map((cue) => (cue as VTTCue).text)
+            .filter(Boolean)
+            .join("\n")
+        : "";
+      setVisibleCaptionText(text);
+    };
+    const handleTrackLoad = () => {
+      textTrack.mode = "hidden";
+      updateActiveCue();
+    };
+    textTrack.mode = "hidden";
+    textTrack.addEventListener("cuechange", updateActiveCue);
+    trackElement.addEventListener("load", handleTrackLoad);
+    updateActiveCue();
+    return () => {
+      textTrack.removeEventListener("cuechange", updateActiveCue);
+      trackElement.removeEventListener("load", handleTrackLoad);
+      textTrack.mode = "disabled";
+    };
+  }, [activeVideo?.id, captionTrack?.url]);
   useEffect(() => {
     if (!isAndroidApp || !isLongVideoWatchRoute) return;
 
@@ -2860,7 +3004,34 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                     : "manipulation"
                   : undefined,
               }}
-            />
+            >
+              {isLongVideoWatchRoute &&
+              captionTrack?.videoId === activeVideo.id ? (
+                <track
+                  key={`${captionTrack.videoId}:${captionTrack.language}`}
+                  data-long-video-captions="true"
+                  kind="captions"
+                  src={captionTrack.url}
+                  srcLang={captionTrack.language === "auto" ? "und" : captionTrack.language}
+                  label={longVideoCaptionLanguageLabel(captionTrack.language)}
+                  onLoad={(event) => {
+                    event.currentTarget.track.mode = "hidden";
+                  }}
+                />
+              ) : null}
+            </video>
+            {isLongVideoWatchRoute &&
+            captionTrack?.videoId === activeVideo.id &&
+            visibleCaptionText ? (
+              <div
+                aria-live="polite"
+                aria-atomic="true"
+                className="pointer-events-none absolute inset-x-4 bottom-20 z-[40] mx-auto max-w-[min(90%,44rem)] whitespace-pre-line rounded-lg bg-black/80 px-3 py-2 text-center text-sm font-semibold leading-snug text-white shadow-xl sm:text-base"
+                data-testid="long-video-caption-cue"
+              >
+                {visibleCaptionText}
+              </div>
+            ) : null}
 
             {showDetailChrome &&
             isFullscreen &&
@@ -3225,6 +3396,36 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
 
             {showDetailChrome && !screenLocked ? (
               <>
+                {isLongVideoWatchRoute ? (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      openCaptionSelection();
+                      markControlsActivity();
+                    }}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    className={`absolute right-11 top-[max(env(safe-area-inset-top,0px),44px)] z-[110] inline-flex h-7 min-w-9 items-center justify-center gap-1 rounded-full border px-2 text-[10px] font-extrabold tracking-wide text-white transition-opacity duration-200 ${
+                      captionLanguage
+                        ? "border-violet-300/70 bg-violet-600/80"
+                        : "border-white/25 bg-black/60"
+                    } ${
+                      controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"
+                    }`}
+                    aria-label="Choose captions and subtitle language"
+                    aria-pressed={captionLanguage !== null}
+                    data-testid="long-video-caption-button"
+                  >
+                    {captionLoadingVideoId === activeVideo.id ? (
+                      <span
+                        aria-hidden="true"
+                        className="h-3 w-3 animate-spin rounded-full border border-white/35 border-t-white"
+                      />
+                    ) : null}
+                    CC
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   ref={settingsMenuButtonRef}
@@ -3307,6 +3508,29 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                             {qualityLabel(quality, quality === "auto" ? activeHlsHeight : null)}
                           </span>
                         </button>
+                        {isLongVideoWatchRoute ? (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={openCaptionSelection}
+                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                            data-testid="video-tools-captions"
+                          >
+                            <span className="flex items-center gap-2">
+                              <span className="rounded border border-white/50 px-1 py-0.5 text-[9px] font-extrabold">
+                                CC
+                              </span>
+                              Captions
+                            </span>
+                            <span className="max-w-[92px] truncate text-[11px] text-white/60">
+                              {captionLoadingVideoId === activeVideo.id
+                                ? "Generating…"
+                                : captionLanguage
+                                  ? longVideoCaptionLanguageLabel(captionLanguage)
+                                  : "Off"}
+                            </span>
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           role="menuitem"
@@ -3492,6 +3716,59 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
           </div>
         ) : null}
         </div>
+        <Sheet
+          open={captionSheetOpen && isLongVideoWatchRoute}
+          onOpenChange={setCaptionSheetOpen}
+        >
+          <SheetContent
+            side="bottom"
+            className="z-[130] mx-auto max-h-[78dvh] max-w-2xl overflow-y-auto rounded-t-3xl border-white/10 bg-zinc-950 px-4 pb-[max(env(safe-area-inset-bottom),1rem)] text-white"
+            overlayClassName="z-[125] bg-black/75"
+          >
+            <SheetHeader className="pr-9 text-left">
+              <SheetTitle className="text-left text-white">Captions &amp; subtitles</SheetTitle>
+              <SheetDescription className="text-left text-zinc-400">
+                Choose the spoken language or an auto-translated subtitle track.
+                Captions are generated the first time and saved for this video.
+              </SheetDescription>
+            </SheetHeader>
+            <div className="mt-3 space-y-1" role="radiogroup" aria-label="Caption language">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={captionLanguage === null}
+                onClick={() => selectCaptionLanguage(null)}
+                className="flex min-h-12 w-full items-center justify-between rounded-xl px-3 text-left text-sm transition hover:bg-white/[0.08]"
+                data-testid="long-video-captions-off"
+              >
+                <span>Off</span>
+                {captionLanguage === null ? <Check className="h-4 w-4 text-violet-300" /> : null}
+              </button>
+              {LONG_VIDEO_CAPTION_LANGUAGES.map((language) => (
+                <button
+                  key={language.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={captionLanguage === language.id}
+                  onClick={() => selectCaptionLanguage(language.id)}
+                  className="flex min-h-12 w-full items-center justify-between rounded-xl px-3 text-left text-sm transition hover:bg-white/[0.08]"
+                  data-testid={`long-video-captions-${language.id}`}
+                >
+                  <span>{language.label}</span>
+                  <span className="flex items-center gap-2">
+                    {captionLoadingVideoId === activeVideo?.id &&
+                    captionLanguage === language.id ? (
+                      <span className="text-xs text-zinc-400">Generating…</span>
+                    ) : null}
+                    {captionLanguage === language.id ? (
+                      <Check className="h-4 w-4 text-violet-300" />
+                    ) : null}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </SheetContent>
+        </Sheet>
       </VideoPlaybackProgressContext.Provider>
     </VideoPlaybackContext.Provider>
   );

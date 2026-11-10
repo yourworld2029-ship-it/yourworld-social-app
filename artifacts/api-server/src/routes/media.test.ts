@@ -135,6 +135,53 @@ function createSourceFixture(filePath: string) {
   });
 }
 
+test("long-video captions require a valid session", async (t) => {
+  setTestEnvironment(t);
+  const baseUrl = await startServer(t);
+  const response = await nativeFetch(`${baseUrl}/api/media/captions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      postId: "0e4f8a5b-7d6c-4a2c-9e10-7a9c5f3d2b1a",
+      language: "en",
+    }),
+  });
+
+  assert.equal(response.status, 401);
+});
+
+test("caption generation rejects Reel rows before accessing media or AI", async (t) => {
+  setTestEnvironment(t);
+  const postId = "0e4f8a5b-7d6c-4a2c-9e10-7a9c5f3d2b1a";
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: Parameters<typeof fetch>[0]) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/auth/v1/user") {
+        return jsonResponse({ id: "user-1" });
+      }
+      if (url.pathname === "/rest/v1/posts") {
+        return jsonResponse([{ id: postId, user_id: "user-1", kind: "reel" }]);
+      }
+      return jsonResponse({ error: `Unexpected mocked request: ${url.pathname}` }, 500);
+    },
+  );
+  const baseUrl = await startServer(t);
+  const response = await nativeFetch(`${baseUrl}/api/media/captions`, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer test-user-access-token",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ postId, language: "en" }),
+  });
+
+  assert.equal(response.status, 404);
+  const payload = (await response.json()) as { error?: unknown };
+  assert.match(String(payload.error), /long-form videos/);
+});
+
 test("Cloudflare TUS creation exposes protocol headers to native WebViews", async (t) => {
   setTestEnvironment(t);
   t.mock.method(
