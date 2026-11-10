@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { fitImageToScreen, imageHeaderDimensions } from "./screen-image-sizing";
 import {
   canCachePublicScreenImage,
+  readPersistentScreenImage,
   screenImageBlobCache,
+  writePersistentScreenImage,
 } from "./screen-image-cache";
 
 // A single decoder job bounds peak memory while a new feed window appears.
@@ -61,7 +63,7 @@ async function resizeImageBlob(blob: Blob, signal: AbortSignal): Promise<Blob> {
   }
 }
 
-/** Only retain a screen-sized image for cards in/near the viewport. No persistent cache. */
+/** Only fetch public images for cards in/near the viewport; cached copies are size-bounded. */
 export function useScreenImage(source: string | null | undefined, eager = false) {
   const ref = useRef<HTMLElement | null>(null);
   const [visible, setVisible] = useState(eager);
@@ -83,32 +85,61 @@ export function useScreenImage(source: string | null | undefined, eager = false)
   useEffect(() => {
     if (!source || !visible || source.startsWith("data:image/svg")) return;
     const controller = new AbortController();
-    let objectUrl: string | null = null;
+    const objectUrls = new Set<string>();
+    let hasCachedBlob = false;
+    const publishBlob = (blob: Blob) => {
+      const objectUrl = URL.createObjectURL(blob);
+      objectUrls.add(objectUrl);
+      setResult({ key: source, url: objectUrl, error: false, signal: controller.signal });
+    };
     const cacheable = canCachePublicScreenImage(source);
     void (async () => {
-      const cachedBlob = cacheable ? screenImageBlobCache.get(source) : null;
-      const blob = cachedBlob ?? await (async () => {
-        // Fetch concurrently, then serialize just the heavyweight decode/encode
-        // stage so scrolling cannot fan out full-resolution bitmap allocations.
-        const original = await fetchImage(source, controller.signal);
+      const memoryBlob = cacheable ? screenImageBlobCache.get(source) : null;
+      const diskBlob = !memoryBlob && cacheable
+        ? await readPersistentScreenImage(source)
+        : null;
+      const cachedBlob = memoryBlob ?? diskBlob;
+      if (cachedBlob) {
+        hasCachedBlob = true;
+        screenImageBlobCache.set(source, cachedBlob);
+        if (controller.signal.aborted) return;
+        publishBlob(cachedBlob);
+        // Public thumbnails use immutable object paths: reuse the persistent
+        // copy rather than spending weak-network bandwidth fetching it again.
+        return;
+      } else if (typeof navigator !== "undefined" && !navigator.onLine) {
+        throw new Error("Thumbnail is not cached for offline viewing.");
+      }
+
+      const networkController = new AbortController();
+      const onAbort = () => networkController.abort();
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+      const timeout = window.setTimeout(() => networkController.abort(), 4_000);
+      try {
+        // Decode stays serialized to keep bitmap memory bounded on low-RAM phones.
+        const original = await fetchImage(source, networkController.signal);
         const resized = await serializeDecode(() =>
-          resizeImageBlob(original, controller.signal),
+          resizeImageBlob(original, networkController.signal),
         );
-        if (cacheable) screenImageBlobCache.set(source, resized);
-        return resized;
-      })();
-      if (controller.signal.aborted) return;
-      objectUrl = URL.createObjectURL(blob);
-      setResult({ key: source, url: objectUrl, error: false, signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (cacheable) {
+          screenImageBlobCache.set(source, resized);
+          void writePersistentScreenImage(source, resized);
+        }
+        publishBlob(resized);
+      } finally {
+        window.clearTimeout(timeout);
+        controller.signal.removeEventListener("abort", onAbort);
+      }
     })().catch((error: unknown) => {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && !hasCachedBlob) {
         console.warn("[Thumbnail] Unable to prepare screen-sized image", error);
         setResult({ key: source, url: null, error: true, signal: controller.signal });
       }
     });
     return () => {
       controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      objectUrls.forEach((objectUrl) => URL.revokeObjectURL(objectUrl));
     };
   }, [source, visible]);
   const current = visible && result && result.key === source && !result.signal.aborted ? result : null;

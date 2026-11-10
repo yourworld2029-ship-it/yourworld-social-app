@@ -21,6 +21,12 @@ Android Gradle builds for this Capacitor project require Java 21. The workspace'
 
 **How to apply:** Before `assembleDebug`, provision Android platform 36 plus build-tools, set `JAVA_HOME` to JDK 21, and prepend its `bin` directory to `PATH` so an earlier JDK 17 cannot be selected.
 
+Nix store JDK paths are long, and manually copying a remembered store hash can point `JAVA_HOME` at a nonexistent directory.
+
+**Why:** A Debug build failed before Gradle started because one character in a copied JDK 21 path was wrong.
+
+**How to apply:** Resolve the installed JDK 21 directory from `/nix/store` at build time, then verify both `bin/java` and `bin/javac` before exporting `JAVA_HOME`.
+
 Capacitor 8's `BridgeActivity` exposes `onPause()` and `onStop()` as public lifecycle methods, so overrides in `MainActivity` must also be public.
 
 **Why:** Java compilation rejects protected overrides as weaker access than the Capacitor superclass methods.

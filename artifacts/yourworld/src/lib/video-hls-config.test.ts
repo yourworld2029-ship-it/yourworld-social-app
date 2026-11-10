@@ -13,10 +13,10 @@ import {
   selectHlsLevelIndex,
 } from "./video-hls-config";
 
-test("HLS quality caps fall to 240p below 500 kbps and 360p below 1 Mbps", () => {
+test("HLS quality caps fall to 240p below 650 kbps and 360p below 1 Mbps", () => {
   assert.equal(getHlsNetworkHeightCap(999_999), 360);
-  assert.equal(getHlsNetworkHeightCap(500_000), 360);
-  assert.equal(getHlsNetworkHeightCap(499_999), 240);
+  assert.equal(getHlsNetworkHeightCap(650_000), 360);
+  assert.equal(getHlsNetworkHeightCap(500_000), 240);
   assert.equal(getHlsNetworkHeightCap(450_000), 240);
 });
 
@@ -52,7 +52,7 @@ test("HLS starts conservatively on 4G until fragment bandwidth is verified", () 
 
   try {
     const config = createVideoHlsConfig();
-    assert.equal(config.abrEwmaDefaultEstimate, 1_500_000);
+    assert.equal(config.abrEwmaDefaultEstimate, 600_000);
     assert.equal(config.manifestLoadingTimeOut, HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS);
     assert.equal(config.levelLoadingMaxRetry, 2);
     assert.equal(config.fragLoadingMaxRetry, 2);
@@ -80,10 +80,10 @@ test("HLS starts conservatively on 4G until fragment bandwidth is verified", () 
       off: (event: string) => handlers.delete(event),
     } as unknown as Hls;
     bindHlsNetworkAwareLevelCap(fakeHls);
-    assert.equal(fakeHls.autoLevelCapping, 3, "unknown 4G starts at the 360p rung");
+    assert.equal(fakeHls.autoLevelCapping, 4, "unverified 4G starts at the 240p rung");
 
     handlers.get(Hls.Events.FRAG_LOADED)?.();
-    assert.equal(fakeHls.autoLevelCapping, 3, "one fast fragment is not enough to upscale");
+    assert.equal(fakeHls.autoLevelCapping, 4, "one fast fragment is not enough to upscale");
     handlers.get(Hls.Events.FRAG_LOADED)?.();
     assert.equal(
       fakeHls.autoLevelCapping,
@@ -99,11 +99,13 @@ test("HLS starts conservatively on 4G until fragment bandwidth is verified", () 
   }
 });
 
-test("fatal HLS network retries are bounded with a short backoff", () => {
-  assert.deepEqual(HLS_FATAL_NETWORK_RETRY_DELAYS_MS, [750, 1_500]);
+test("fatal HLS network retries use bounded increasing backoff", () => {
+  assert.deepEqual(HLS_FATAL_NETWORK_RETRY_DELAYS_MS, [750, 1_500, 3_000, 6_000]);
   assert.equal(getHlsFatalNetworkRetryDelayMs(0), 750);
   assert.equal(getHlsFatalNetworkRetryDelayMs(1), 1_500);
-  assert.equal(getHlsFatalNetworkRetryDelayMs(2), null);
+  assert.equal(getHlsFatalNetworkRetryDelayMs(2), 3_000);
+  assert.equal(getHlsFatalNetworkRetryDelayMs(3), 6_000);
+  assert.equal(getHlsFatalNetworkRetryDelayMs(4), null);
   assert.equal(getHlsFatalNetworkRetryDelayMs(-1), null);
 });
 

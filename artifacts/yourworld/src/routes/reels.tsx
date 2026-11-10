@@ -929,8 +929,19 @@ export function ReelMedia({
     video.load();
 
     const retryNetworkPlayback = () => {
+      if (networkRetryTimer !== null) return true;
       const delay = getHlsFatalNetworkRetryDelayMs(networkRetries);
-      if (delay === null || !hls) return false;
+      if (!hls) return false;
+      if (delay === null) {
+        // Keep a Reel recoverable during a long signal dip instead of
+        // permanently replacing its player with a poster.
+        networkRetryTimer = window.setTimeout(() => {
+          networkRetryTimer = null;
+          if (!alive || !hls || (typeof navigator !== "undefined" && !navigator.onLine)) return;
+          hls.startLoad(Math.max(0, Number.isFinite(video.currentTime) ? video.currentTime : 0));
+        }, 6_000);
+        return true;
+      }
       networkRetries += 1;
       networkRetryTimer = window.setTimeout(() => {
         networkRetryTimer = null;
@@ -948,6 +959,11 @@ export function ReelMedia({
       if (!alive) return;
       setAsImage(true);
       setMediaFailed(true);
+    };
+    const handleOffline = () => {
+      if (networkRetryTimer !== null) window.clearTimeout(networkRetryTimer);
+      networkRetryTimer = null;
+      hls?.stopLoad();
     };
     const startPlayback = async () => {
       const playbackUrl = await resolveAuthorizedPlaybackUrl(postId, src);
@@ -970,6 +986,10 @@ export function ReelMedia({
         });
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal || !alive || !hls) return;
+          if (typeof navigator !== "undefined" && !navigator.onLine) {
+            hls.stopLoad();
+            return;
+          }
           const responseCode = data.response?.code ?? 0;
           const transientNetworkError =
             isHlsRequestTimeout(data.details) ||
@@ -978,7 +998,6 @@ export function ReelMedia({
           if (transientNetworkError) {
             if (retryNetworkPlayback()) return;
             hls.stopLoad();
-            handleError();
             return;
           }
           if (!retriedAuthorization) {
@@ -1003,9 +1022,28 @@ export function ReelMedia({
       }
     };
 
-    void startPlayback().catch(failToPoster);
+    const handleOnline = () => {
+      networkRetries = 0;
+      if (networkRetryTimer !== null) window.clearTimeout(networkRetryTimer);
+      networkRetryTimer = null;
+      if (hls) {
+        hls.startLoad(Math.max(0, Number.isFinite(video.currentTime) ? video.currentTime : 0));
+        if (active && !pausedRef.current) void video.play().catch(() => undefined);
+        return;
+      }
+      void startPlayback().catch(() => {
+        if (typeof navigator === "undefined" || navigator.onLine) failToPoster();
+      });
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    void startPlayback().catch(() => {
+      if (typeof navigator === "undefined" || navigator.onLine) failToPoster();
+    });
     return () => {
       alive = false;
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
       if (networkRetryTimer !== null) window.clearTimeout(networkRetryTimer);
       if (hlsRef.current === hls) hlsRef.current = null;
       hls?.destroy();

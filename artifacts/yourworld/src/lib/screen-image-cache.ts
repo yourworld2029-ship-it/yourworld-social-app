@@ -1,7 +1,15 @@
+import { createStore, del, entries, get, set } from "idb-keyval";
+
 type ImageCacheEntry = {
   blob: Blob;
   bytes: number;
 };
+
+const PERSISTENT_IMAGE_STORE =
+  typeof window === "undefined" ? null : createStore("yw-offline-media", "images");
+const PERSISTENT_IMAGE_PREFIX = "image:";
+const PERSISTENT_IMAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const PERSISTENT_IMAGE_MAX_ENTRIES = 48;
 
 /** Small RAM-only LRU. Persistent image caching remains governed by HTTP headers. */
 export class ScreenImageBlobLru {
@@ -70,6 +78,74 @@ export function canCachePublicScreenImage(source: string): boolean {
     return isCloudflareStream && /\/thumbnails\//i.test(url.pathname);
   } catch {
     return false;
+  }
+}
+
+export async function readPersistentScreenImage(source: string): Promise<Blob | null> {
+  if (!PERSISTENT_IMAGE_STORE || !canCachePublicScreenImage(source)) return null;
+  try {
+    const entry = await get<{ blob: Blob; savedAt: number }>(
+      `${PERSISTENT_IMAGE_PREFIX}${source}`,
+      PERSISTENT_IMAGE_STORE,
+    );
+    if (
+      !entry ||
+      !(entry.blob instanceof Blob) ||
+      !Number.isFinite(entry.savedAt) ||
+      Date.now() - entry.savedAt > PERSISTENT_IMAGE_TTL_MS
+    ) {
+      if (entry) await del(`${PERSISTENT_IMAGE_PREFIX}${source}`, PERSISTENT_IMAGE_STORE);
+      return null;
+    }
+    return entry.blob;
+  } catch {
+    return null;
+  }
+}
+
+export async function writePersistentScreenImage(source: string, blob: Blob) {
+  if (
+    !PERSISTENT_IMAGE_STORE ||
+    !canCachePublicScreenImage(source) ||
+    blob.size <= 0 ||
+    blob.size > 512 * 1024
+  ) {
+    return;
+  }
+  try {
+    await set(
+      `${PERSISTENT_IMAGE_PREFIX}${source}`,
+      { blob, savedAt: Date.now() },
+      PERSISTENT_IMAGE_STORE,
+    );
+    const cachedEntries = await entries(PERSISTENT_IMAGE_STORE);
+    const images = cachedEntries
+      .filter(([key]) => typeof key === "string" && key.startsWith(PERSISTENT_IMAGE_PREFIX))
+      .map(([key, entry]) => ({
+        key: key as string,
+        savedAt:
+          entry && typeof entry === "object" && "savedAt" in entry
+            ? Number((entry as { savedAt: unknown }).savedAt)
+            : 0,
+        size:
+          entry && typeof entry === "object" && "blob" in entry &&
+          (entry as { blob?: unknown }).blob instanceof Blob
+            ? ((entry as { blob: Blob }).blob).size
+            : 0,
+      }))
+      .sort((left, right) => right.savedAt - left.savedAt);
+    let retainedBytes = 0;
+    const remove: string[] = [];
+    images.forEach((image, index) => {
+      if (index >= PERSISTENT_IMAGE_MAX_ENTRIES || retainedBytes + image.size > 8 * 1024 * 1024) {
+        remove.push(image.key);
+      } else {
+        retainedBytes += image.size;
+      }
+    });
+    await Promise.all(remove.map((key) => del(key, PERSISTENT_IMAGE_STORE)));
+  } catch {
+    // Keep disk caching best-effort; full-size media downloads remain separate.
   }
 }
 

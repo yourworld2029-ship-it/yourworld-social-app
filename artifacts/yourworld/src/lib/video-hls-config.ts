@@ -17,8 +17,8 @@ export type HlsQualityLevel = {
 export const HLS_REQUEST_TIMEOUT_MS = 8_000;
 export const HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS = 12_000;
 export const HLS_STALL_RECOVERY_MS = 8_000;
-export const HLS_FATAL_NETWORK_RETRY_DELAYS_MS = [750, 1_500] as const;
-export const HLS_UNVERIFIED_HEIGHT_CAP = 360;
+export const HLS_FATAL_NETWORK_RETRY_DELAYS_MS = [750, 1_500, 3_000, 6_000] as const;
+export const HLS_UNVERIFIED_HEIGHT_CAP = 240;
 
 export function getHlsFatalNetworkRetryDelayMs(retriesUsed: number) {
   if (!Number.isInteger(retriesUsed) || retriesUsed < 0) return null;
@@ -82,10 +82,10 @@ export function getHlsNetworkHeightCap(measuredBandwidthBps?: number | null) {
     (typeof measuredBandwidthBps === "number" &&
       Number.isFinite(measuredBandwidthBps) &&
       measuredBandwidthBps > 0 &&
-      measuredBandwidthBps < 500_000) ||
+      measuredBandwidthBps < 650_000) ||
     effectiveType === "slow-2g" ||
     effectiveType === "2g" ||
-    (typeof downlink === "number" && downlink > 0 && downlink < 0.5)
+    (typeof downlink === "number" && downlink > 0 && downlink < 0.65)
   ) {
     return 240;
   }
@@ -147,19 +147,19 @@ export function selectHlsLevelIndex(
 function getInitialBandwidthEstimate() {
   const downlink = getNetworkConnection()?.downlink;
   if (typeof downlink === "number" && Number.isFinite(downlink) && downlink > 0) {
-    return Math.max(350_000, Math.min(1_500_000, Math.round(downlink * 1_000_000 * 0.35)));
+    return Math.max(250_000, Math.min(650_000, Math.round(downlink * 1_000_000 * 0.12)));
   }
-  const quality = getAdaptivePerformanceSnapshot().networkQuality;
-  if (quality === "weak" || quality === "offline") return 650_000;
-  // The browser's 4G/Wi-Fi label can overstate actual throughput. Start with a
-  // small rendition and let measured fragment downloads raise quality.
-  return 650_000;
+  // A carrier's 4G label and browser downlink estimate can overstate actual
+  // throughput. Start at a low rendition and let completed fragments prove
+  // when it is safe to raise quality.
+  return 350_000;
 }
 
 export function createVideoHlsConfig(startPosition = -1) {
   // Treat 4G and unmeasured Wi-Fi as weak until real fragment throughput proves
   // otherwise. This gives the first manifest/segments enough time to arrive.
-  const lowBandwidth = getHlsNetworkHeightCap() <= 720;
+  const lowBandwidth =
+    getHlsNetworkHeightCap() <= 720 || getInitialBandwidthEstimate() <= 650_000;
   const requestTimeoutMs = lowBandwidth
     ? HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS
     : HLS_REQUEST_TIMEOUT_MS;

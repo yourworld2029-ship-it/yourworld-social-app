@@ -60,6 +60,14 @@ import {
   type VideoFeedSuppressionDetail,
 } from "@/lib/video-context-actions";
 import {
+  isPublicFreeMediaRow,
+  isStablePublicStreamManifest,
+  offlineMediaPageKey,
+  readOfflineMediaPage,
+  writeOfflineMediaPage,
+} from "@/lib/offline-media-cache";
+import { canCachePublicScreenImage } from "@/lib/screen-image-cache";
+import {
   LONG_VIDEO_CREATOR_VISIBILITY_EVENT,
   type LongVideoCreatorVisibilityDetail,
 } from "@/lib/long-video-preferences";
@@ -1063,10 +1071,71 @@ export function useLongVideos() {
   const feedQuery = useInfiniteQuery({
     queryKey,
     initialPageParam: 0,
+    networkMode: "always",
     queryFn: async ({ pageParam }) => {
-      return loadLongVideoPage(pageParam, HOME_VIDEO_PAGE_SIZE, undefined, {
-        fastHomeFeed: true,
-      });
+      const { data: sessionData } = await supabase.auth.getSession();
+      const ownerId = sessionData.session?.user.id ?? null;
+      const cacheKey = ownerId
+        ? offlineMediaPageKey(ownerId, "long-video", null, pageParam)
+        : null;
+      const readCachedPage = async () => {
+        if (!cacheKey) return null;
+        const cached = await readOfflineMediaPage<LongVideoPage>(cacheKey);
+        if (!cached) return null;
+        return {
+          ...cached,
+          videos: cached.videos.filter((video) => !isPostDeleted(video.id)),
+        };
+      };
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const cached = await readCachedPage();
+        if (cached) return cached;
+      }
+
+      try {
+        const page = await loadLongVideoPage(pageParam, HOME_VIDEO_PAGE_SIZE, undefined, {
+          fastHomeFeed: true,
+        });
+        if (cacheKey && ownerId) {
+          const offlinePage: LongVideoPage = {
+            ...page,
+            videos: page.videos
+              .filter((video) =>
+                !video.audienceRestricted &&
+                video.access === "public" &&
+                isPublicFreeMediaRow(video as unknown as Record<string, unknown>),
+              )
+              .map((video) => {
+                const publicStream = isStablePublicStreamManifest(video.mediaUrl);
+                return {
+                  ...video,
+                  mediaUrl: publicStream ? video.mediaUrl : "",
+                  cloudflareStreamId: publicStream ? video.cloudflareStreamId : null,
+                  thumbnailUrl:
+                    video.thumbnailUrl && canCachePublicScreenImage(video.thumbnailUrl)
+                      ? video.thumbnailUrl
+                      : publicStream
+                        ? cloudflareStreamPosterUrl(video.mediaUrl)
+                        : null,
+                  author: {
+                    ...video.author,
+                    avatarUrl:
+                      video.author.avatarUrl && canCachePublicScreenImage(video.author.avatarUrl)
+                        ? video.author.avatarUrl
+                        : null,
+                  },
+                  likedByMe: false,
+                };
+              }),
+          };
+          await writeOfflineMediaPage(cacheKey, offlinePage);
+        }
+        return page;
+      } catch (error) {
+        const cached = await readCachedPage();
+        if (cached) return cached;
+        throw error;
+      }
     },
     getNextPageParam: (lastPage) => lastPage.nextOffset ?? undefined,
     // The Supabase read transport already retries transient GET failures.

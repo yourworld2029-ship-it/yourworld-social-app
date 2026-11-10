@@ -67,6 +67,15 @@ import {
 } from "@/lib/reel-editor";
 import { getReelVideoSizeError } from "@/lib/video-upload-limits";
 import { isReelRow } from "@/lib/long-video-utils";
+import {
+  isPublicFreeMediaRow,
+  isStablePublicStreamManifest,
+  offlineMediaPageKey,
+  readOfflineMediaPage,
+  writeOfflineMediaPage,
+} from "@/lib/offline-media-cache";
+import { canCachePublicScreenImage } from "@/lib/screen-image-cache";
+import { cloudflareStreamPosterUrl } from "@/lib/cloudflare-stream-media";
 import { sourceQualityTierFromDimensions } from "@/lib/video-quality";
 import {
   AFTER_VIEW_DELAY_MS,
@@ -97,6 +106,18 @@ const liveCommentLikesTable = (client: typeof supabase) =>
   (client as unknown as {
     from: (name: "comment_likes") => ReturnType<typeof supabase.from>;
   }).from("comment_likes");
+
+function canPollReelsOnCurrentNetwork() {
+  if (typeof navigator === "undefined") return true;
+  if (!navigator.onLine) return false;
+  const connection = (navigator as Navigator & {
+    connection?: { downlink?: number; effectiveType?: string; saveData?: boolean };
+  }).connection;
+  const type = connection?.effectiveType?.toLowerCase();
+  return !connection?.saveData &&
+    !["slow-2g", "2g", "3g"].includes(type ?? "") &&
+    !(typeof connection?.downlink === "number" && connection.downlink > 0 && connection.downlink < 1);
+}
 
 async function requestChatMessagePush(messageId: string) {
   const { data, error } = await supabase.auth.getSession();
@@ -340,6 +361,7 @@ export async function loadSocialPosts(
   page = 0,
   pageSize = SOCIAL_PAGE_SIZE,
   onlyIds?: string[],
+  options: { throwOnPostsError?: boolean } = {},
 ): Promise<SocialPage> {
   const { data: sessionData } = await client.auth.getSession();
   const uid = sessionData.session?.user.id ?? null;
@@ -389,6 +411,7 @@ export async function loadSocialPosts(
 
   if (error || !posts?.length) {
     if (error) console.error(`Unable to load ${kind} feed`, error);
+    if (error && options.throwOnPostsError) throw error;
     return { posts: [], currentUserId: uid, hasMore: false };
   }
 
@@ -498,6 +521,41 @@ async function filterSuppressedVideoPosts(
   return posts.filter(
     (post) => !hiddenPostIds.has(post.id) && !mutedCreatorIds.has(post.user_id),
   );
+}
+
+function publicOfflineSocialPage(page: SocialPage): SocialPage {
+  return {
+    ...page,
+    posts: page.posts
+      .filter((post) => isPublicFreeMediaRow(post as unknown as Record<string, unknown>))
+      .map((post) => {
+        const publicStream = isStablePublicStreamManifest(post.media_url);
+        const streamId = publicStream
+          ? post.cloudflare_stream_id ?? post.cloudflare_stream_uid ?? null
+          : null;
+        const publicThumbnail = post.thumbnail_url && canCachePublicScreenImage(post.thumbnail_url)
+          ? post.thumbnail_url
+          : publicStream
+            ? cloudflareStreamPosterUrl(post.media_url)
+            : null;
+        return {
+          ...post,
+          media_url: publicStream ? post.media_url : "",
+          video_url: null,
+          cloudflare_stream_id: streamId,
+          cloudflare_stream_uid: streamId,
+          thumbnail_url: publicThumbnail,
+          authorAvatarUrl:
+            post.authorAvatarUrl && canCachePublicScreenImage(post.authorAvatarUrl)
+              ? post.authorAvatarUrl
+              : null,
+          location: null,
+          mentions: null,
+          tagged_user_ids: null,
+          likedByMe: false,
+        };
+      }),
+  };
 }
 
 /** Loads one post/reel for the dedicated media viewer without inventing a
@@ -659,24 +717,58 @@ export function useSocialPosts(
   const feedQuery = useInfiniteQuery({
     queryKey,
     initialPageParam: 0,
-    refetchInterval: kind === "reel" ? 15_000 : false,
+    networkMode: "always",
+    retry: false,
+    refetchInterval:
+      kind === "reel"
+        ? () => (canPollReelsOnCurrentNetwork() ? 15_000 : false)
+        : false,
     refetchIntervalInBackground: false,
     queryFn: async ({ pageParam }) => {
-      const page = await loadSocialPosts(
-        kind,
-        supabase,
-        userId,
-        pageParam,
-        SOCIAL_PAGE_SIZE,
-      );
-      const visiblePosts = await filterSuppressedVideoPosts(
-        page.posts.filter((post) => !isPostDeleted(post.id)),
-        page.currentUserId,
-      );
-      return {
-        ...page,
-        posts: visiblePosts,
+      const { data: sessionData } = await supabase.auth.getSession();
+      const ownerId = sessionData.session?.user.id ?? null;
+      const useOfflineCache = !!ownerId && (kind === "reel" || kind === "creator-media");
+      const cacheKey = useOfflineCache
+        ? offlineMediaPageKey(ownerId, kind, userId ?? null, pageParam)
+        : null;
+      const readCachedPage = async () => {
+        if (!cacheKey) return null;
+        const cached = await readOfflineMediaPage<SocialPage>(cacheKey);
+        if (!cached) return null;
+        return {
+          ...cached,
+          posts: cached.posts.filter((post) => !isPostDeleted(post.id)),
+        };
       };
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        const cached = await readCachedPage();
+        if (cached) return cached;
+      }
+
+      try {
+        const page = await loadSocialPosts(
+          kind,
+          supabase,
+          userId,
+          pageParam,
+          SOCIAL_PAGE_SIZE,
+          undefined,
+          { throwOnPostsError: true },
+        );
+        const visiblePosts = await filterSuppressedVideoPosts(
+          page.posts.filter((post) => !isPostDeleted(post.id)),
+          page.currentUserId,
+        );
+        const result = { ...page, posts: visiblePosts };
+        if (cacheKey && ownerId) {
+          await writeOfflineMediaPage(cacheKey, publicOfflineSocialPage(result));
+        }
+        return result;
+      } catch (error) {
+        const cached = await readCachedPage();
+        if (cached) return cached;
+        throw error;
+      }
     },
     getNextPageParam: (lastPage, _allPages, lastPageParam) =>
       lastPage.hasMore ? lastPageParam + 1 : undefined,

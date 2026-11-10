@@ -553,14 +553,19 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         retry = { sourceKey, retries: 0, timer: null };
         automaticPlaybackRetryRef.current = retry;
       }
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setIsBuffering(false);
+        return true;
+      }
       if (retry.timer !== null) return true;
-      if (retry.retries >= 3) return false;
+      if (retry.retries >= 4) return false;
 
       retry.retries += 1;
       clearPendingPlaybackReady();
       setMediaError(null);
       setIsBuffering(true);
       setIsPlaying(false);
+      const retryDelay = [750, 1_500, 3_000, 6_000][retry.retries - 1];
       retry.timer = window.setTimeout(() => {
         if (automaticPlaybackRetryRef.current !== retry) return;
         retry.timer = null;
@@ -574,7 +579,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         }
         forcePlaybackReloadRef.current = true;
         setPlaybackRetryKey((key) => key + 1);
-      }, 1000);
+      }, retryDelay);
       return true;
     },
     [clearPendingPlaybackReady],
@@ -1313,6 +1318,11 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
           });
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (!data.fatal) return;
+            if (typeof navigator !== "undefined" && !navigator.onLine) {
+              hls.stopLoad();
+              setIsBuffering(false);
+              return;
+            }
             console.warn("[video-playback] fatal HLS playback error", {
               videoId: activeVideoId,
               source: safeMediaUrlForLog(activeVideoUrl),
@@ -1435,6 +1445,39 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       video.removeEventListener("canplay", clearStallTimer);
     };
   }, [scheduleAutomaticPlaybackRetry]);
+
+  useEffect(() => {
+    const handleOffline = () => {
+      hlsRef.current?.stopLoad();
+      const retry = automaticPlaybackRetryRef.current;
+      if (retry.timer !== null) window.clearTimeout(retry.timer);
+      retry.timer = null;
+      setIsBuffering(false);
+    };
+    const handleOnline = () => {
+      const video = videoRef.current;
+      const source = activeSourceRef.current;
+      if (!video || !source) return;
+      const retry = automaticPlaybackRetryRef.current;
+      if (retry.timer !== null) window.clearTimeout(retry.timer);
+      retry.timer = null;
+      retry.retries = 0;
+      const hls = hlsRef.current;
+      if (hls) {
+        hls.startLoad(Math.max(0, Number.isFinite(video.currentTime) ? video.currentTime : 0));
+        if (!video.paused && !video.ended) void video.play().catch(() => undefined);
+        return;
+      }
+      forcePlaybackReloadRef.current = true;
+      setPlaybackRetryKey((key) => key + 1);
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, []);
 
   useEffect(
     () => () => {
