@@ -326,7 +326,7 @@ function NativeChatListPage() {
               name: displayName,
               lastMessage: "Message request",
               lastMessageAt: request.created_at,
-              unreadCount: 0,
+              unreadCount: unreadCountByPeer?.get(request.requester_id) ?? 0,
               avatar_url: profile?.avatar_url ?? profile?.profile_pic ?? profile?.profile_image ?? null,
               conversationId: request.conversation_id,
               requestId: request.conversation_id,

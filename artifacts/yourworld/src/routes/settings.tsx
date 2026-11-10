@@ -268,6 +268,13 @@ function SettingsPage() {
     allowDownloads: true,
     activityStatus: true,
   });
+  const messagePermission = toggles.privateAccount ? "followers" : preferences.whoCanMessage;
+  const messagePermissionHint =
+    messagePermission === "everyone"
+      ? t("everyoneMessageHint")
+      : messagePermission === "following"
+        ? t("followingMessageHint")
+        : t("whoCanMessageHint");
   const [privateAccountReady, setPrivateAccountReady] = useState(false);
   const [privateAccountSaving, setPrivateAccountSaving] = useState(false);
   const flip = (k: string) => setToggles((t) => ({ ...t, [k]: !t[k] }));
@@ -700,8 +707,8 @@ function SettingsPage() {
         >
           <PreferenceChoice
             label={t("whoCanMessage")}
-            hint={t("whoCanMessageHint")}
-            value={toggles.privateAccount ? "followers" : preferences.whoCanMessage}
+            hint={messagePermissionHint}
+            value={messagePermission}
             disabled={preferencesLoading || !privateAccountReady}
             options={[
               { value: "everyone", label: t("everyone") },

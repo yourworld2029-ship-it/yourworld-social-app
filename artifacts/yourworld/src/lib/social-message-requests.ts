@@ -1,7 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 
 export type SocialMessagePermission = "everyone" | "followers" | "following";
-export type SocialMessageRoute = "direct" | "request" | "reject";
+export type SocialMessageRoute = "direct" | "request";
 
 export function resolveSocialMessageRoute(input: {
   permission: SocialMessagePermission;
@@ -10,12 +10,11 @@ export function resolveSocialMessageRoute(input: {
   recipientFollowsSender: boolean;
   existingConversation: boolean;
 }): SocialMessageRoute {
-  if (input.existingConversation) return "direct";
   if (input.privateAccount || input.permission === "followers") {
     return input.senderFollowsRecipient ? "direct" : "request";
   }
   if (input.permission === "following") {
-    return input.recipientFollowsSender ? "direct" : "reject";
+    return input.recipientFollowsSender ? "direct" : "request";
   }
   return "direct";
 }

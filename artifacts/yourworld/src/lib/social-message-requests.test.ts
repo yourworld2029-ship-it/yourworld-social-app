@@ -23,13 +23,13 @@ test("Followers mode sends approved followers directly and others to requests", 
   assert.equal(resolveSocialMessageRoute({ ...base, senderFollowsRecipient: false }), "request");
 });
 
-test("Private accounts use follower request routing and preserve existing conversations", () => {
+test("Private accounts route non-followers to requests even for existing threads", () => {
   assert.equal(resolveSocialMessageRoute({
     permission: "everyone",
     privateAccount: true,
     senderFollowsRecipient: false,
     recipientFollowsSender: false,
-    existingConversation: false,
+    existingConversation: true,
   }), "request");
   assert.equal(resolveSocialMessageRoute({
     permission: "following",
@@ -37,16 +37,16 @@ test("Private accounts use follower request routing and preserve existing conver
     senderFollowsRecipient: false,
     recipientFollowsSender: false,
     existingConversation: true,
-  }), "direct");
+  }), "request");
 });
 
-test("Only People You Follow is strict for new conversations", () => {
+test("Only People You Follow sends allowed people direct and others to requests", () => {
   const base = {
     permission: "following" as const,
     privateAccount: false,
     senderFollowsRecipient: false,
-    existingConversation: false,
+    existingConversation: true,
   };
   assert.equal(resolveSocialMessageRoute({ ...base, recipientFollowsSender: true }), "direct");
-  assert.equal(resolveSocialMessageRoute({ ...base, recipientFollowsSender: false }), "reject");
+  assert.equal(resolveSocialMessageRoute({ ...base, recipientFollowsSender: false }), "request");
 });
