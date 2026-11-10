@@ -5,7 +5,7 @@ const StartupBridge = registerPlugin<{ contentReady(): Promise<void> }>("Startup
 let reported = false;
 let watching = false;
 
-/** Keep the native logo over startup placeholders until real route content commits. */
+/** Keep the native logo until the local app shell commits; feed data remains server-validated. */
 export function notifyNativeStartupReady() {
   if (reported || watching || !Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
   watching = true;

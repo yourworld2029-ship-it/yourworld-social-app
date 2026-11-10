@@ -172,6 +172,8 @@ type HomeVideoFeedProps = Pick<
   feedAutoplayDisabled: boolean;
   hydrated: boolean;
   loading: boolean;
+  error: boolean;
+  onRetry: () => void;
   videos: LongVideo[];
   hasContinueWatching: boolean;
 };
@@ -181,6 +183,8 @@ const HomeVideoFeed = React.memo(function HomeVideoFeed({
   feedAutoplayDisabled,
   hydrated,
   loading,
+  error,
+  onRetry,
   videos,
   hasContinueWatching,
   currentUserId,
@@ -229,23 +233,33 @@ const HomeVideoFeed = React.memo(function HomeVideoFeed({
         return (
           <main
             className="feed-post-list flex flex-col gap-[10px] max-w-lg mx-auto px-2 sm:px-4 pt-0 pb-4"
+            data-native-startup-shell-ready="true"
             data-native-feed-ready={hydrated && !loading ? "true" : "false"}
           >
             {!hydrated || loading ? (
-              <div
-                className="space-y-3 px-4 py-4"
-                role="status"
-                aria-label="Loading feed"
-                aria-busy="true"
-                data-testid="home-feed-skeleton"
-              >
-                <div className="h-[56vh] min-h-64 max-h-[560px] animate-pulse rounded-xl bg-neutral-800" />
-                <div className="h-4 w-2/3 animate-pulse rounded bg-neutral-800" />
-                <div className="h-3 w-1/3 animate-pulse rounded bg-neutral-800" />
+              <div className="flex min-h-[42vh] flex-col items-center justify-center gap-3 px-4 py-6"
+                role="status" aria-label="Loading feed" aria-busy="true"
+                data-testid="home-feed-loading">
+                <img src={ywLogo} alt="" className="size-12 animate-pulse object-contain" />
+                <span className="text-sm text-neutral-400">Loading feed…</span>
               </div>
             ) : null}
             {hydrated &&
             !loading &&
+            error &&
+            videos.length === 0 ? (
+              <div className="flex flex-col items-center gap-3 px-4 py-10 text-center text-sm text-neutral-400"
+                role="alert">
+                <span>Couldn’t load the feed. Check your connection and try again.</span>
+                <button type="button" onClick={() => void onRetry()}
+                  className="rounded-full border border-neutral-700 px-4 py-2 font-medium text-white">
+                  Try again
+                </button>
+              </div>
+            ) : null}
+            {hydrated &&
+            !loading &&
+            !error &&
             feedItems.length === 0 &&
             videos.length === 0 &&
             !hasContinueWatching ? (
@@ -364,7 +378,9 @@ function HomePage() {
   const {
     videos,
     loading,
+    error,
     currentUserId,
+    reload,
     loadMore,
     hasNextPage,
     isFetchingNextPage,
@@ -866,6 +882,8 @@ function HomePage() {
         feedAutoplayDisabled={Boolean(activeVideo)}
         hydrated={hydrated}
         loading={loading}
+        error={error}
+        onRetry={reload}
         videos={videos}
         hasContinueWatching={visibleContinueWatchingItems.length > 0}
         currentUserId={currentUserId}

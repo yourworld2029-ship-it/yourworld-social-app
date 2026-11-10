@@ -17,6 +17,7 @@ test("Android launch splash uses a branded surface and waits for the first WebVi
     "utf8",
   );
   assert.match(theme, /windowSplashScreenBackground">#24102F</);
+  assert.match(theme, /windowSplashScreenAnimatedIcon">@mipmap\/ic_launcher</);
   assert.doesNotMatch(theme, /windowSplashScreenBackground">#000000</);
   assert.doesNotMatch(activity, /setKeepOnScreenCondition/);
   assert.match(activity, /postVisualStateCallback/);

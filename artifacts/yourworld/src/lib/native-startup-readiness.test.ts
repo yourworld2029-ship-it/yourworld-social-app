@@ -9,12 +9,19 @@ test("prerendered grey startup boxes cannot release the logo splash", () => {
   assert.equal(ready("/", '[data-testid="startup-feed-skeleton"]'), false);
 });
 
-test("home chrome and feed loading boxes cannot release the logo splash", () => {
+test("home feed loading surface without its app shell cannot release the logo splash", () => {
   assert.equal(ready("/", ".yw-app-scroll-container > *"), false);
   assert.equal(ready("/", '[data-native-feed-ready="false"]'), false);
 });
 
-test("ready populated or terminal empty feed releases the logo without a timer delay", () => {
+test("the committed home shell releases the logo while server-checked feed loads", () => {
+  assert.equal(
+    ready("/", '[data-native-startup-shell-ready="true"]', '[data-native-feed-ready="false"]'),
+    true,
+  );
+});
+
+test("a ready populated or terminal empty feed remains a safe fallback", () => {
   assert.equal(ready("/", '[data-native-feed-ready="true"]'), true);
 });
 

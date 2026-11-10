@@ -826,7 +826,7 @@ async function loadLongVideoPage(
 
     if (error) {
       console.error("Unable to load videos", error);
-      return { videos: [], currentUserId: uid, hasMore: false, nextOffset: null };
+      throw error;
     }
 
     const pagePosts = (posts ?? []).map(normalizePostRow);
@@ -1297,7 +1297,8 @@ export function useLongVideos() {
 
   return {
     videos,
-    loading: feedQuery.isLoading,
+    loading: feedQuery.isLoading || (feedQuery.isFetching && !feedQuery.data),
+    error: feedQuery.isError,
     currentUserId: me,
     countView,
     toggleLike,
