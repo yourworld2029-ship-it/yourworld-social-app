@@ -1510,6 +1510,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     setPendingQualitySwitch(null);
     const video = videoRef.current;
     if (!video || !activeVideo) return;
+    const previousQuality = quality;
     const hls = hlsRef.current;
     if (hls) {
       if (nextQuality === "auto") {
@@ -1542,6 +1543,9 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       activeVideo.resolvePlaybackQuality
     ) {
       setPendingQualitySwitch(nextQuality);
+      setQuality(nextQuality);
+      setSettingsMenu("closed");
+      markControlsActivity();
       try {
         nextUrl = await activeVideo.resolvePlaybackQuality(nextQuality);
       } catch (error) {
@@ -1549,6 +1553,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
           requestId === qualitySwitchRequestRef.current &&
           activeVideoRef.current?.id === activeVideo.id
         ) {
+          setQuality(previousQuality);
           toast.error(
             error instanceof Error
               ? error.message
@@ -1569,6 +1574,9 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       }
     }
     if (!nextUrl) {
+      if (requestId === qualitySwitchRequestRef.current) {
+        setQuality(previousQuality);
+      }
       toast.error(
         nextQuality === "auto"
           ? "Automatic quality is not available for this video."
@@ -1609,7 +1617,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     setQuality(nextQuality);
     setSettingsMenu("closed");
     markControlsActivity();
-  }, [activeVideo, activeVideoUrl, hlsLevels, markControlsActivity, requestPlayback]);
+  }, [activeVideo, activeVideoUrl, hlsLevels, markControlsActivity, quality, requestPlayback]);
 
   const togglePictureInPicture = useCallback(() => {
     const video = videoRef.current;

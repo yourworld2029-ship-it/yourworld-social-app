@@ -68,6 +68,7 @@ import {
 import {
   resolveAuthorizedPlaybackRendition,
   resolveAuthorizedOfflineSource,
+  warmAuthorizedPlaybackRenditions,
 } from "@/lib/video-media-api";
 import {
   resolveVideoDownloadSelection,
@@ -122,6 +123,9 @@ function VideoRouteComponent() {
     savedAt: number;
   } | null>(null);
   const resumeRemovedRef = useRef(false);
+  const warmedPlaybackQualityVideoIdsRef = useRef(new Set<string>());
+  const activePlaybackVideoRef = useRef(activeVideo);
+  activePlaybackVideoRef.current = activeVideo;
   const scrollRestoreRef = useRef<Array<{ element: HTMLElement; top: number }> | null>(null);
   const loadMoreTargetRef = useRef<HTMLDivElement | null>(null);
   const [lastPlayableData, setLastPlayableData] = useState<VideoRouteData | null>(null);
@@ -451,6 +455,33 @@ function VideoRouteComponent() {
   useEffect(() => {
     if (currentData) setLastPlayableData(currentData);
   }, [currentData]);
+
+  useEffect(() => {
+    if (
+      !isPlaying ||
+      !currentData ||
+      activeVideo?.id !== videoId ||
+      !activeVideo.url ||
+      isHlsMediaUrl(activeVideo.url) ||
+      warmedPlaybackQualityVideoIdsRef.current.has(videoId)
+    ) {
+      return;
+    }
+    const videoIdToWarm = videoId;
+    const timer = window.setTimeout(() => {
+      warmedPlaybackQualityVideoIdsRef.current.add(videoIdToWarm);
+      void warmAuthorizedPlaybackRenditions(
+        videoIdToWarm,
+        () => activePlaybackVideoRef.current?.id === videoIdToWarm,
+      ).catch((error) => {
+        console.warn("[video-playback] quality prewarming could not finish", {
+          videoId: videoIdToWarm,
+          error: error instanceof Error ? error.message : "unknown error",
+        });
+      });
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [activeVideo?.id, activeVideo?.url, currentData, isPlaying, videoId]);
 
   useEffect(() => {
     const data = query.data;

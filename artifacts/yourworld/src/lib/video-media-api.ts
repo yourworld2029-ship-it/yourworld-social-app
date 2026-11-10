@@ -5,6 +5,7 @@ import { resolveMediaUrl } from "@/lib/social-data";
 import { orderedOfflineSources } from "@/lib/offline-source-order";
 import type { VideoQualityTier } from "@/lib/video-quality";
 import { createPlaybackQualityCache } from "@/lib/playback-quality-cache";
+import { warmPlaybackQualityTiers } from "@/lib/playback-quality-warming";
 
 const playbackQualityCache = createPlaybackQualityCache<string>();
 
@@ -112,6 +113,17 @@ export async function resolveAuthorizedPlaybackRendition(
     }
     return payload.url;
   });
+}
+
+export async function warmAuthorizedPlaybackRenditions(
+  postId: string,
+  shouldContinue: () => boolean = () => true,
+) {
+  await warmPlaybackQualityTiers(
+    ["480p", "360p", "720p", "1080p"],
+    (quality) => resolveAuthorizedPlaybackRendition(postId, quality),
+    shouldContinue,
+  );
 }
 
 export async function resolveAuthorizedOfflineSource(
