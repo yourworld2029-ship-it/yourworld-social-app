@@ -1813,7 +1813,7 @@ function NativeChatThreadPage() {
     offset: number;
     active: boolean;
   } | null>(null);
-  const messageInputRef = useRef<HTMLInputElement>(null);
+  const messageInputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     setHiddenIds(readHiddenMessageIds(hiddenMessageStorageKey));
@@ -3141,6 +3141,16 @@ function NativeChatThreadPage() {
     }
     doSend(message);
   };
+
+  useLayoutEffect(() => {
+    const input = messageInputRef.current;
+    if (!input) return;
+
+    const maxHeight = Math.max(96, Math.min(window.innerHeight * 0.4, 280));
+    input.style.height = "42px";
+    input.style.height = `${Math.min(input.scrollHeight, maxHeight)}px`;
+    input.style.overflowY = input.scrollHeight > maxHeight ? "auto" : "hidden";
+  }, [message]);
 
   const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -4745,7 +4755,7 @@ function NativeChatThreadPage() {
             </button>
           </div>
         )}
-        <div className="flex w-full items-center gap-2">
+        <div className="flex w-full items-end gap-2">
         {blocked ? (
           <p className="flex-1 text-center text-xs font-semibold text-zinc-500 py-2">
             You blocked {displayName}. Unblock from the menu to message.
@@ -4767,15 +4777,17 @@ function NativeChatThreadPage() {
           </div>
         ) : (
           <>
-            <button
-              type="button"
-              aria-label="Choose photo or video"
-              title="Gallery"
-              onClick={() => fileInputRef.current?.click()}
-              className="shrink-0 rounded-full p-2 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-white"
-            >
-              <ImageIcon size={22} />
-            </button>
+            {!message.trim() && (
+              <button
+                type="button"
+                aria-label="Choose photo or video"
+                title="Gallery"
+                onClick={() => fileInputRef.current?.click()}
+                className="shrink-0 rounded-full p-2 text-zinc-400 transition-colors hover:bg-zinc-800 hover:text-white"
+              >
+                <ImageIcon size={22} />
+              </button>
+            )}
             <button
               type="button"
               aria-label="Record voice note"
@@ -4786,19 +4798,21 @@ function NativeChatThreadPage() {
               <Mic size={22} />
             </button>
             
-            <div className="relative flex min-w-0 flex-1 items-center">
-              <button
-                type="button"
-                aria-label="Open camera"
-                title="Camera"
-                className="mr-1 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-blue-600 text-white"
-                onClick={() => setCameraOpen(true)}
-              >
-                <Camera size={18} />
-              </button>
-              <input
+            <div className="relative flex min-w-0 flex-1 items-end">
+              {!message.trim() && (
+                <button
+                  type="button"
+                  aria-label="Open camera"
+                  title="Camera"
+                  className="mr-1 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-blue-600 text-white"
+                  onClick={() => setCameraOpen(true)}
+                >
+                  <Camera size={18} />
+                </button>
+              )}
+              <textarea
                 ref={messageInputRef}
-                type="text"
+                rows={1}
                 value={message}
                 aria-label="Message"
                 onChange={(e) => {
@@ -4808,13 +4822,14 @@ function NativeChatThreadPage() {
                 onFocus={() => scrollToLatest()}
                 onBlur={() => setTyping(false)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
                     setTyping(false);
                     handleSend();
                   }
                 }}
                 placeholder="Type a message..."
-                className="w-full min-w-0 rounded-full border border-zinc-800 bg-zinc-900 py-2.5 pl-4 pr-10 text-sm text-white focus:outline-none"
+                className="w-full min-w-0 resize-none rounded-[22px] border border-zinc-800 bg-zinc-900 px-4 py-2.5 pr-10 text-sm leading-5 text-white focus:outline-none"
               />
              <button
                type="button"
@@ -4822,7 +4837,7 @@ function NativeChatThreadPage() {
                aria-expanded={showEmojis}
                title="Stickers and emoji"
                onClick={() => setShowEmojis(!showEmojis)}
-               className="absolute right-3 text-zinc-400 hover:text-white"
+               className="absolute bottom-3 right-3 text-zinc-400 hover:text-white"
              >
                 <Smile size={18} />
               </button>
