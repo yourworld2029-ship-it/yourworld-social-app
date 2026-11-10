@@ -14,3 +14,9 @@ Settings-level message access, read receipts, daily app usage/limits, and notifi
 **Why:** The user explicitly requested these settings be persisted and enforced across the backend, not just stored on one device.
 
 **How to apply:** Keep these controls user-scoped, enforce message access and read receipts at the database boundary, and suppress pushes before delivery. Preserve the distinction between incoming-message access and shared conversation controls.
+
+Private accounts use Followers message routing: approved followers enter the primary inbox, while new non-follower conversations require acceptance in Message Requests. Unaccepted requests must not expose read/open receipts or permit audio/video calls. Everyone remains direct, and Only People You Follow remains strict for new conversations.
+
+**Why:** The user explicitly requested private-account routing and pre-acceptance privacy while preserving existing read-receipt behavior elsewhere.
+
+**How to apply:** Keep private-account and DM preferences synchronized, enforce acceptance server-side, and restore ordinary receipt preferences only after acceptance.

@@ -1984,7 +1984,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
         "can_start_social_call" as never,
         { p_caller_id: authId, p_receiver_id: target } as never,
       );
-      if (callPermission.error || callPermission.data !== true) {
+      const requestPolicyNotInstalled = callPermission.error?.code === "PGRST202";
+      if (!requestPolicyNotInstalled && (callPermission.error || callPermission.data !== true)) {
         toast.error(
           callPermission.error
             ? "Could not verify call permissions. Please try again."
