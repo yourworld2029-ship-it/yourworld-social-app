@@ -91,6 +91,21 @@ function chatThreadsCacheKey(userId: string) {
   return `chat-threads:${userId}`;
 }
 
+function localHiddenMessageIds(ownerId: string, threadId: string): Set<string> {
+  try {
+    const value: unknown = JSON.parse(
+      window.localStorage.getItem(`yourworld:chat-hidden-message-ids:${ownerId}:${threadId}`) ?? "[]",
+    );
+    return new Set(
+      Array.isArray(value)
+        ? value.filter((id): id is string => typeof id === "string")
+        : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
 function cacheChatThreads(userId: string | null, threads: ChatThread[]) {
   if (!userId) return;
   cacheSet(chatThreadsCacheKey(userId), threads);
@@ -205,7 +220,7 @@ function NativeChatListPage() {
         if (!isCurrent()) return;
         hiddenForUser = [...new Set([...hiddenForUser, ...pendingHiddenRef.current])];
         setHidden(hiddenForUser);
-        const [{ data: conversations, error: conversationError }, { data: messages, error: messageError }] =
+        const [conversationResult, recentMessageResult] =
           await Promise.all([
             supabase
               .from("conversations" as never)
@@ -220,7 +235,23 @@ function NativeChatListPage() {
           ]);
 
         if (!isCurrent()) return;
+        const { data: conversations, error: conversationError } = conversationResult;
+        let { data: messages, error: messageError } = recentMessageResult;
         if (conversationError) throw conversationError;
+        if (messageError) {
+          // Older production schemas may not expose newer chat metadata
+          // columns. Retry the inbox's required fields so one optional column
+          // cannot hide every conversation preview and timestamp.
+          const basicRecentMessages = await supabase
+            .from("messages" as never)
+            .select("id,sender_id,receiver_id,conversation_id,content,media_url,created_at" as never)
+            .or(`sender_id.eq.${me},receiver_id.eq.${me}`)
+            .order("created_at", { ascending: false })
+            .limit(50);
+          messages = basicRecentMessages.data;
+          messageError = basicRecentMessages.error;
+        }
+        if (!isCurrent()) return;
 
         const latestByThread = new Map<string, ChatThread>();
         const messageRows = Array.isArray(messages)
@@ -249,8 +280,8 @@ function NativeChatListPage() {
           }
         }
         if (!isCurrent()) return;
-        const canUseServerPreview = !messageError && hiddenRecentQuerySucceeded;
-        if (canUseServerPreview) {
+        const canUseServerPreview = !messageError;
+        if (canUseServerPreview && hiddenRecentQuerySucceeded) {
           messageRows.forEach((msg) => {
             if (typeof msg.sender_id !== "string" || typeof msg.receiver_id !== "string") return;
             if (
@@ -263,13 +294,14 @@ function NativeChatListPage() {
             if (!senderId || !receiverId) return;
             const peerId = senderId === me ? receiverId : senderId;
             const id = dmThreadId(me, peerId);
+            if (localHiddenMessageIds(me, id).has(msg.id)) return;
             const existing = latestByThread.get(id);
             if (!existing && typeof msg.conversation_id === "string") {
               const hintKey = chatConversationHintKey(id, me);
               if (hintKey) cacheSet(hintKey, msg.conversation_id);
             }
             const unread =
-              (existing?.unreadCount ?? 0) + (msg.is_read !== true && senderId !== me ? 1 : 0);
+              (existing?.unreadCount ?? 0) + (msg.is_read === false && senderId !== me ? 1 : 0);
             if (!existing) {
               latestByThread.set(id, {
                 id,
@@ -347,7 +379,6 @@ function NativeChatListPage() {
             .in("conversation_id" as never, conversationIds as never);
           if (batchHiddenError) {
             console.warn("[chat-list] older hidden-message preview filter failed", batchHiddenError);
-            continue;
           }
           const hiddenByConversation = new Map<string, Set<string>>();
           ((batchHiddenRows ?? []) as unknown as Array<{
@@ -363,19 +394,30 @@ function NativeChatListPage() {
             hidden.add(row.message_id);
           });
           const previews = await Promise.all(batch.map(async (entry) => {
-            const hiddenIds = hiddenByConversation.get(entry.conversationId) ?? new Set<string>();
+            const hiddenIds = new Set([
+              ...(hiddenByConversation.get(entry.conversationId) ?? new Set<string>()),
+              ...localHiddenMessageIds(me, entry.threadId),
+            ]);
             let visibleConversationMessage: Record<string, unknown> | null = null;
-            for (let pageOffset = 0; pageOffset < 600; pageOffset += 30) {
-              const { data: page, error: latestError } = await supabase
+            for (let pageOffset = 0; !batchHiddenError && pageOffset < 600; pageOffset += 30) {
+              const pageQuery = (columns: string) => supabase
                 .from("messages" as never)
-                .select("id,content,media_url,voice_note_url,created_at,is_deleted" as never)
+                .select(columns as never)
                 .eq("conversation_id" as never, entry.conversationId as never)
                 .order("created_at", { ascending: false })
                 .range(pageOffset, pageOffset + 29);
-              if (latestError) {
-                console.warn("[chat-list] conversation timestamp lookup failed", latestError);
+              let pageResult = await pageQuery("id,content,media_url,voice_note_url,created_at,is_deleted");
+              if (pageResult.error) {
+                pageResult = await pageQuery("id,content,media_url,created_at,is_deleted");
+              }
+              if (pageResult.error) {
+                pageResult = await pageQuery("id,content,media_url,created_at");
+              }
+              if (pageResult.error) {
+                console.warn("[chat-list] conversation timestamp lookup failed", pageResult.error);
                 break;
               }
+              const page = pageResult.data;
               if (!page?.length) break;
               visibleConversationMessage = latestVisibleChatPreview(
                 (page as unknown as Array<Record<string, unknown>>)
@@ -408,19 +450,32 @@ function NativeChatListPage() {
             // already supports that legacy history, so use the same fallback
             // to keep its inbox preview and timestamp visible.
             const [senderId, receiverId] = [me, entry.peerId];
-            const { data: pairRows, error: pairError } = await supabase
+            const pairQuery = (columns: string) => supabase
               .from("messages" as never)
-              .select("id,sender_id,receiver_id,content,media_url,voice_note_url,created_at,is_deleted" as never)
+              .select(columns as never)
               .or(
                 `and(sender_id.eq.${senderId},receiver_id.eq.${receiverId}),and(sender_id.eq.${receiverId},receiver_id.eq.${senderId})`,
               )
               .order("created_at", { ascending: false })
               .limit(100);
-            if (pairError) {
-              console.warn("[chat-list] legacy pair preview lookup failed", pairError);
+            let pairResult = await pairQuery(
+              "id,sender_id,receiver_id,content,media_url,voice_note_url,created_at,is_deleted",
+            );
+            if (pairResult.error) {
+              pairResult = await pairQuery(
+                "id,sender_id,receiver_id,content,media_url,created_at,is_deleted",
+              );
+            }
+            if (pairResult.error) {
+              pairResult = await pairQuery(
+                "id,sender_id,receiver_id,content,media_url,created_at",
+              );
+            }
+            if (pairResult.error) {
+              console.warn("[chat-list] legacy pair preview lookup failed", pairResult.error);
               return { threadId: entry.threadId, status: "error" as const };
             }
-            const pairMessageRows = (pairRows ?? []) as unknown as Array<Record<string, unknown>>;
+            const pairMessageRows = (pairResult.data ?? []) as unknown as Array<Record<string, unknown>>;
             const pairMessageIds = pairMessageRows
               .map((row) => row.id)
               .filter((id): id is string => typeof id === "string" && id.length > 0);
@@ -433,13 +488,17 @@ function NativeChatListPage() {
               : { data: [], error: null };
             if (pairHiddenError) {
               console.warn("[chat-list] legacy hidden preview lookup failed", pairHiddenError);
-              return { threadId: entry.threadId, status: "error" as const };
             }
-            const pairHiddenIds = new Set(
-              ((pairHiddenRows ?? []) as unknown as Array<{ message_id: string }>)
-                .map((row) => row.message_id)
-                .filter((id): id is string => typeof id === "string"),
-            );
+            const pairHiddenIds = new Set([
+              ...localHiddenMessageIds(me, entry.threadId),
+              ...(
+                pairHiddenError
+                  ? []
+                  : ((pairHiddenRows ?? []) as unknown as Array<{ message_id: string }>)
+                      .map((row) => row.message_id)
+                      .filter((id): id is string => typeof id === "string")
+              ),
+            ]);
             const visiblePairMessage = latestVisibleChatPairPreview(
               pairMessageRows,
               [senderId, receiverId],
