@@ -94,6 +94,15 @@ export function countProfileMediaRows(
   ).size;
 }
 
+/** Use the fast server count only while the complete profile grid is loading. */
+export function resolveProfilePostCount(
+  mediaLoading: boolean,
+  serverCount: number | null | undefined,
+  loadedGridCount: number,
+): number | null {
+  return mediaLoading ? serverCount ?? null : loadedGridCount;
+}
+
 async function readOptionalRows(
   load: () => PromiseLike<PostCountResult>,
   label: string,

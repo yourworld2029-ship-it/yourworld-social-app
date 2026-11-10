@@ -57,7 +57,7 @@ import {
   nationalAwardLabel,
   type NationalAwardPublicBadge,
 } from "@/lib/national-award";
-import { countProfileMediaRows } from "@/lib/profile-posts";
+import { countProfileMediaRows, resolveProfilePostCount } from "@/lib/profile-posts";
 import {
   announcePostDeletedFromRealtime,
   isPostDeleted,
@@ -147,6 +147,7 @@ export function ProfileTemplate({
   posts,
   grid,
   reels,
+  totalPostCount,
   savedVideos = [],
   savedVideosLoading = false,
   savedVideosError = false,
@@ -258,9 +259,14 @@ export function ProfileTemplate({
     () => reels.filter((post) => !isRemoved(post)),
     [isRemoved, reels],
   );
-  const postCount = useMemo(
+  const loadedPostCount = useMemo(
     () => countProfileMediaRows([...visibleGrid, ...visibleReels]),
     [visibleGrid, visibleReels],
+  );
+  const postCount = resolveProfilePostCount(
+    mediaLoading,
+    totalPostCount,
+    loadedPostCount,
   );
   const videoItems = useMemo(
     () =>
@@ -465,7 +471,7 @@ export function ProfileTemplate({
           <dl data-testid="stats-profile" className="col-span-2 grid grid-cols-3 divide-x divide-white/10 border-y border-white/10 py-0.5 sm:py-1">
             <Stat
               label="Posts"
-              value={formatCount(postCount)}
+              value={postCount === null ? "…" : formatCount(postCount)}
             />
             <Stat label="Followers" value={counts.followers === null ? "—" : formatCount(counts.followers)} onClick={onFollowersClick} />
             <Stat label="Following" value={counts.following === null ? "—" : formatCount(counts.following)} onClick={onFollowingClick} />

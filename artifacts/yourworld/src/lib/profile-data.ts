@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SetPostPinBody, SetPostPinResponse } from "@workspace/api-zod";
 import { supabase } from "@/integrations/supabase/client";
 import { normalizeSupabaseProjectUrl } from "@/integrations/supabase/url";
@@ -12,7 +13,12 @@ import {
   validateVerificationDocumentFile,
   validateVerificationVideoSize,
 } from "@/lib/verification-upload-rules";
-import { countProfileMediaRows, fetchCompleteProfilePosts, isActiveProfileMedia } from "@/lib/profile-posts";
+import {
+  countProfileMediaRows,
+  fetchCompleteProfilePosts,
+  fetchProfilePostCount,
+  isActiveProfileMedia,
+} from "@/lib/profile-posts";
 import {
   isSportsIdentityCategory,
   normalizeNormalProfileCategories,
@@ -887,6 +893,7 @@ export async function deleteSportsIntroduction(ownerId: string, path: string) {
 
 /** Real signed-in profile: row from the database plus the user's own media. */
 export function useMyProfile() {
+  const queryClient = useQueryClient();
   const [userId, setUserId] = useState<string | null>(null);
   const [profile, setProfile] = useState<MyProfile>(empty);
   const [avatarSrc, setAvatarSrc] = useState<string | null>(null);
@@ -895,6 +902,14 @@ export function useMyProfile() {
   const [postCount, setPostCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [mediaLoading, setMediaLoading] = useState(true);
+  const profilePostCountQuery = useQuery({
+    queryKey: ["profile-post-count", userId],
+    enabled: Boolean(userId),
+    queryFn: () => fetchProfilePostCount(userId!),
+    staleTime: 60_000,
+    refetchOnMount: "always",
+    retry: false,
+  });
   const loadInFlight = useRef<Promise<void> | null>(null);
   const pendingForce = useRef(false);
   const loadRef = useRef<(force?: boolean) => Promise<void>>(() => Promise.resolve());
@@ -1017,9 +1032,9 @@ export function useMyProfile() {
         setAvatarSrc(null);
         setCoverSrc(null);
         setPosts([]);
-        setPostCount(0);
+        setPostCount(null);
         setLoading(true);
-        setMediaLoading(false);
+        setMediaLoading(true);
         void load();
       }
     });
@@ -1034,12 +1049,14 @@ export function useMyProfile() {
       if (loadedUserId.current === targetUserId) {
         const active = nextPosts.filter((post) => !isPostDeleted(post.id));
         setPosts(active);
-        setPostCount(countProfileMediaRows(active.filter(isActiveProfileMedia)));
+        const nextCount = countProfileMediaRows(active.filter(isActiveProfileMedia));
+        setPostCount(nextCount);
+        queryClient.setQueryData(["profile-post-count", targetUserId], nextCount);
       }
     } catch (cause) {
       console.warn("[profile] exact media count refresh unavailable", cause);
     }
-  }, [userId]);
+  }, [queryClient, userId]);
 
   const uploadImage = useCallback(
     async (file: File, kind: "avatar" | "cover", uid: string) => {
@@ -1122,7 +1139,7 @@ export function useMyProfile() {
     avatarSrc,
     coverSrc,
     posts: visiblePosts,
-    postCount,
+    postCount: profilePostCountQuery.data ?? postCount,
     grid,
     reels,
     archived,

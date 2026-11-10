@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countProfileMediaRows, fetchProfilePostCount, isActiveProfileMedia, readAllProfileRows } from "./profile-posts";
+import { countProfileMediaRows, fetchProfilePostCount, isActiveProfileMedia, readAllProfileRows, resolveProfilePostCount } from "./profile-posts";
 
 test("profile reads past the first twelve and past server pages without dropping older media", async () => {
   const rows = Array.from({ length: 239 }, (_, id) => ({
@@ -123,6 +123,12 @@ test("profile Posts count matches loaded non-deleted Videos and Reels only", () 
     { id: "video-1", kind: "video" },
   ] as never;
   assert.equal(countProfileMediaRows(rows), 3);
+});
+
+test("profile shows the quick count while media loads, then trusts the complete visible grid", () => {
+  assert.equal(resolveProfilePostCount(true, 40, 0), 40);
+  assert.equal(resolveProfilePostCount(true, null, 0), null);
+  assert.equal(resolveProfilePostCount(false, 40, 39), 39);
 });
 
 test("profile count includes readable accepted collaboration Reels", async () => {
