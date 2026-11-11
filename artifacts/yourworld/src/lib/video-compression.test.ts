@@ -6,6 +6,9 @@ import {
   getVideoUploadBudgetBitrate,
   hasFastStartMp4Layout,
   LONG_VIDEO_AUDIO_BITRATE,
+  LONG_VIDEO_MAX_OUTPUT_BITRATE,
+  LONG_VIDEO_MIN_OUTPUT_BITRATE,
+  MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES,
   markVideoBlobAsUploadReady,
   MAX_LONG_VIDEO_INPUT_BYTES,
   MAX_LONG_VIDEO_REQUIRED_COMPRESSION_BYTES,
@@ -95,15 +98,24 @@ test("direct-upload fallback bypasses browser-side video re-encoding", async () 
   assert.equal(await optimizeVideoBlob(original), original);
 });
 
-test("long-video compression selects size tiers and output budgets at exact boundaries", () => {
+test("long-video compression stays within a 200–300 MB output budget", () => {
   assert.deepEqual(getLongVideoCompressionPlan(500_000_000, 300), {
     tier: "balanced",
     targetOutputBytes: 250_000_000,
-    videoBitrate: Math.floor((250_000_000 * 8) / 300 - LONG_VIDEO_AUDIO_BITRATE),
+    videoBitrate: Math.min(
+      LONG_VIDEO_MAX_OUTPUT_BITRATE,
+      Math.floor((250_000_000 * 8) / 300 - LONG_VIDEO_AUDIO_BITRATE),
+    ),
   });
+  assert.equal(getLongVideoCompressionPlan(1_000_000_000, 300).targetOutputBytes, 300_000_000);
+  assert.equal(MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES, 300_000_000);
   assert.equal(
-    getLongVideoCompressionPlan(1_000_000_000, 300).targetOutputBytes,
-    500_000_000,
+    getLongVideoCompressionPlan(1_000_000_000, 600).videoBitrate,
+    LONG_VIDEO_MAX_OUTPUT_BITRATE,
+  );
+  assert.equal(
+    getLongVideoCompressionPlan(1_000_000_000, 1200).videoBitrate,
+    Math.floor((300_000_000 * 8) / 1200 - LONG_VIDEO_AUDIO_BITRATE),
   );
   assert.deepEqual(
     getLongVideoCompressionPlan(499_999_999, 300).targetOutputBytes,
@@ -123,12 +135,14 @@ test("long-video planning rejects files over the strict 2 GB input limit", () =>
   );
 });
 
-test("large-video compression keeps at least 2.5 Mbps within the 2 GB limit", () => {
+test("long-video bitrate stays at or below 2.5 Mbps with AAC audio reserved", () => {
   const plan = getLongVideoCompressionPlan(500_000_000, 850);
-  assert.ok(plan.videoBitrate >= VIDEO_UPLOAD_BITRATE);
+  assert.ok(plan.videoBitrate >= LONG_VIDEO_MIN_OUTPUT_BITRATE);
+  assert.ok(plan.videoBitrate <= LONG_VIDEO_MAX_OUTPUT_BITRATE);
+  assert.ok(plan.targetOutputBytes <= MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES);
   assert.throws(
-    () => getLongVideoCompressionPlan(500_000_000, 10_000),
-    /too long to encode within the 2 GB upload limit/,
+    () => getLongVideoCompressionPlan(500_000_000, 20_000),
+    /too long to encode within the 300 MB compression target/,
   );
 });
 

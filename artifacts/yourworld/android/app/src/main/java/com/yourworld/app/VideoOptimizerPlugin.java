@@ -72,14 +72,16 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final int CHAT_MAX_SHORT_SIDE = 720;
     private static final int MP4_FRONT_METADATA_RESERVE_BYTES = 8 * 1024 * 1024;
     private static final long MIN_LARGE_OUTPUT_BYTES = 200_000_000L;
-    private static final long MAX_LARGE_OUTPUT_BYTES = 1_700_000_000L;
+    private static final long MAX_LARGE_OUTPUT_BYTES = 300_000_000L;
+    private static final long LOW_STORAGE_BUFFER_BYTES = 300_000_000L;
     private static final long REEL_MAX_OUTPUT_BYTES = 40_000_000L;
     private static final long MOMENT_MAX_OUTPUT_BYTES = 12_000_000L;
     private static final long CHAT_MAX_OUTPUT_BYTES = 15_000_000L;
     private static final long MAX_INPUT_BYTES = 2_000_000_000L;
     private static final long COMPRESSION_TRIGGER_BYTES = 250_000_000L;
-    private static final int AUDIO_BITRATE = 96_000;
-    private static final int MIN_VIDEO_BITRATE = 2_500_000;
+    private static final int AUDIO_BITRATE = 128_000;
+    private static final int MIN_VIDEO_BITRATE = 150_000;
+    private static final int MAX_LONG_VIDEO_BITRATE = 2_500_000;
     private static final int COMPACT_AUDIO_BITRATE = 128_000;
     private static final int MIN_COMPACT_VIDEO_BITRATE = 300_000;
     private static final int MAX_CHAT_VIDEO_BITRATE = 1_800_000;
@@ -102,6 +104,7 @@ public class VideoOptimizerPlugin extends Plugin {
     private String activeProfile = "reel";
     private boolean fallbackInProgress;
     private boolean activeLongVideoFlow;
+    private boolean activeStorageFallback;
     private final ProgressHolder progressHolder = new ProgressHolder();
     private final Runnable progressPoll = new Runnable() {
         @Override
@@ -126,6 +129,7 @@ public class VideoOptimizerPlugin extends Plugin {
         }
         activeCall = call;
         fallbackInProgress = false;
+        activeStorageFallback = false;
         activeLongVideoFlow = Boolean.TRUE.equals(call.getBoolean("longVideo"));
         activeProfile = activeLongVideoFlow
                 ? "longVideo"
@@ -485,10 +489,13 @@ public class VideoOptimizerPlugin extends Plugin {
         long estimatedOutputBytes =
                 (durationMs * ((long) targetBitrate + audioBitrate) / 8_000L * 115L / 100L)
                         + activeMetadataReserveBytes();
-        if (cacheDir.getUsableSpace() < estimatedOutputBytes) {
+        long requiredFreeSpace = estimatedOutputBytes +
+                (activeLongVideoFlow ? LOW_STORAGE_BUFFER_BYTES : 0L);
+        if (cacheDir.getUsableSpace() < requiredFreeSpace) {
             if (!activeLongVideoFlow || inputSize <= 0 || inputSize > MAX_INPUT_BYTES) {
                 throw new IOException("There is not enough free device storage to optimize this video.");
             }
+            activeStorageFallback = true;
             copyOriginalToCache(call, input, inputSize);
             return;
         }
@@ -596,6 +603,11 @@ public class VideoOptimizerPlugin extends Plugin {
                 "yw-selected-" + System.currentTimeMillis() + "." + extension
         );
         if (expectedSize > 0 && getContext().getCacheDir().getUsableSpace() < expectedSize) {
+            if (activeLongVideoFlow) {
+                activeStorageFallback = true;
+                resolveDirectUploadFallback(call);
+                return;
+            }
             throw new IllegalStateException("There is not enough free device storage to prepare this video.");
         }
         activeOutput = output;
@@ -637,6 +649,24 @@ public class VideoOptimizerPlugin extends Plugin {
                     input
             ));
         }, "YourWorld-video-copy").start();
+    }
+
+    private void resolveDirectUploadFallback(PluginCall call) {
+        if (activeCall != call) return;
+        activeCall = null;
+        activeTransformer = null;
+        activeOutput = null;
+        activeInputFile = null;
+        activeInputContentType = null;
+        fallbackInProgress = false;
+        activeLongVideoFlow = false;
+        activeProfile = "reel";
+
+        JSObject response = new JSObject();
+        response.put("cancelled", true);
+        response.put("optimizationSkippedForStorage", true);
+        response.put("directUploadRequired", true);
+        call.resolve(response);
     }
 
     private InputStream openInputStream(Uri input) throws IOException {
@@ -698,6 +728,7 @@ public class VideoOptimizerPlugin extends Plugin {
         response.put("height", height);
         response.put("durationSeconds", durationMs / 1000d);
         response.put("compressed", false);
+        response.put("optimizationSkippedForStorage", activeStorageFallback);
         call.resolve(response);
     }
 
@@ -801,6 +832,7 @@ public class VideoOptimizerPlugin extends Plugin {
         response.put("height", height);
         response.put("durationSeconds", durationMs / 1000d);
         response.put("compressed", true);
+        response.put("optimizationSkippedForStorage", false);
         call.resolve(response);
     }
 
@@ -866,6 +898,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeInputFile = null;
         activeInputContentType = null;
         fallbackInProgress = false;
+        activeStorageFallback = false;
         activeLongVideoFlow = false;
         activeProfile = "reel";
         if (output != null) output.delete();
@@ -906,10 +939,7 @@ public class VideoOptimizerPlugin extends Plugin {
         if ("moment".equals(activeProfile) || "chat".equals(activeProfile)) {
             return Math.min(maxTargetBytes, Math.max(5_000_000L, inputSize / 2L));
         }
-        return Math.min(
-                maxTargetBytes,
-                Math.max(MIN_LARGE_OUTPUT_BYTES, inputSize / 2L)
-        );
+        return Math.min(maxTargetBytes, Math.max(MIN_LARGE_OUTPUT_BYTES, inputSize / 2L));
     }
 
     private long activeOutputTargetBytes() {
@@ -921,7 +951,7 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private long maxEncodedOutputBytes() {
-        if (activeLongVideoFlow) return MAX_INPUT_BYTES;
+        if (activeLongVideoFlow) return MAX_LARGE_OUTPUT_BYTES;
         return activeOutputTargetBytes();
     }
 
@@ -938,7 +968,7 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private int activeMaxVideoBitrate(int shortSide) {
-        if (activeLongVideoFlow) return shortSide >= 1080 ? 4_200_000 : MIN_VIDEO_BITRATE;
+        if (activeLongVideoFlow) return MAX_LONG_VIDEO_BITRATE;
         if ("reel".equals(activeProfile)) return MAX_REEL_VIDEO_BITRATE;
         if ("moment".equals(activeProfile)) return MAX_MOMENT_VIDEO_BITRATE;
         if ("chat".equals(activeProfile)) return MAX_CHAT_VIDEO_BITRATE;
@@ -988,7 +1018,9 @@ public class VideoOptimizerPlugin extends Plugin {
                 1L,
                 targetOutputBytes - metadataReserve
         );
-        long totalBitrateBudget = (mediaBytes * 8_000L) / durationMs;
+        // Reserve 15% for muxer/encoder overhead so the actual file stays
+        // inside the requested output budget instead of only the nominal bitrate.
+        long totalBitrateBudget = (mediaBytes * 8_000L * 100L) / (durationMs * 115L);
         long videoBitrateBudget = totalBitrateBudget - audioBitrate;
         return (int) Math.max(
                 minimumBitrate,

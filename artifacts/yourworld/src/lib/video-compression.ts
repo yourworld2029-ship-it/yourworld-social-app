@@ -580,9 +580,9 @@ export const MAX_LONG_VIDEO_REQUIRED_COMPRESSION_BYTES =
 export const MAX_LONG_VIDEO_LOCAL_COMPRESSION_BYTES = 300 * 1024 * 1024;
 export const MAX_LONG_VIDEO_LOCAL_COMPRESSION_DURATION_SECONDS = 5 * 60;
 export const LONG_VIDEO_AUDIO_BITRATE = 128_000;
-const MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES = 1_700_000_000;
-const LONG_VIDEO_MIN_OUTPUT_BITRATE = VIDEO_UPLOAD_BITRATE;
-const LONG_VIDEO_MAX_OUTPUT_BITRATE = 24_000_000;
+export const MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES = 300_000_000;
+export const LONG_VIDEO_MIN_OUTPUT_BITRATE = 150_000;
+export const LONG_VIDEO_MAX_OUTPUT_BITRATE = 2_500_000;
 const LONG_VIDEO_BYTES_PER_MB = 1_000_000;
 const LONG_VIDEO_MP4_RECORDER_MIME_CANDIDATES = [
   'video/mp4;codecs="avc1.640028"',
@@ -640,11 +640,11 @@ export function getLongVideoCompressionPlan(
   }
   if (sourceBytes >= LARGE_SOURCE_COMPRESSION_REQUIRED_BYTES) {
     const minimumOutputBytes =
-      ((VIDEO_UPLOAD_BITRATE + LONG_VIDEO_AUDIO_BITRATE) * durationSeconds) / 8 +
+      ((LONG_VIDEO_MIN_OUTPUT_BITRATE + LONG_VIDEO_AUDIO_BITRATE) * durationSeconds) / 8 +
       8_000_000;
-    if (minimumOutputBytes >= MAX_LONG_VIDEO_STORAGE_BYTES) {
+    if (minimumOutputBytes >= MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES) {
       throw new Error(
-        "This video is too long to encode within the 2 GB upload limit at the minimum 2.5 Mbps quality.",
+        "This video is too long to encode within the 300 MB compression target.",
       );
     }
   }
@@ -808,7 +808,7 @@ export async function compressLongVideoByTier(
     const isUsableCompressedFile =
       encoded.size > 0 &&
       encoded.size < source.size &&
-      encoded.size < MAX_LONG_VIDEO_STORAGE_BYTES &&
+      encoded.size <= MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES &&
       await hasFastStartMp4Layout(encoded);
     if (!isUsableCompressedFile) return originalResult();
 

@@ -82,6 +82,7 @@ function VideoUploadPage() {
   const thumbnailFileRef = useRef<File | null>(null);
   const videoInput = useRef<HTMLInputElement | null>(null);
   const thumbInput = useRef<HTMLInputElement | null>(null);
+  const directUploadNextSelectionRef = useRef(false);
   const mountedRef = useRef(true);
   const uploadSubmittedRef = useRef(false);
   const compressionAbortRef = useRef<AbortController | null>(null);
@@ -158,7 +159,10 @@ function VideoUploadPage() {
     setDuration(null);
     setCurrentTime(0);
     setDimensions(null);
+    const skipCompressionForDirectFallback = directUploadNextSelectionRef.current;
+    directUploadNextSelectionRef.current = false;
     if (
+      skipCompressionForDirectFallback ||
       isVideoBlobUploadReady(file) ||
       file.size <= MAX_LONG_VIDEO_REQUIRED_COMPRESSION_BYTES
     ) {
@@ -223,6 +227,19 @@ function VideoUploadPage() {
     try {
       const nativeFile = await pickAndOptimizeNativeVideo(() => undefined, {
         longVideo: true,
+        onStorageFallback: (directPickerRequired) => {
+          if (directPickerRequired) {
+            directUploadNextSelectionRef.current = true;
+            toast.warning(
+              "Low device storage. Select the video again to upload the original without compression.",
+            );
+            window.requestAnimationFrame(() => videoInput.current?.click());
+          } else {
+            toast.warning(
+              "Low device storage: uploading the original video without local compression.",
+            );
+          }
+        },
       });
       if (nativeFile && mountedRef.current) pickVideo(nativeFile);
     } catch (error) {
@@ -732,7 +749,9 @@ function VideoUploadPage() {
           accept="video/*"
           hidden
           onChange={(e) => {
-            pickVideo(e.target.files?.[0]);
+            const selectedFile = e.target.files?.[0];
+            if (!selectedFile) directUploadNextSelectionRef.current = false;
+            pickVideo(selectedFile);
             e.currentTarget.value = "";
           }}
         />

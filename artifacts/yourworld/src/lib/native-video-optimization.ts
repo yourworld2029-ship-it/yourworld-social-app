@@ -13,6 +13,8 @@ type VideoOptimizerPlugin = {
     size?: number;
     contentType?: string;
     compressed?: boolean;
+    optimizationSkippedForStorage?: boolean;
+    directUploadRequired?: boolean;
   }>;
   beginVideoTransfer(options: {
     transferId: string;
@@ -53,7 +55,11 @@ export function supportsNativeVideoOptimization() {
 
 export async function pickAndOptimizeNativeVideo(
   onProgress: (percent: number) => void,
-  options?: { longVideo?: boolean; profile?: CompressionProfile },
+  options?: {
+    longVideo?: boolean;
+    profile?: CompressionProfile;
+    onStorageFallback?: (directPickerRequired: boolean) => void;
+  },
 ): Promise<File | null> {
   let progressListener: PluginListenerHandle | null = null;
   let outputPath: string | null = null;
@@ -62,7 +68,13 @@ export async function pickAndOptimizeNativeVideo(
       "optimizationProgress",
       ({ progress }) => onProgress(Math.max(0, Math.min(100, progress))),
     );
-    const result = await VideoOptimizer.pickAndOptimize(options);
+    const result = await VideoOptimizer.pickAndOptimize({
+      longVideo: options?.longVideo,
+      profile: options?.profile,
+    });
+    if (result.optimizationSkippedForStorage) {
+      options?.onStorageFallback?.(result.directUploadRequired === true);
+    }
     if (result.cancelled) return null;
     if (!result.path || !result.fileName) {
       throw new Error("The optimized video could not be opened.");
