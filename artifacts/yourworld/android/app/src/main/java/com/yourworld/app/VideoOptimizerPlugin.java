@@ -787,7 +787,6 @@ public class VideoOptimizerPlugin extends Plugin {
                         new IOException("Could not produce a smaller fast-start MP4.")
                 );
             } else if ("reel".equals(activeProfile) && sourceMeetsReelConstraints(
-                    input,
                     sourceWidth,
                     sourceHeight,
                     durationMs,
@@ -866,7 +865,6 @@ public class VideoOptimizerPlugin extends Plugin {
         }
 
         if (sourceMeetsReelConstraints(
-                input,
                 sourceWidth,
                 sourceHeight,
                 durationMs,
@@ -913,7 +911,6 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private boolean sourceMeetsReelConstraints(
-            Uri input,
             int width,
             int height,
             long durationMs,
@@ -922,37 +919,10 @@ public class VideoOptimizerPlugin extends Plugin {
         if (durationMs < 5_000L || durationMs > 90_000L ||
                 sourceSizeBytes <= 0L || sourceSizeBytes > REEL_MAX_OUTPUT_BYTES ||
                 width <= 0 || height <= 0 ||
-                Math.min(width, height) > MAX_SHORT_SIDE ||
-                !hasBrowserCompatibleReelTracks(input)) {
+                Math.min(width, height) > MAX_SHORT_SIDE) {
             return false;
         }
-        long averageBitrate = sourceSizeBytes * 8_000L / durationMs;
-        return averageBitrate <= MAX_REEL_VIDEO_BITRATE + COMPACT_AUDIO_BITRATE;
-    }
-
-    private boolean hasBrowserCompatibleReelTracks(Uri input) {
-        android.media.MediaExtractor extractor = new android.media.MediaExtractor();
-        boolean hasH264Video = false;
-        boolean hasUnsupportedAudio = false;
-        try {
-            extractor.setDataSource(getContext(), input, null);
-            for (int index = 0; index < extractor.getTrackCount(); index++) {
-                android.media.MediaFormat format = extractor.getTrackFormat(index);
-                String mime = format.getString(android.media.MediaFormat.KEY_MIME);
-                if (mime == null) continue;
-                if (mime.equalsIgnoreCase("video/avc")) {
-                    hasH264Video = true;
-                } else if (mime.startsWith("audio/") &&
-                        !mime.equalsIgnoreCase("audio/mp4a-latm")) {
-                    hasUnsupportedAudio = true;
-                }
-            }
-        } catch (Exception error) {
-            return false;
-        } finally {
-            extractor.release();
-        }
-        return hasH264Video && !hasUnsupportedAudio;
+        return true;
     }
 
     private void failWithoutOriginalFallback(PluginCall call, Throwable cause) {
