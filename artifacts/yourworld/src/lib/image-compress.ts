@@ -1,45 +1,86 @@
-/** Client-side image compression so uploads/sends feel instant. */
+/** Client-side image compression for chat attachments and camera photos. */
 
-type Options = { maxDim?: number; quality?: number };
+type Options = {
+  maxDim?: number;
+  quality?: number;
+  maxBytes?: number;
+};
 
-const readAsDataUrl = (file: File) =>
+const readAsDataUrl = (blob: Blob) =>
   new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(r.result as string);
-    r.onerror = reject;
-    r.readAsDataURL(file);
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read this image."));
+    reader.readAsDataURL(blob);
   });
 
-const loadImage = (src: string) =>
-  new Promise<HTMLImageElement>((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = reject;
-    img.src = src;
-  });
+function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  type: string,
+  quality: number,
+) {
+  return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality));
+}
 
 /**
- * Downscales + re-encodes an image file to a compact JPEG data URL.
- * Falls back to the raw data URL if anything goes wrong.
+ * Resizes an image to a 1080px maximum edge and targets at most 500 KB.
+ * WebP is preferred; JPEG is used when WebP encoding is unavailable.
  */
-export async function compressImageFile(file: File, opts: Options = {}): Promise<string> {
-  const { maxDim = 1600, quality = 0.82 } = opts;
-  const dataUrl = await readAsDataUrl(file);
-  if (file.type === "image/gif") return dataUrl;
+export async function compressImageBlob(
+  source: Blob,
+  options: Options = {},
+): Promise<Blob> {
+  const { maxDim = 1080, quality = 0.8, maxBytes = 500_000 } = options;
+  if (!source.type.startsWith("image/") || source.type === "image/gif") return source;
+
+  const sourceUrl = URL.createObjectURL(source);
   try {
-    const img = await loadImage(dataUrl);
-    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-    if (scale >= 1 && file.size < 400_000) return dataUrl;
+    const image = new Image();
+    image.src = sourceUrl;
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error("This image could not be compressed."));
+    });
+
+    const scale = Math.min(1, maxDim / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return dataUrl;
-    ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const out = canvas.toDataURL("image/jpeg", quality);
-    return out.length < dataUrl.length ? out : dataUrl;
-  } catch {
-    return dataUrl;
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return source;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+    let best: Blob | null = null;
+    for (const type of ["image/webp", "image/jpeg"]) {
+      for (const nextQuality of [quality, 0.75, 0.7, 0.65]) {
+        const result = await canvasToBlob(canvas, type, nextQuality);
+        if (!result || result.type !== type) break;
+        if (!best || result.size < best.size) best = result;
+        if (result.size <= maxBytes) break;
+      }
+      if (best?.size && best.size <= maxBytes) break;
+    }
+    return best && best.size < source.size ? best : source;
+  } finally {
+    URL.revokeObjectURL(sourceUrl);
   }
+}
+
+export async function compressImageFile(
+  file: File,
+  options: Options = {},
+): Promise<string> {
+  return readAsDataUrl(await compressImageBlob(file, options));
+}
+
+export async function compressImageDataUrl(
+  dataUrl: string,
+  options: Options = {},
+): Promise<string> {
+  if (!dataUrl.startsWith("data:image/")) return dataUrl;
+  const response = await fetch(dataUrl);
+  if (!response.ok) return dataUrl;
+  const compressed = await compressImageBlob(await response.blob(), options);
+  return readAsDataUrl(compressed);
 }

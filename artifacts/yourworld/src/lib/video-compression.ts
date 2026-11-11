@@ -411,6 +411,101 @@ export async function optimizeVideoBlob(
   }
 }
 
+export type VideoUploadBudget = {
+  targetTier: VideoQualityTier;
+  maxBytes: number;
+  maxVideoBitrate: number;
+  minVideoBitrate?: number;
+  force?: boolean;
+};
+
+export function getVideoUploadBudgetBitrate(
+  durationSeconds: number,
+  budget: VideoUploadBudget,
+) {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+    throw new Error("The selected video duration is invalid.");
+  }
+  if (!Number.isFinite(budget.maxBytes) || budget.maxBytes <= 0) {
+    throw new Error("The video upload size target is invalid.");
+  }
+  const audioBitrate = targetBitrates(budget.targetTier).audioBitsPerSecond;
+  const totalBudget = Math.floor((budget.maxBytes * 8) / durationSeconds);
+  const minVideoBitrate = budget.minVideoBitrate ?? 300_000;
+  const videoBitrate = Math.min(
+    budget.maxVideoBitrate,
+    totalBudget - audioBitrate,
+  );
+  if (videoBitrate < minVideoBitrate) {
+    throw new Error("This video is too long to fit the selected upload size target.");
+  }
+  return videoBitrate;
+}
+
+/**
+ * Re-encodes an attachment to a resolution and byte budget before upload.
+ * If a browser cannot preserve the source audio, the original is retained
+ * rather than silently sending a video with its audio removed.
+ */
+export async function compressVideoBlobToBudget(
+  source: Blob,
+  budget: VideoUploadBudget,
+  onProgress?: ProgressFn,
+): Promise<Blob> {
+  if (!source.type.startsWith("video/") || source.size === 0) {
+    throw new Error("The selected file is not a video.");
+  }
+
+  let sourceUrl: string | null = null;
+  try {
+    sourceUrl = URL.createObjectURL(source);
+    const metadata = await readVideoMetadata(sourceUrl);
+    if (!metadata) throw new Error("Video details could not be read for compression.");
+
+    const targetTier = qualityTierForOutput(
+      metadata.width,
+      metadata.height,
+      budget.targetTier,
+    );
+    if (!targetTier) throw new Error("The video resolution is unsupported.");
+
+    const outputSize = outputSizeForQuality(metadata, targetTier);
+    const videoBitrate = getVideoUploadBudgetBitrate(metadata.duration, budget);
+    const sourceBitsPerSecond = (source.size * 8) / metadata.duration;
+    const sourceMeetsBudget =
+      source.size <= budget.maxBytes &&
+      outputSize.width === metadata.width &&
+      outputSize.height === metadata.height &&
+      sourceBitsPerSecond <= videoBitrate + targetBitrates(targetTier).audioBitsPerSecond;
+    if (sourceMeetsBudget && !budget.force) return source;
+
+    const mimeType = supportedMimeType();
+    if (!mimeType) throw new Error("This device cannot encode the selected video.");
+    const encoded = await encodeVideo(
+      sourceUrl,
+      metadata,
+      targetTier,
+      mimeType,
+      1,
+      outputSize,
+      onProgress,
+      videoBitrate,
+    );
+    if (encoded.size > 0 && encoded.size <= budget.maxBytes && encoded.size < source.size) {
+      onProgress?.(100, "Optimized video ready");
+      return encoded;
+    }
+    if (source.size <= budget.maxBytes) return source;
+    throw new Error("Compression could not meet the selected video size target.");
+  } catch (error) {
+    console.warn("Video attachment compression failed; retaining its original audio-safe source.", error);
+    // Audio preservation is more important than publishing a silent derivative.
+    return source;
+  } finally {
+    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+  }
+}
+
 export async function transcodeVideoBlobToQuality(
   source: Blob,
   requestedTier: VideoQualityTier,

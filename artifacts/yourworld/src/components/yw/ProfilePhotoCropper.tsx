@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog";
 
 const VIEWPORT_SIZE = 280;
-const OUTPUT_SIZE = 1024;
+const OUTPUT_SIZE = 400;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 3;
 const MOVE_STEP = 24;
@@ -94,12 +94,19 @@ async function createCroppedAvatar(
     OUTPUT_SIZE,
   );
 
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, "image/jpeg", 0.92),
+  const webp = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, "image/webp", 0.82),
   );
+  const blob =
+    webp?.type === "image/webp"
+      ? webp
+      : await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, "image/jpeg", 0.82),
+        );
   if (!blob) throw new Error("This image could not be cropped.");
 
-  return new File([blob], "profile-photo.jpg", { type: "image/jpeg" });
+  const extension = blob.type === "image/webp" ? "webp" : "jpg";
+  return new File([blob], `profile-photo.${extension}`, { type: blob.type });
 }
 
 export function ProfilePhotoCropper({

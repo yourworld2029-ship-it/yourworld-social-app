@@ -29,7 +29,12 @@ import {
 } from "@/components/yw/ProtectedCanvasContent";
 import { ChatMessageText } from "@/components/yw/ChatRichLinkCard";
 import { ChatMessageErrorBoundary } from "@/components/yw/ChatMessageErrorBoundary";
-import { compressImageFile } from "@/lib/image-compress";
+import { compressImageDataUrl, compressImageFile } from "@/lib/image-compress";
+import { compressVideoBlobToBudget } from "@/lib/video-compression";
+import {
+  compressNativeVideoBlob,
+  supportsNativeVideoOptimization,
+} from "@/lib/native-video-optimization";
 import { useMyProfile } from "@/lib/profile-data";
 import { useAuth } from "@/lib/auth-store";
 import {
@@ -3245,7 +3250,11 @@ function NativeChatThreadPage() {
       cameraCapturedPhotoRef.current = null;
       cameraCapturedPhotoPreviewRef.current = null;
       // Compress on-device first so sending/uploading is near-instant.
-      const compressed = await compressImageFile(file, { maxDim: 1600, quality: 0.82 });
+      const compressed = await compressImageFile(file, {
+        maxDim: 1080,
+        quality: 0.8,
+        maxBytes: 500_000,
+      });
       setCaption("");
       setSelectedFilter("normal");
       setShowFilters(false);
@@ -3315,18 +3324,23 @@ function NativeChatThreadPage() {
         overlays,
         capturedFile ? { type: "image/jpeg", quality: 0.94 } : undefined,
       );
+      finalImage = await compressImageDataUrl(finalImage, {
+        maxDim: 1080,
+        quality: 0.8,
+        maxBytes: 500_000,
+      });
       setLocalMessages((previous) =>
         previous.map((item) =>
           item.id === pendingId ? { ...item, image: finalImage } : item,
         ),
       );
       if (currentUserId) {
-        const contentType = finalImage.startsWith("data:image/png")
-          ? "image/png"
-          : finalImage.startsWith("data:image/gif")
-            ? "image/gif"
-            : capturedFile?.type || "image/jpeg";
-        const extension = contentType === "image/png" ? "png" : contentType === "image/gif" ? "gif" : "jpg";
+        const contentType =
+          finalImage.match(/^data:(image\/[a-z0-9.+-]+)/i)?.[1]?.toLowerCase() ||
+          capturedFile?.type ||
+          "image/jpeg";
+        const extension =
+          contentType === "image/jpeg" ? "jpg" : contentType.split("/")[1] || "jpg";
         const path = `${currentUserId}/${threadId}/image-${Date.now()}.${extension}`;
         const uploaded = await uploadSourceWithProgress(
           STORAGE_BUCKETS.messages,
@@ -3424,8 +3438,8 @@ function NativeChatThreadPage() {
     setRecordedVideo(null);
     setCaption("");
     try {
-      const filenameExtension = file.name.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
-      const videoFormats: Record<string, { mimeType: string; extension: string }> = {
+      const inputExtension = file.name.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
+      const inputVideoFormats: Record<string, { mimeType: string; extension: string }> = {
         mp4: { mimeType: "video/mp4", extension: "mp4" },
         mov: { mimeType: "video/quicktime", extension: "mov" },
         m4v: { mimeType: "video/x-m4v", extension: "m4v" },
@@ -3433,21 +3447,50 @@ function NativeChatThreadPage() {
         "3gp": { mimeType: "video/3gpp", extension: "3gp" },
         mkv: { mimeType: "video/x-matroska", extension: "mkv" },
       };
-      const inferredFormat = filenameExtension ? videoFormats[filenameExtension] : undefined;
-      const mimeType = file.type.startsWith("video/")
-        ? file.type
-        : inferredFormat?.mimeType ?? "video/mp4";
-      const extension = inferredFormat?.extension ??
-        (mimeType.toLowerCase().includes("quicktime")
+      const inferredFormat = inputExtension ? inputVideoFormats[inputExtension] : undefined;
+      const fallbackMimeType = inferredFormat?.mimeType ?? "video/mp4";
+      const compressionSource = file.type.startsWith("video/")
+        ? file
+        : new File([file], file.name || "chat-video.mp4", {
+            type: fallbackMimeType,
+            lastModified: file.lastModified || Date.now(),
+          });
+      const videoBudget = {
+        targetTier: "720p" as const,
+        maxBytes: 15_000_000,
+        maxVideoBitrate: 1_800_000,
+        minVideoBitrate: 300_000,
+      };
+      let uploadFile: Blob;
+      if (supportsNativeVideoOptimization()) {
+        try {
+          uploadFile = await compressNativeVideoBlob(compressionSource, "chat");
+        } catch (error) {
+          console.warn("Native chat-video compression failed; trying browser encoding.", error);
+          uploadFile = await compressVideoBlobToBudget(compressionSource, videoBudget);
+        }
+      } else {
+        uploadFile = await compressVideoBlobToBudget(compressionSource, videoBudget);
+      }
+      const mimeType = uploadFile.type.startsWith("video/")
+        ? uploadFile.type.split(";")[0]
+        : "video/mp4";
+      const extension = mimeType.toLowerCase().includes("webm")
+        ? "webm"
+        : mimeType.toLowerCase().includes("quicktime")
           ? "mov"
-          : mimeType.toLowerCase().includes("webm")
-            ? "webm"
-            : "mp4");
+          : mimeType.toLowerCase().includes("x-m4v")
+            ? "m4v"
+            : mimeType.toLowerCase().includes("3gpp")
+              ? "3gp"
+              : mimeType.toLowerCase().includes("matroska")
+                ? "mkv"
+                : "mp4";
       const path = `${currentUserId}/${threadId}/video-${Date.now()}.${extension}`;
       const uploaded = await uploadWithProgress(
         STORAGE_BUCKETS.messages,
         path,
-        file,
+        uploadFile,
         mimeType,
         (percent) => {
           setLocalMessages((previous) =>

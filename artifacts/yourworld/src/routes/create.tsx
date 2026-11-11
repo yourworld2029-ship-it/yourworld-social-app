@@ -30,9 +30,11 @@ import {
   pickAndOptimizeNativeVideo,
   supportsNativeVideoOptimization,
 } from "@/lib/native-video-optimization";
+import { compressVideoBlobToBudget } from "@/lib/video-compression";
 
 const MIN_REEL_SECONDS = 5;
 const MAX_REEL_SECONDS = 90;
+const REEL_MAX_UPLOAD_BYTES = 40_000_000;
 
 export const Route = createFileRoute("/create")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -74,6 +76,7 @@ function DirectReelUploadPage() {
   const [paidPartnership, setPaidPartnership] = useState(false);
   const [progress, setProgress] = useState(0);
   const [publishing, setPublishing] = useState(false);
+  const [compressionPending, setCompressionPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -158,11 +161,38 @@ function DirectReelUploadPage() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  const handleFileChange = (nextFile: File | undefined) => {
-    if (!nextFile) return;
-    if (!nextFile.type.startsWith("video/")) {
+  const handleFileChange = async (
+    pickedFile: File | undefined,
+    alreadyOptimized = false,
+  ) => {
+    if (!pickedFile) return;
+    if (!pickedFile.type.startsWith("video/")) {
       setError("Choose a video file.");
       return;
+    }
+    let nextFile = pickedFile;
+    if (!alreadyOptimized) {
+      setCompressionPending(true);
+      try {
+        const optimized = await compressVideoBlobToBudget(pickedFile, {
+          targetTier: "1080p",
+          maxBytes: REEL_MAX_UPLOAD_BYTES,
+          maxVideoBitrate: 3_000_000,
+          minVideoBitrate: 300_000,
+          force: true,
+        });
+        const extension = optimized.type.toLowerCase().includes("webm") ? "webm" : "mp4";
+        nextFile = new File(
+          [optimized],
+          `${pickedFile.name.replace(/\.[^.]+$/, "")}.${extension}`,
+          { type: optimized.type || "video/mp4", lastModified: Date.now() },
+        );
+      } catch (error) {
+        setError(error instanceof Error ? error.message : "Could not optimize this video.");
+        return;
+      } finally {
+        setCompressionPending(false);
+      }
     }
     const sizeError = getReelVideoSizeError(nextFile.size);
     if (sizeError) {
@@ -182,12 +212,14 @@ function DirectReelUploadPage() {
   };
 
   const chooseVideo = async () => {
-    if (publishing) return;
+    if (publishing || compressionPending) return;
     setError(null);
     if (supportsNativeVideoOptimization()) {
       try {
-        const nativeFile = await pickAndOptimizeNativeVideo(() => undefined);
-        if (nativeFile) handleFileChange(nativeFile);
+        const nativeFile = await pickAndOptimizeNativeVideo(() => undefined, {
+          profile: "reel",
+        });
+        if (nativeFile) await handleFileChange(nativeFile, true);
       } catch (error) {
         setError(error instanceof Error ? error.message : "Could not prepare this video.");
       }
@@ -482,7 +514,8 @@ function DirectReelUploadPage() {
             accept="video/*"
             className="hidden"
             onChange={(event) => {
-              handleFileChange(event.target.files?.[0]);
+              void handleFileChange(event.target.files?.[0]);
+              event.target.value = "";
             }}
           />
 
@@ -657,7 +690,7 @@ function DirectReelUploadPage() {
           <button
             type="button"
             onClick={publish}
-            disabled={publishing || !file || duration == null || duration < MIN_REEL_SECONDS || duration > MAX_REEL_SECONDS}
+            disabled={publishing || compressionPending || !file || duration == null || duration < MIN_REEL_SECONDS || duration > MAX_REEL_SECONDS}
             className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-pink-600 px-4 py-3.5 text-sm font-bold text-white shadow-lg shadow-fuchsia-500/20 transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {publishing ? (

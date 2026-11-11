@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.util.Base64;
 
 import androidx.annotation.Nullable;
 import androidx.activity.result.ActivityResult;
@@ -46,6 +47,7 @@ import androidx.media3.transformer.ExportException;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
@@ -67,20 +69,37 @@ import java.util.Collections;
 )
 public class VideoOptimizerPlugin extends Plugin {
     private static final int MAX_SHORT_SIDE = 1080;
+    private static final int CHAT_MAX_SHORT_SIDE = 720;
     private static final int MP4_FRONT_METADATA_RESERVE_BYTES = 8 * 1024 * 1024;
     private static final long MIN_LARGE_OUTPUT_BYTES = 200_000_000L;
     private static final long MAX_LARGE_OUTPUT_BYTES = 1_700_000_000L;
-    private static final long LEGACY_MAX_OUTPUT_TARGET_BYTES = 250_000_000L;
-    private static final long LEGACY_MAX_OUTPUT_BYTES = 300_000_000L;
+    private static final long REEL_MAX_OUTPUT_BYTES = 40_000_000L;
+    private static final long MOMENT_MAX_OUTPUT_BYTES = 12_000_000L;
+    private static final long CHAT_MAX_OUTPUT_BYTES = 15_000_000L;
     private static final long MAX_INPUT_BYTES = 2_000_000_000L;
     private static final long COMPRESSION_TRIGGER_BYTES = 250_000_000L;
     private static final int AUDIO_BITRATE = 96_000;
     private static final int MIN_VIDEO_BITRATE = 2_500_000;
+    private static final int COMPACT_AUDIO_BITRATE = 128_000;
+    private static final int MIN_COMPACT_VIDEO_BITRATE = 300_000;
+    private static final int MAX_CHAT_VIDEO_BITRATE = 1_800_000;
+    private static final int MAX_MOMENT_VIDEO_BITRATE = 2_500_000;
+    private static final int MAX_REEL_VIDEO_BITRATE = 3_000_000;
+    private static final int TRANSFER_CHUNK_MAX_BYTES = 1_048_576;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Object transferLock = new Object();
     private PluginCall activeCall;
     private Transformer activeTransformer;
     private File activeOutput;
+    private File activeInputFile;
+    private File stagedTransferFile;
+    private String stagedTransferId;
+    private String stagedTransferContentType;
+    private String activeInputContentType;
+    private long stagedTransferExpectedBytes;
+    private long stagedTransferReceivedBytes;
+    private String activeProfile = "reel";
     private boolean fallbackInProgress;
     private boolean activeLongVideoFlow;
     private final ProgressHolder progressHolder = new ProgressHolder();
@@ -108,6 +127,9 @@ public class VideoOptimizerPlugin extends Plugin {
         activeCall = call;
         fallbackInProgress = false;
         activeLongVideoFlow = Boolean.TRUE.equals(call.getBoolean("longVideo"));
+        activeProfile = activeLongVideoFlow
+                ? "longVideo"
+                : normalizedProfile(call.getString("profile"));
         String permissionAlias = videoPermissionAlias();
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
                 getPermissionState(permissionAlias) == PermissionState.GRANTED) {
@@ -163,6 +185,138 @@ public class VideoOptimizerPlugin extends Plugin {
         failOptimization(call, "No video gallery is available on this device.", null);
     }
 
+    @PluginMethod
+    public void beginVideoTransfer(PluginCall call) {
+        String transferId = call.getString("transferId");
+        Long expectedBytes = call.getLong("size");
+        String contentType = call.getString("contentType");
+        if (transferId == null || !transferId.matches("[A-Za-z0-9_-]{1,80}") ||
+                expectedBytes == null || expectedBytes <= 0 ||
+                expectedBytes > MAX_INPUT_BYTES ||
+                contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith("video/")) {
+            call.reject("The selected video could not be transferred for compression.");
+            return;
+        }
+        synchronized (transferLock) {
+            if (activeCall != null || stagedTransferFile != null) {
+                call.reject("Another video is already being prepared.");
+                return;
+            }
+            File file = new File(getContext().getCacheDir(), "yw-transfer-" + transferId + ".tmp");
+            if (file.exists() && !file.delete()) {
+                call.reject("Could not prepare temporary video storage.");
+                return;
+            }
+            try {
+                if (!file.createNewFile()) {
+                    call.reject("Could not prepare temporary video storage.");
+                    return;
+                }
+            } catch (IOException error) {
+                call.reject("Could not prepare temporary video storage.", error);
+                return;
+            }
+            stagedTransferFile = file;
+            stagedTransferId = transferId;
+            stagedTransferContentType = contentType;
+            stagedTransferExpectedBytes = expectedBytes;
+            stagedTransferReceivedBytes = 0L;
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void appendVideoTransferChunk(PluginCall call) {
+        String transferId = call.getString("transferId");
+        String encodedChunk = call.getString("chunk");
+        if (transferId == null || encodedChunk == null ||
+                encodedChunk.length() > TRANSFER_CHUNK_MAX_BYTES * 2) {
+            call.reject("The video transfer chunk is invalid.");
+            return;
+        }
+        final byte[] bytes;
+        try {
+            bytes = Base64.decode(encodedChunk, Base64.DEFAULT);
+        } catch (IllegalArgumentException error) {
+            call.reject("The video transfer chunk could not be decoded.", error);
+            return;
+        }
+        if (bytes.length == 0 || bytes.length > TRANSFER_CHUNK_MAX_BYTES) {
+            call.reject("The video transfer chunk size is invalid.");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                synchronized (transferLock) {
+                    if (!transferId.equals(stagedTransferId) || stagedTransferFile == null ||
+                            stagedTransferReceivedBytes + bytes.length > stagedTransferExpectedBytes) {
+                        throw new IOException("The video transfer is no longer valid.");
+                    }
+                    try (FileOutputStream output = new FileOutputStream(stagedTransferFile, true)) {
+                        output.write(bytes);
+                    }
+                    stagedTransferReceivedBytes += bytes.length;
+                }
+                getActivity().runOnUiThread(call::resolve);
+            } catch (Exception error) {
+                getActivity().runOnUiThread(() ->
+                        call.reject("Could not write the video transfer chunk.", error));
+            }
+        }, "YourWorld-video-transfer").start();
+    }
+
+    @PluginMethod
+    public void optimizeVideoTransfer(PluginCall call) {
+        String transferId = call.getString("transferId");
+        String profile = normalizedProfile(call.getString("profile"));
+        File source;
+        String contentType;
+        synchronized (transferLock) {
+            if (activeCall != null || transferId == null ||
+                    !transferId.equals(stagedTransferId) || stagedTransferFile == null ||
+                    stagedTransferReceivedBytes != stagedTransferExpectedBytes ||
+                    !stagedTransferFile.isFile() ||
+                    stagedTransferFile.length() != stagedTransferExpectedBytes) {
+                call.reject("The selected video transfer is incomplete.");
+                return;
+            }
+            source = stagedTransferFile;
+            contentType = stagedTransferContentType;
+            stagedTransferFile = null;
+            stagedTransferId = null;
+            stagedTransferContentType = null;
+            stagedTransferExpectedBytes = 0L;
+            stagedTransferReceivedBytes = 0L;
+        }
+        activeCall = call;
+        activeProfile = profile;
+        activeLongVideoFlow = false;
+        activeInputFile = source;
+        activeInputContentType = contentType;
+        fallbackInProgress = false;
+        try {
+            startOptimization(call, Uri.fromFile(source));
+        } catch (Exception error) {
+            failOptimization(call, "Video optimization failed.", error);
+        }
+    }
+
+    @PluginMethod
+    public void cleanupVideoTransfer(PluginCall call) {
+        String transferId = call.getString("transferId");
+        synchronized (transferLock) {
+            if (transferId != null && transferId.equals(stagedTransferId)) {
+                if (stagedTransferFile != null) stagedTransferFile.delete();
+                stagedTransferFile = null;
+                stagedTransferId = null;
+                stagedTransferContentType = null;
+                stagedTransferExpectedBytes = 0L;
+                stagedTransferReceivedBytes = 0L;
+            }
+        }
+        call.resolve();
+    }
+
     private boolean tryOpenPicker(PluginCall call, Intent intent) {
         if (intent.resolveActivity(getContext().getPackageManager()) == null) return false;
         try {
@@ -209,11 +363,15 @@ public class VideoOptimizerPlugin extends Plugin {
         PluginCall pending = activeCall;
         Transformer transformer = activeTransformer;
         File output = activeOutput;
+        File inputFile = activeInputFile;
         activeCall = null;
         activeTransformer = null;
         activeOutput = null;
+        activeInputFile = null;
+        activeInputContentType = null;
         fallbackInProgress = false;
         activeLongVideoFlow = false;
+        activeProfile = "reel";
         mainHandler.removeCallbacks(progressPoll);
         if (transformer != null) {
             try {
@@ -223,6 +381,15 @@ public class VideoOptimizerPlugin extends Plugin {
             }
         }
         if (output != null) output.delete();
+        if (inputFile != null) inputFile.delete();
+        synchronized (transferLock) {
+            if (stagedTransferFile != null) stagedTransferFile.delete();
+            stagedTransferFile = null;
+            stagedTransferId = null;
+            stagedTransferContentType = null;
+            stagedTransferExpectedBytes = 0L;
+            stagedTransferReceivedBytes = 0L;
+        }
         if (pending != null) pending.reject("Video optimization was cancelled.");
         call.resolve();
     }
@@ -242,7 +409,8 @@ public class VideoOptimizerPlugin extends Plugin {
         if (inputSize > MAX_INPUT_BYTES) {
             throw new IOException("Videos must be 2 GB or smaller.");
         }
-        if (inputSize > 0 && inputSize <= COMPRESSION_TRIGGER_BYTES) {
+        if (activeLongVideoFlow && inputSize > 0 &&
+                inputSize <= COMPRESSION_TRIGGER_BYTES) {
             copyOriginalToCache(call, input, inputSize);
             return;
         }
@@ -264,9 +432,27 @@ public class VideoOptimizerPlugin extends Plugin {
         if (width <= 0 || height <= 0 || durationMs <= 0) {
             throw new IOException("Video dimensions or duration are unavailable.");
         }
+        if (rotation == 90 || rotation == 270) {
+            int swap = width;
+            width = height;
+            height = swap;
+        }
+        final int sourceWidth = width;
+        final int sourceHeight = height;
+        int maxShortSide = activeMaxShortSide();
+        int audioBitrate = activeAudioBitrate();
+        int minimumVideoBitrate = activeMinimumVideoBitrate();
+        int maxVideoBitrate = activeMaxVideoBitrate(Math.min(width, height));
+        if (profileMayReuseCompliantSource() && inputSize > 0 &&
+                inputSize <= maxEncodedOutputBytes() &&
+                Math.min(width, height) <= maxShortSide &&
+                inputSize * 8_000L / durationMs <= maxVideoBitrate + audioBitrate) {
+            copyOriginalToCache(call, input, inputSize);
+            return;
+        }
         long minimumOutputBytes =
-                (durationMs * ((long) MIN_VIDEO_BITRATE + AUDIO_BITRATE) / 8_000L)
-                        + MP4_FRONT_METADATA_RESERVE_BYTES;
+                (durationMs * ((long) minimumVideoBitrate + audioBitrate) / 8_000L)
+                        + activeMetadataReserveBytes();
         if (
                 minimumOutputBytes >= maxEncodedOutputBytes() ||
                         (activeLongVideoFlow &&
@@ -278,29 +464,27 @@ public class VideoOptimizerPlugin extends Plugin {
                 return;
             }
             throw new IOException(
-                    "This video is too long to fit below 300 MB at the minimum 2.5 Mbps quality. Trim it and try again."
+                    "This video is too long to fit the optimized upload size. Trim it and try again."
             );
         }
 
-        if (rotation == 90 || rotation == 270) {
-            int swap = width;
-            width = height;
-            height = swap;
-        }
-        double scale = Math.min(1d, (double) MAX_SHORT_SIDE / Math.min(width, height));
+        double scale = Math.min(1d, (double) maxShortSide / Math.min(width, height));
         int outputWidth = even((int) Math.floor(width * scale));
         int outputHeight = even((int) Math.floor(height * scale));
         long targetOutputBytes = targetOutputBytes(inputSize);
         int targetBitrate = targetVideoBitrate(
-                Math.min(width, height),
                 durationMs,
-                targetOutputBytes
+                targetOutputBytes,
+                maxVideoBitrate,
+                minimumVideoBitrate,
+                audioBitrate,
+                activeMetadataReserveBytes()
         );
 
         File cacheDir = getContext().getCacheDir();
         long estimatedOutputBytes =
-                (durationMs * ((long) targetBitrate + AUDIO_BITRATE) / 8_000L * 115L / 100L)
-                        + MP4_FRONT_METADATA_RESERVE_BYTES;
+                (durationMs * ((long) targetBitrate + audioBitrate) / 8_000L * 115L / 100L)
+                        + activeMetadataReserveBytes();
         if (cacheDir.getUsableSpace() < estimatedOutputBytes) {
             if (!activeLongVideoFlow || inputSize <= 0 || inputSize > MAX_INPUT_BYTES) {
                 throw new IOException("There is not enough free device storage to optimize this video.");
@@ -335,6 +519,8 @@ public class VideoOptimizerPlugin extends Plugin {
                                 output,
                                 outputWidth,
                                 outputHeight,
+                                sourceWidth,
+                                sourceHeight,
                                 durationMs,
                                 inputSize
                         );
@@ -371,6 +557,9 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private long contentLength(Uri input) {
+        if ("file".equalsIgnoreCase(input.getScheme()) && input.getPath() != null) {
+            return new File(input.getPath()).length();
+        }
         try (Cursor cursor = getContext().getContentResolver().query(
                 input,
                 new String[]{OpenableColumns.SIZE},
@@ -393,7 +582,10 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private void copyOriginalToCache(PluginCall call, Uri input, long expectedSize) {
-        String contentType = getContext().getContentResolver().getType(input);
+        String contentType = activeInputContentType;
+        if (contentType == null || contentType.isEmpty()) {
+            contentType = getContext().getContentResolver().getType(input);
+        }
         if (contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith("video/")) {
             contentType = "video/mp4";
         }
@@ -409,7 +601,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeOutput = output;
         new Thread(() -> {
             long copied = 0L;
-            try (InputStream source = getContext().getContentResolver().openInputStream(input);
+            try (InputStream source = openInputStream(input);
                  FileOutputStream target = new FileOutputStream(output)) {
                 if (source == null) throw new IOException("The selected video could not be opened.");
                 byte[] buffer = new byte[1024 * 1024];
@@ -447,6 +639,15 @@ public class VideoOptimizerPlugin extends Plugin {
         }, "YourWorld-video-copy").start();
     }
 
+    private InputStream openInputStream(Uri input) throws IOException {
+        if ("file".equalsIgnoreCase(input.getScheme()) && input.getPath() != null) {
+            return new FileInputStream(new File(input.getPath()));
+        }
+        InputStream source = getContext().getContentResolver().openInputStream(input);
+        if (source == null) throw new IOException("The selected video could not be opened.");
+        return source;
+    }
+
     private void completeOriginalSelection(
             PluginCall call,
             File output,
@@ -480,6 +681,11 @@ public class VideoOptimizerPlugin extends Plugin {
         activeOutput = null;
         fallbackInProgress = false;
         activeLongVideoFlow = false;
+        File inputFile = activeInputFile;
+        activeInputFile = null;
+        activeInputContentType = null;
+        activeProfile = "reel";
+        if (inputFile != null) inputFile.delete();
         notifyProgress(100);
         JSObject response = new JSObject();
         response.put("cancelled", false);
@@ -511,7 +717,7 @@ public class VideoOptimizerPlugin extends Plugin {
                     return new Mp4Muxer.Builder(new FileOutputStream(path))
                             .setAttemptStreamableOutputEnabled(true)
                             .experimentalSetFreeSpaceAfterFileTypeBox(
-                                    MP4_FRONT_METADATA_RESERVE_BYTES
+                                    activeMetadataReserveBytes()
                             )
                             .build();
                 } catch (IOException error) {
@@ -534,6 +740,8 @@ public class VideoOptimizerPlugin extends Plugin {
             File output,
             int width,
             int height,
+            int sourceWidth,
+            int sourceHeight,
             long durationMs,
             long sourceSizeBytes
     ) {
@@ -556,8 +764,20 @@ public class VideoOptimizerPlugin extends Plugin {
                         sourceSizeBytes,
                         new IOException("Could not produce a smaller fast-start MP4.")
                 );
+            } else if (sourceMeetsProfileConstraints(
+                    sourceWidth,
+                    sourceHeight,
+                    durationMs,
+                    sourceSizeBytes
+            )) {
+                fallbackToOriginal(
+                        call,
+                        input,
+                        sourceSizeBytes,
+                        new IOException("The source already meets this upload profile.")
+                );
             } else {
-                failOptimization(call, "Could not produce a smaller fast-start MP4 below 300 MB.", null);
+                failOptimization(call, "Could not produce a smaller optimized video within its size target.", null);
             }
             return;
         }
@@ -566,6 +786,11 @@ public class VideoOptimizerPlugin extends Plugin {
         activeOutput = null;
         fallbackInProgress = false;
         activeLongVideoFlow = false;
+        File inputFile = activeInputFile;
+        activeInputFile = null;
+        activeInputContentType = null;
+        activeProfile = "reel";
+        if (inputFile != null) inputFile.delete();
         notifyProgress(100);
         JSObject response = new JSObject();
         response.put("cancelled", false);
@@ -637,9 +862,14 @@ public class VideoOptimizerPlugin extends Plugin {
         activeCall = null;
         activeTransformer = null;
         activeOutput = null;
+        File inputFile = activeInputFile;
+        activeInputFile = null;
+        activeInputContentType = null;
         fallbackInProgress = false;
         activeLongVideoFlow = false;
+        activeProfile = "reel";
         if (output != null) output.delete();
+        if (inputFile != null) inputFile.delete();
         if (error == null) call.reject(message);
         else call.reject(
                 message,
@@ -670,6 +900,12 @@ public class VideoOptimizerPlugin extends Plugin {
     private long targetOutputBytes(long inputSize) {
         long maxTargetBytes = activeOutputTargetBytes();
         if (inputSize <= 0L) return maxTargetBytes;
+        if ("reel".equals(activeProfile)) {
+            return Math.min(maxTargetBytes, Math.max(20_000_000L, inputSize / 2L));
+        }
+        if ("moment".equals(activeProfile) || "chat".equals(activeProfile)) {
+            return Math.min(maxTargetBytes, Math.max(5_000_000L, inputSize / 2L));
+        }
         return Math.min(
                 maxTargetBytes,
                 Math.max(MIN_LARGE_OUTPUT_BYTES, inputSize / 2L)
@@ -677,27 +913,85 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private long activeOutputTargetBytes() {
-        return activeLongVideoFlow ? MAX_LARGE_OUTPUT_BYTES : LEGACY_MAX_OUTPUT_TARGET_BYTES;
+        if (activeLongVideoFlow) return MAX_LARGE_OUTPUT_BYTES;
+        if ("moment".equals(activeProfile)) return MOMENT_MAX_OUTPUT_BYTES;
+        if ("chat".equals(activeProfile)) return CHAT_MAX_OUTPUT_BYTES;
+        if ("reel".equals(activeProfile)) return REEL_MAX_OUTPUT_BYTES;
+        return MAX_LARGE_OUTPUT_BYTES;
     }
 
     private long maxEncodedOutputBytes() {
-        return activeLongVideoFlow ? MAX_INPUT_BYTES : LEGACY_MAX_OUTPUT_BYTES;
+        if (activeLongVideoFlow) return MAX_INPUT_BYTES;
+        return activeOutputTargetBytes();
+    }
+
+    private int activeMaxShortSide() {
+        return "chat".equals(activeProfile) ? CHAT_MAX_SHORT_SIDE : MAX_SHORT_SIDE;
+    }
+
+    private int activeAudioBitrate() {
+        return activeLongVideoFlow ? AUDIO_BITRATE : COMPACT_AUDIO_BITRATE;
+    }
+
+    private int activeMinimumVideoBitrate() {
+        return activeLongVideoFlow ? MIN_VIDEO_BITRATE : MIN_COMPACT_VIDEO_BITRATE;
+    }
+
+    private int activeMaxVideoBitrate(int shortSide) {
+        if (activeLongVideoFlow) return shortSide >= 1080 ? 4_200_000 : MIN_VIDEO_BITRATE;
+        if ("reel".equals(activeProfile)) return MAX_REEL_VIDEO_BITRATE;
+        if ("moment".equals(activeProfile)) return MAX_MOMENT_VIDEO_BITRATE;
+        if ("chat".equals(activeProfile)) return MAX_CHAT_VIDEO_BITRATE;
+        return MAX_MOMENT_VIDEO_BITRATE;
+    }
+
+    private int activeMetadataReserveBytes() {
+        return activeLongVideoFlow || "longVideo".equals(activeProfile)
+                ? MP4_FRONT_METADATA_RESERVE_BYTES
+                : 512_000;
+    }
+
+    private boolean profileMayReuseCompliantSource() {
+        return "moment".equals(activeProfile) || "chat".equals(activeProfile);
+    }
+
+    private boolean sourceMeetsProfileConstraints(
+            int width,
+            int height,
+            long durationMs,
+            long sourceSizeBytes
+    ) {
+        if (activeLongVideoFlow || durationMs <= 0 || sourceSizeBytes <= 0 ||
+                sourceSizeBytes > maxEncodedOutputBytes() ||
+                Math.min(width, height) > activeMaxShortSide()) {
+            return false;
+        }
+        long averageBitrate = sourceSizeBytes * 8_000L / durationMs;
+        return averageBitrate <= activeMaxVideoBitrate(Math.min(width, height)) +
+                activeAudioBitrate();
+    }
+
+    private static String normalizedProfile(String profile) {
+        if ("moment".equals(profile) || "chat".equals(profile)) return profile;
+        return "reel".equals(profile) ? profile : "reel";
     }
 
     private static int targetVideoBitrate(
-            int shortSide,
             long durationMs,
-            long targetOutputBytes
+            long targetOutputBytes,
+            int qualityCeiling,
+            int minimumBitrate,
+            int audioBitrate,
+            long metadataReserve
     ) {
-        int qualityCeiling = shortSide >= 1080 ? 4_200_000 : 2_500_000;
         long mediaBytes = Math.max(
                 1L,
-                targetOutputBytes - MP4_FRONT_METADATA_RESERVE_BYTES
+                targetOutputBytes - metadataReserve
         );
         long totalBitrateBudget = (mediaBytes * 8_000L) / durationMs;
-        long videoBitrateBudget = totalBitrateBudget - AUDIO_BITRATE;
+        long videoBitrateBudget = totalBitrateBudget - audioBitrate;
         return (int) Math.max(
-                MIN_VIDEO_BITRATE,
+                minimumBitrate,
                 Math.min((long) qualityCeiling, videoBitrateBudget)
         );
     }

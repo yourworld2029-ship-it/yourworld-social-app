@@ -22,7 +22,11 @@ import { parseSharedMomentContent, type SharedMomentContent } from "@/lib/moment
 import {
   normalizeAutoDeleteSetting,
 } from "@/lib/auto-delete";
-import { optimizeVideoBlob } from "@/lib/video-compression";
+import { compressVideoBlobToBudget } from "@/lib/video-compression";
+import {
+  compressNativeVideoBlob,
+  supportsNativeVideoOptimization,
+} from "@/lib/native-video-optimization";
 import { registerUniqueView } from "@/lib/unique-views";
 
 
@@ -525,9 +529,39 @@ async function uploadMomentMedia(
     blob.type ||
     hinted ||
     (mediaType === "video" ? "video/mp4" : mediaType === "audio" ? "audio/mpeg" : "image/jpeg");
-  const uploadBlob = type.startsWith("video/")
-    ? await optimizeVideoBlob(blob, (percent, detail) => onProgress?.(percent, detail))
-    : blob;
+  let uploadBlob = blob;
+  if (type.startsWith("video/")) {
+    const videoBlob = blob.type.startsWith("video/")
+      ? blob
+      : new Blob([blob], { type });
+    const reportCompressionProgress = (percent: number) =>
+      onProgress?.(Math.min(45, Math.round(percent * 0.45)), "Optimizing Moment video");
+    const budget = {
+      targetTier: "1080p" as const,
+      maxBytes: 12_000_000,
+      maxVideoBitrate: 2_500_000,
+      minVideoBitrate: 300_000,
+    };
+    if (supportsNativeVideoOptimization()) {
+      try {
+        uploadBlob = await compressNativeVideoBlob(
+          videoBlob,
+          "moment",
+          reportCompressionProgress,
+        );
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        console.warn("Native Moment video compression failed; trying browser encoding.", error);
+        uploadBlob = await compressVideoBlobToBudget(videoBlob, budget, (percent) =>
+          reportCompressionProgress(percent),
+        );
+      }
+    } else {
+      uploadBlob = await compressVideoBlobToBudget(videoBlob, budget, (percent) =>
+        reportCompressionProgress(percent),
+      );
+    }
+  }
   const uploadType = uploadBlob.type || type;
   const ext = uploadType.includes("audio")
     ? type.includes("wav")

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   compressLongVideoByTier,
   getLongVideoCompressionPlan,
+  getVideoUploadBudgetBitrate,
   hasFastStartMp4Layout,
   LONG_VIDEO_AUDIO_BITRATE,
   markVideoBlobAsUploadReady,
@@ -49,6 +50,42 @@ test("quality conversion downsizes without upscaling the source", () => {
 
 test("upload optimization targets 2500 kbps video before audio overhead", () => {
   assert.equal(VIDEO_UPLOAD_BITRATE, 2_500_000);
+});
+
+test("Reel, Moment, and chat video budgets derive bitrate below their output caps", () => {
+  assert.equal(
+    getVideoUploadBudgetBitrate(90, {
+      targetTier: "1080p",
+      maxBytes: 40_000_000,
+      maxVideoBitrate: 3_000_000,
+    }),
+    3_000_000,
+  );
+  assert.equal(
+    getVideoUploadBudgetBitrate(60, {
+      targetTier: "1080p",
+      maxBytes: 12_000_000,
+      maxVideoBitrate: 2_500_000,
+    }),
+    1_472_000,
+  );
+  assert.equal(
+    getVideoUploadBudgetBitrate(60, {
+      targetTier: "720p",
+      maxBytes: 15_000_000,
+      maxVideoBitrate: 1_800_000,
+    }),
+    1_800_000,
+  );
+  assert.throws(
+    () =>
+      getVideoUploadBudgetBitrate(600, {
+        targetTier: "720p",
+        maxBytes: 15_000_000,
+        maxVideoBitrate: 1_800_000,
+      }),
+    /too long to fit/,
+  );
 });
 
 test("direct-upload fallback bypasses browser-side video re-encoding", async () => {
