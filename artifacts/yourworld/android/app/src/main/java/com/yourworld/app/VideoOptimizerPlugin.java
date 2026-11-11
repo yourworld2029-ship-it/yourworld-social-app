@@ -77,6 +77,7 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final String LOW_STORAGE_MESSAGE =
             "Please free up at least 500 MB space to optimize and upload video.";
     private static final long REEL_MAX_OUTPUT_BYTES = 40_000_000L;
+    private static final long REEL_MAX_INPUT_BYTES = 500L * 1024L * 1024L;
     private static final long MOMENT_MAX_OUTPUT_BYTES = 12_000_000L;
     private static final long CHAT_MAX_OUTPUT_BYTES = 15_000_000L;
     private static final long MAX_INPUT_BYTES = 2_000_000_000L;
@@ -416,6 +417,12 @@ public class VideoOptimizerPlugin extends Plugin {
 
     private void startOptimization(PluginCall call, Uri input) throws Exception {
         long inputSize = contentLength(input);
+        if (!activeLongVideoFlow && "reel".equals(activeProfile) &&
+                inputSize > REEL_MAX_INPUT_BYTES) {
+            throw new IOException(
+                    "Reels support source videos up to 500 MiB. Larger videos must use Videos upload."
+            );
+        }
         if (inputSize > MAX_INPUT_BYTES) {
             throw new IOException("Videos must be 2 GB or smaller.");
         }
@@ -917,9 +924,7 @@ public class VideoOptimizerPlugin extends Plugin {
             long sourceSizeBytes
     ) {
         if (durationMs < 5_000L || durationMs > 90_000L ||
-                sourceSizeBytes <= 0L || sourceSizeBytes > REEL_MAX_OUTPUT_BYTES ||
-                width <= 0 || height <= 0 ||
-                Math.min(width, height) > MAX_SHORT_SIDE) {
+                sourceSizeBytes <= 0L || sourceSizeBytes > REEL_MAX_OUTPUT_BYTES) {
             return false;
         }
         return true;

@@ -170,6 +170,11 @@ function DirectReelUploadPage() {
       setError("Choose a video file.");
       return;
     }
+    const sourceSizeError = getReelVideoSizeError(pickedFile.size);
+    if (sourceSizeError) {
+      setError(sourceSizeError);
+      return;
+    }
     let nextFile = pickedFile;
     if (!alreadyOptimized) {
       setCompressionPending(true);
