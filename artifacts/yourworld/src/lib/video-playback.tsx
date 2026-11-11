@@ -39,6 +39,7 @@ import {
   fetchLongVideoCaptions,
   LONG_VIDEO_CAPTION_LANGUAGES,
   longVideoCaptionLanguageLabel,
+  startLongVideoCaptionPrefetch,
   type LongVideoCaptionLanguage,
 } from "@/lib/long-video-captions";
 import {
@@ -111,6 +112,17 @@ function readSavedCaptionLanguage(): LongVideoCaptionLanguage | null {
   const saved = window.localStorage.getItem("yw:long-video-captions-language");
   if (!saved || saved === "off") return null;
   return LONG_VIDEO_CAPTION_LANGUAGES.find((language) => language.id === saved)?.id ?? null;
+}
+
+function readLastCaptionLanguage(): LongVideoCaptionLanguage {
+  const activeLanguage = readSavedCaptionLanguage();
+  if (activeLanguage) return activeLanguage;
+  if (typeof window === "undefined") return "auto";
+  const saved = window.localStorage.getItem("yw:long-video-captions-last-language");
+  return (
+    LONG_VIDEO_CAPTION_LANGUAGES.find((language) => language.id === saved)?.id ??
+    "auto"
+  );
 }
 
 function qualityLabel(quality: QualityId, activeHeight?: number | null) {
@@ -483,11 +495,15 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   const [settingsMenu, setSettingsMenu] = useState<"closed" | "root" | "speed" | "quality">("closed");
   const [captionLanguage, setCaptionLanguage] =
     useState<LongVideoCaptionLanguage | null>(readSavedCaptionLanguage);
+  const [lastCaptionLanguage, setLastCaptionLanguage] =
+    useState<LongVideoCaptionLanguage>(readLastCaptionLanguage);
+  const captionLanguageRef = useRef(captionLanguage);
+  captionLanguageRef.current = captionLanguage;
   const [captionTrack, setCaptionTrack] = useState<ActiveCaptionTrack | null>(null);
+  const captionTrackRef = useRef<ActiveCaptionTrack | null>(null);
   const captionTrackUrlRef = useRef<string | null>(null);
   const [captionSheetOpen, setCaptionSheetOpen] = useState(false);
   const [captionLoadingVideoId, setCaptionLoadingVideoId] = useState<string | null>(null);
-  const [captionLoadNonce, setCaptionLoadNonce] = useState(0);
   const [visibleCaptionText, setVisibleCaptionText] = useState("");
   const [settingsMenuPlacement, setSettingsMenuPlacement] =
     useState<PlayerMenuPlacement | null>(null);
@@ -926,32 +942,68 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   const selectCaptionLanguage = useCallback(
     (language: LongVideoCaptionLanguage | null) => {
       setCaptionLanguage(language);
+      if (language) setLastCaptionLanguage(language);
       setCaptionSheetOpen(false);
-      setCaptionLoadNonce((nonce) => nonce + 1);
       try {
         window.localStorage.setItem(
           "yw:long-video-captions-language",
           language ?? "off",
         );
+        if (language) {
+          window.localStorage.setItem(
+            "yw:long-video-captions-last-language",
+            language,
+          );
+        } else if (lastCaptionLanguage) {
+          window.localStorage.setItem(
+            "yw:long-video-captions-last-language",
+            lastCaptionLanguage,
+          );
+        }
       } catch {
         // Caption selection still applies for this session if storage is unavailable.
       }
     },
-    [],
+    [lastCaptionLanguage],
   );
+  const toggleCaptions = useCallback(() => {
+    selectCaptionLanguage(captionLanguage ? null : lastCaptionLanguage);
+  }, [captionLanguage, lastCaptionLanguage, selectCaptionLanguage]);
+  useEffect(() => {
+    const videoId = activeVideo?.id;
+    if (!isLongVideoWatchRoute || !videoId) return;
+    void startLongVideoCaptionPrefetch(videoId, lastCaptionLanguage).catch(
+      () => undefined,
+    );
+  }, [activeVideo?.id, isLongVideoWatchRoute, lastCaptionLanguage]);
   useEffect(() => {
     const videoId = activeVideo?.id;
     const language = captionLanguage;
-    const previousUrl = captionTrackUrlRef.current;
-    if (previousUrl) URL.revokeObjectURL(previousUrl);
-    captionTrackUrlRef.current = null;
-    setCaptionTrack(null);
-    setVisibleCaptionText("");
-
     if (!isLongVideoWatchRoute || !videoId || !language) {
+      const previousUrl = captionTrackUrlRef.current;
+      if (previousUrl) URL.revokeObjectURL(previousUrl);
+      captionTrackUrlRef.current = null;
+      captionTrackRef.current = null;
+      setCaptionTrack(null);
+      setVisibleCaptionText("");
       setCaptionLoadingVideoId(null);
       return;
     }
+    const existingTrack = captionTrackRef.current;
+    if (
+      existingTrack?.videoId === videoId &&
+      existingTrack.language === language
+    ) {
+      setCaptionLoadingVideoId(null);
+      return;
+    }
+
+    const previousUrl = captionTrackUrlRef.current;
+    if (previousUrl) URL.revokeObjectURL(previousUrl);
+    captionTrackUrlRef.current = null;
+    captionTrackRef.current = null;
+    setCaptionTrack(null);
+    setVisibleCaptionText("");
 
     const controller = new AbortController();
     setCaptionLoadingVideoId(videoId);
@@ -966,16 +1018,20 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         const url = URL.createObjectURL(
           new Blob([document.vtt], { type: "text/vtt;charset=utf-8" }),
         );
+        const track = { videoId, language, url };
         captionTrackUrlRef.current = url;
-        setCaptionTrack({ videoId, language, url });
+        captionTrackRef.current = track;
+        setCaptionTrack(track);
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : "Captions could not be generated for this video.",
-        );
+        if (captionLanguageRef.current === language) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : "Captions could not be generated for this video.",
+          );
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setCaptionLoadingVideoId(null);
@@ -986,11 +1042,11 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       const currentUrl = captionTrackUrlRef.current;
       if (currentUrl) URL.revokeObjectURL(currentUrl);
       captionTrackUrlRef.current = null;
+      captionTrackRef.current = null;
     };
   }, [
     activeVideo?.id,
     captionLanguage,
-    captionLoadNonce,
     isLongVideoWatchRoute,
   ]);
   useEffect(() => {
@@ -1027,7 +1083,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       trackElement.removeEventListener("load", handleTrackLoad);
       textTrack.mode = "disabled";
     };
-  }, [activeVideo?.id, captionTrack?.url]);
+  }, [activeVideo?.id, captionLanguage, captionTrack?.url]);
   useEffect(() => {
     if (!isAndroidApp || !isLongVideoWatchRoute) return;
 
@@ -3026,7 +3082,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
               <div
                 aria-live="polite"
                 aria-atomic="true"
-                className="pointer-events-none absolute inset-x-4 bottom-20 z-[40] mx-auto max-w-[min(90%,44rem)] whitespace-pre-line rounded-lg bg-black/80 px-3 py-2 text-center text-sm font-semibold leading-snug text-white shadow-xl sm:text-base"
+                className="pointer-events-none absolute inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-[40] mx-auto line-clamp-2 max-w-[min(88%,42rem)] whitespace-pre-line rounded-md bg-black/65 px-2.5 py-1.5 text-center text-xs font-medium leading-snug text-white shadow-md sm:text-sm"
                 data-testid="long-video-caption-cue"
               >
                 {visibleCaptionText}
@@ -3402,7 +3458,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                     onClick={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
-                      openCaptionSelection();
+                      toggleCaptions();
                       markControlsActivity();
                     }}
                     onPointerDown={(event) => event.stopPropagation()}
@@ -3413,16 +3469,10 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                     } ${
                       controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"
                     }`}
-                    aria-label="Choose captions and subtitle language"
+                    aria-label={captionLanguage ? "Turn captions off" : "Turn captions on"}
                     aria-pressed={captionLanguage !== null}
                     data-testid="long-video-caption-button"
                   >
-                    {captionLoadingVideoId === activeVideo.id ? (
-                      <span
-                        aria-hidden="true"
-                        className="h-3 w-3 animate-spin rounded-full border border-white/35 border-t-white"
-                      />
-                    ) : null}
                     CC
                   </button>
                 ) : null}

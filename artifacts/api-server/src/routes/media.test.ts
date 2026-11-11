@@ -182,6 +182,76 @@ test("caption generation rejects Reel rows before accessing media or AI", async 
   assert.match(String(payload.error), /long-form videos/);
 });
 
+test("long-video caption prefetch returns immediately and stays behind video authorization", async (t) => {
+  setTestEnvironment(t);
+  const previousOpenAiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
+  const previousOpenAiBaseUrl = process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
+  process.env.AI_INTEGRATIONS_OPENAI_API_KEY = "test-openai-key";
+  process.env.AI_INTEGRATIONS_OPENAI_BASE_URL = "https://openai.test/v1";
+  t.after(() => {
+    if (previousOpenAiKey === undefined) delete process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
+    else process.env.AI_INTEGRATIONS_OPENAI_API_KEY = previousOpenAiKey;
+    if (previousOpenAiBaseUrl === undefined) delete process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
+    else process.env.AI_INTEGRATIONS_OPENAI_BASE_URL = previousOpenAiBaseUrl;
+  });
+
+  const postId = "1b5f8a5b-7d6c-4a2c-9e10-7a9c5f3d2b1a";
+  const sourceFetchRelease = { resolve: () => {} };
+  let sourceFetchStartedResolve = () => {};
+  const sourceFetchStarted = new Promise<void>((resolve) => {
+    sourceFetchStartedResolve = resolve;
+  });
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: Parameters<typeof fetch>[0]) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/auth/v1/user") {
+        return jsonResponse({ id: "caption-owner" });
+      }
+      if (url.pathname === "/rest/v1/posts") {
+        return jsonResponse([{
+          id: postId,
+          user_id: "caption-owner",
+          kind: "video",
+          video_url: "videos/caption-owner/source.mp4",
+          media_url: "videos/caption-owner/source.mp4",
+        }]);
+      }
+      if (url.pathname.includes("/.captions/")) {
+        return jsonResponse({ error: "not found" }, 404);
+      }
+      if (url.pathname === "/storage/v1/object/sign/videos/caption-owner/source.mp4") {
+        return jsonResponse({ signedURL: "https://source.test/source.mp4" });
+      }
+      if (url.hostname === "source.test") {
+        sourceFetchStartedResolve();
+        await new Promise<void>((resolve) => {
+          sourceFetchRelease.resolve = resolve;
+        });
+        return jsonResponse({ error: "source unavailable for background test" }, 404);
+      }
+      return jsonResponse({ error: `Unexpected mocked request: ${url.pathname}` }, 500);
+    },
+  );
+
+  const baseUrl = await startServer(t);
+  const response = await nativeFetch(`${baseUrl}/api/media/captions`, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer test-user-access-token",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ postId, language: "auto", background: true }),
+  });
+
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), { status: "processing" });
+  await sourceFetchStarted;
+  sourceFetchRelease.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+});
+
 test("Cloudflare TUS creation exposes protocol headers to native WebViews", async (t) => {
   setTestEnvironment(t);
   t.mock.method(

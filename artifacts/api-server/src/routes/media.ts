@@ -60,6 +60,7 @@ const SIGNED_SOURCE_TTL_SECONDS = 60 * 60;
 let activeTranscodes = 0;
 const captionGenerationWindows = new Map<string, number[]>();
 const captionJobs = new Map<string, Promise<VideoCaptionDocument>>();
+const captionPrefetchJobs = new Map<string, Promise<void>>();
 
 function maxVideoBytesForBucket(bucket: string) {
   return bucket === "reels" ? MAX_REEL_VIDEO_BYTES : MAX_VIDEO_BYTES;
@@ -1891,6 +1892,7 @@ router.post("/media/captions", async (req, res): Promise<void> => {
   res.setHeader("Cache-Control", "no-store");
   const postId = typeof req.body?.postId === "string" ? req.body.postId.trim() : "";
   const language = parseVideoCaptionLanguage(req.body?.language);
+  const background = req.body?.background === true;
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(postId) ||
     !language
@@ -1940,6 +1942,67 @@ router.post("/media/captions", async (req, res): Promise<void> => {
   if (cached) {
     res.status(200).json(cached);
     return;
+  }
+
+  const generationKey = `${sourceKey}:${language}`;
+  if (background) {
+    if (
+      captionPrefetchJobs.has(generationKey) ||
+      captionJobs.has(generationKey)
+    ) {
+      res.status(202).json({ status: "processing" });
+      return;
+    }
+
+    const openai = captionOpenAiClient();
+    if (!openai) {
+      res.status(503).json({ error: "Automatic captions are temporarily unavailable." });
+      return;
+    }
+    if (!checkCaptionRateLimit(authorized.userId)) {
+      res.status(429).json({ error: "Please wait before generating captions for more videos." });
+      return;
+    }
+
+    const job = (async () => {
+      try {
+        const sourceUrl = (await getCaptionSourceUrl(req, authorized)).url;
+        await loadOrCreateCaptionDocument(
+          req,
+          authorized,
+          sourceUrl,
+          sourceKey,
+          language,
+        );
+      } catch (error) {
+        req.log.warn(
+          { err: error, postId, language },
+          "Background long-video caption generation failed",
+        );
+      }
+    })();
+    captionPrefetchJobs.set(generationKey, job);
+    void job.finally(() => {
+      if (captionPrefetchJobs.get(generationKey) === job) {
+        captionPrefetchJobs.delete(generationKey);
+      }
+    });
+    res.status(202).json({ status: "processing" });
+    return;
+  }
+
+  const activePrefetch = captionPrefetchJobs.get(generationKey);
+  if (activePrefetch) {
+    await activePrefetch;
+    const completed = await readCaptionObject(
+      config.url,
+      config.serviceRoleKey,
+      targetPath,
+    );
+    if (completed) {
+      res.status(200).json(completed);
+      return;
+    }
   }
 
   const openai = captionOpenAiClient();
