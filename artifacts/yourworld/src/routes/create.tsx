@@ -193,8 +193,13 @@ function DirectReelUploadPage() {
           { type: optimized.type || "video/mp4", lastModified: Date.now() },
         );
       } catch (error) {
-        setError(error instanceof Error ? error.message : "Could not optimize this video.");
-        return;
+        if (pickedFile.size > REEL_MAX_UPLOAD_BYTES) {
+          setError(error instanceof Error ? error.message : "Could not optimize this video.");
+          return;
+        }
+        // A source already within the Reel output budget does not need to be
+        // rejected just because the optional re-encode failed.
+        nextFile = pickedFile;
       } finally {
         setCompressionPending(false);
       }

@@ -356,6 +356,12 @@ public class VideoOptimizerPlugin extends Plugin {
         try {
             startOptimization(call, input);
         } catch (Exception error) {
+            long inputSize = contentLength(input);
+            if ("reel".equals(activeProfile) &&
+                    inputSize > 0L && inputSize <= REEL_MAX_OUTPUT_BYTES) {
+                reuseCompliantReelSource(call, input, inputSize);
+                return;
+            }
             String message = error.getMessage();
             failOptimization(
                     call,
@@ -550,8 +556,6 @@ public class VideoOptimizerPlugin extends Plugin {
                             handleReelOptimizationError(
                                     call,
                                     input,
-                                    sourceWidth,
-                                    sourceHeight,
                                     durationMs,
                                     inputSize,
                                     exportException
@@ -794,16 +798,12 @@ public class VideoOptimizerPlugin extends Plugin {
                         new IOException("Could not produce a smaller fast-start MP4.")
                 );
             } else if ("reel".equals(activeProfile) && sourceMeetsReelConstraints(
-                    sourceWidth,
-                    sourceHeight,
                     durationMs,
                     sourceSizeBytes
             )) {
                 handleReelOptimizationError(
                         call,
                         input,
-                        sourceWidth,
-                        sourceHeight,
                         durationMs,
                         sourceSizeBytes,
                         new IOException("Could not produce a smaller Reel video.")
@@ -852,8 +852,6 @@ public class VideoOptimizerPlugin extends Plugin {
     private void handleReelOptimizationError(
             PluginCall call,
             Uri input,
-            int sourceWidth,
-            int sourceHeight,
             long durationMs,
             long sourceSizeBytes,
             Throwable cause
@@ -872,8 +870,6 @@ public class VideoOptimizerPlugin extends Plugin {
         }
 
         if (sourceMeetsReelConstraints(
-                sourceWidth,
-                sourceHeight,
                 durationMs,
                 sourceSizeBytes
         )) {
@@ -918,8 +914,6 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private boolean sourceMeetsReelConstraints(
-            int width,
-            int height,
             long durationMs,
             long sourceSizeBytes
     ) {
