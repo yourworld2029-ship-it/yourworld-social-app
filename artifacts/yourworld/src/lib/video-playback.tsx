@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/sheet";
 import {
   fetchLongVideoCaptions,
+  getLockedProfileLongVideoCaptionLanguage,
   getCachedLongVideoCaptions,
   LONG_VIDEO_CAPTION_LANGUAGES,
   longVideoCaptionLanguageLabel,
@@ -488,6 +489,8 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   );
   const [lastCaptionLanguage, setLastCaptionLanguage] =
     useState<LongVideoCaptionLanguage>(readLastCaptionLanguage);
+  const [lockedProfileCaptionLanguage, setLockedProfileCaptionLanguage] =
+    useState<LongVideoCaptionLanguage | null>(null);
   const captionLanguageRef = useRef(captionLanguage);
   captionLanguageRef.current = captionLanguage;
   const [captionTrack, setCaptionTrack] = useState<ActiveCaptionTrack | null>(null);
@@ -953,9 +956,18 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     },
     [lastCaptionLanguage],
   );
+  const captionLanguageForNextEnable = useCallback(() => {
+    if (!lockedProfileCaptionLanguage) return lastCaptionLanguage;
+    if (captionTracksByLanguageRef.current.has(lockedProfileCaptionLanguage)) {
+      return lockedProfileCaptionLanguage;
+    }
+    if (captionTracksByLanguageRef.current.has("en")) return "en";
+    if (captionTracksByLanguageRef.current.has("auto")) return "auto";
+    return "en";
+  }, [lastCaptionLanguage, lockedProfileCaptionLanguage]);
   const toggleCaptions = useCallback(() => {
-    selectCaptionLanguage(captionLanguage ? null : lastCaptionLanguage);
-  }, [captionLanguage, lastCaptionLanguage, selectCaptionLanguage]);
+    selectCaptionLanguage(captionLanguage ? null : captionLanguageForNextEnable());
+  }, [captionLanguage, captionLanguageForNextEnable, selectCaptionLanguage]);
   const installCaptionDocument = useCallback(
     (videoId: string, language: LongVideoCaptionLanguage, document: LongVideoCaptionDocument) => {
       if (activeVideoRef.current?.id !== videoId) return;
@@ -985,6 +997,39 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         for (const document of documents) {
           installCaptionDocument(videoId, document.language, document);
         }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeVideo?.id, installCaptionDocument, isLongVideoWatchRoute]);
+  useEffect(() => {
+    const videoId = activeVideo?.id;
+    if (!isLongVideoWatchRoute || !videoId) {
+      setLockedProfileCaptionLanguage(null);
+      return;
+    }
+    let cancelled = false;
+    setLockedProfileCaptionLanguage(null);
+    void getLockedProfileLongVideoCaptionLanguage()
+      .then((language) => {
+        if (cancelled || !language) return;
+        setLockedProfileCaptionLanguage(language);
+        void getCachedLongVideoCaptions(videoId, language)
+          .then((cached) => {
+            if (cancelled) return cached;
+            if (cached) {
+              installCaptionDocument(videoId, language, cached);
+              return cached;
+            }
+            return startLongVideoCaptionPrefetch(videoId, language);
+          })
+          .then((document) => {
+            if (!cancelled && document) {
+              installCaptionDocument(videoId, language, document);
+            }
+          })
+          .catch(() => undefined);
       })
       .catch(() => undefined);
     return () => {

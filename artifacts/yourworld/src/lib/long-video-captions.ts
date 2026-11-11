@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { mediaApiUrl } from "@/lib/media-api-url";
+import { countryCodeForSportsCountry } from "@/lib/sports-country";
 import { createStore, del, entries, get, set } from "idb-keyval";
 
 export const LONG_VIDEO_CAPTION_LANGUAGES = [
@@ -15,6 +16,68 @@ export const LONG_VIDEO_CAPTION_LANGUAGES = [
 ] as const;
 
 export type LongVideoCaptionLanguage = (typeof LONG_VIDEO_CAPTION_LANGUAGES)[number]["id"];
+
+const COUNTRY_PRIMARY_CAPTION_LANGUAGES: Record<string, LongVideoCaptionLanguage> = {
+  AE: "ar",
+  AR: "es",
+  BH: "ar",
+  BE: "fr",
+  BO: "es",
+  BR: "pt",
+  CH: "fr",
+  CL: "es",
+  CO: "es",
+  CR: "es",
+  CU: "es",
+  DE: "de",
+  DO: "es",
+  DZ: "ar",
+  EC: "es",
+  EG: "ar",
+  ES: "es",
+  FR: "fr",
+  GT: "es",
+  HN: "es",
+  IN: "hi",
+  IQ: "ar",
+  IT: "it",
+  JO: "ar",
+  KW: "ar",
+  LB: "ar",
+  MA: "ar",
+  MX: "es",
+  NI: "es",
+  OM: "ar",
+  PA: "es",
+  PE: "es",
+  PY: "es",
+  PT: "pt",
+  QA: "ar",
+  SA: "ar",
+  SV: "es",
+  TN: "ar",
+  AT: "de",
+  UY: "es",
+  VE: "es",
+  YE: "ar",
+};
+
+const LOCKED_PROFILE_CAPTION_LANGUAGES: Record<string, LongVideoCaptionLanguage> = {
+  AU: "en",
+  CA: "en",
+  GB: "en",
+  IE: "en",
+  NZ: "en",
+  SG: "en",
+  US: "en",
+  ...COUNTRY_PRIMARY_CAPTION_LANGUAGES,
+};
+
+export function lockedProfileCaptionLanguage(country: string, countryLocked: boolean) {
+  if (!countryLocked) return null;
+  const countryCode = countryCodeForSportsCountry(country);
+  return countryCode ? LOCKED_PROFILE_CAPTION_LANGUAGES[countryCode] ?? "en" : null;
+}
 
 export type LongVideoCaptionCue = {
   start: number;
@@ -204,6 +267,24 @@ export async function prefetchCachedLongVideoCaptionTracks(
   return documents;
 }
 
+export async function getLockedProfileLongVideoCaptionLanguage() {
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) throw sessionError;
+  const userId = sessionData.session?.user.id;
+  if (!userId) return null;
+
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("country,country_locked")
+    .eq("id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  return lockedProfileCaptionLanguage(
+    typeof data?.country === "string" ? data.country : "",
+    data?.country_locked === true,
+  );
+}
+
 export async function fetchLongVideoCaptions(
   postId: string,
   language: LongVideoCaptionLanguage,
@@ -337,4 +418,49 @@ export async function startLongVideoCaptionPrefetch(
   });
   captionPrefetchRequests.set(key, trackedRequest);
   return trackedRequest;
+}
+
+export async function startLongVideoCaptionDefaultsPrefetch(postId: string) {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  const session = data.session;
+  if (!session?.access_token || !session.user.id) return;
+
+  const response = await fetch(mediaApiUrl("/api/media/captions"), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${session.access_token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ postId, defaultTracks: true }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message =
+      payload &&
+      typeof payload === "object" &&
+      "error" in payload &&
+      typeof payload.error === "string"
+        ? payload.error
+        : "Default captions could not be queued.";
+    throw new Error(message);
+  }
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "documents" in payload &&
+    Array.isArray(payload.documents)
+  ) {
+    for (const document of payload.documents.filter(isLongVideoCaptionDocument)) {
+      rememberCaptionDocument(postId, document.language, session.user.id, document);
+    }
+    return;
+  }
+  if (payload && typeof payload === "object" && "status" in payload && payload.status === "processing") {
+    void Promise.all([
+      fetchLongVideoCaptions(postId, "auto"),
+      fetchLongVideoCaptions(postId, "en"),
+    ]).catch(() => undefined);
+  }
 }

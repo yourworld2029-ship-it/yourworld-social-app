@@ -4,6 +4,7 @@ import {
   isLongVideoCaptionDocument,
   longVideoCaptionLanguageLabel,
   longVideoCaptionTextAtTime,
+  lockedProfileCaptionLanguage,
 } from "./long-video-captions";
 
 test("long-video caption documents validate language, VTT and timed cues", () => {
@@ -32,6 +33,15 @@ test("long-video caption documents validate language, VTT and timed cues", () =>
 test("caption language labels are available for the player selection sheet", () => {
   assert.equal(longVideoCaptionLanguageLabel("auto"), "Original (auto-detect)");
   assert.equal(longVideoCaptionLanguageLabel("es"), "Spanish");
+});
+
+test("locked profile countries resolve to a supported primary-language caption track", () => {
+  assert.equal(lockedProfileCaptionLanguage("India", true), "hi");
+  assert.equal(lockedProfileCaptionLanguage("Spain", true), "es");
+  assert.equal(lockedProfileCaptionLanguage("Argentina", true), "es");
+  assert.equal(lockedProfileCaptionLanguage("United States", true), "en");
+  assert.equal(lockedProfileCaptionLanguage("India", false), null);
+  assert.equal(lockedProfileCaptionLanguage("Japan", true), "en");
 });
 
 test("timed JSON captions resolve synchronously at the current playback time", () => {

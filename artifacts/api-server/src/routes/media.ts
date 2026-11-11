@@ -1866,7 +1866,10 @@ router.post("/media/cloudflare-stream-asset", async (req, res): Promise<void> =>
 router.post("/media/captions", async (req, res): Promise<void> => {
   res.setHeader("Cache-Control", "no-store");
   const postId = typeof req.body?.postId === "string" ? req.body.postId.trim() : "";
-  const language = parseVideoCaptionLanguage(req.body?.language);
+  const defaultTracks = req.body?.defaultTracks === true;
+  const language = defaultTracks
+    ? "auto"
+    : parseVideoCaptionLanguage(req.body?.language);
   const cachedOnly = req.body?.cachedOnly === true;
   const background = req.body?.background === true;
   if (
@@ -1933,6 +1936,72 @@ router.post("/media/captions", async (req, res): Promise<void> => {
     config.serviceRoleKey,
     targetPath,
   );
+  if (defaultTracks) {
+    const englishPath = captionCachePath(
+      String(row.user_id),
+      postId,
+      sourceKey,
+      "en",
+    );
+    const englishCached = await readCaptionObject(
+      config.url,
+      config.serviceRoleKey,
+      englishPath,
+    );
+    if (cached && englishCached) {
+      res.status(200).json({ documents: [cached, englishCached] });
+      return;
+    }
+
+    const defaultsJobKey = `${sourceKey}:default-tracks`;
+    if (captionPrefetchJobs.has(defaultsJobKey)) {
+      res.status(202).json({ status: "processing" });
+      return;
+    }
+    const openai = captionOpenAiClient();
+    if (!openai) {
+      res.status(503).json({ error: "Automatic captions are temporarily unavailable." });
+      return;
+    }
+    const job = (async () => {
+      try {
+        const sourceUrl = cached
+          ? ""
+          : (await getCaptionSourceUrl(req, authorized)).url;
+        const original = await loadOrCreateOriginalCaptionDocument(
+          authorized,
+          sourceUrl,
+          sourceKey,
+          openai,
+        );
+        if (!englishCached) {
+          await loadOrCreateCaptionDocument(
+            req,
+            authorized,
+            sourceUrl,
+            sourceKey,
+            "en",
+          );
+        }
+        return original;
+      } catch (error) {
+        req.log.warn(
+          { err: error, postId },
+          "Background default long-video captions failed",
+        );
+        return undefined;
+      }
+    })();
+    const trackedJob = job.then(() => undefined);
+    captionPrefetchJobs.set(defaultsJobKey, trackedJob);
+    void trackedJob.finally(() => {
+      if (captionPrefetchJobs.get(defaultsJobKey) === trackedJob) {
+        captionPrefetchJobs.delete(defaultsJobKey);
+      }
+    });
+    res.status(202).json({ status: "processing" });
+    return;
+  }
   if (cached) {
     res.status(200).json(cached);
     return;

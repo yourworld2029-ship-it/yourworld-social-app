@@ -301,6 +301,164 @@ test("cached long-video caption tracks load together without triggering generati
   assert.equal(unexpectedMediaRequests, 0);
 });
 
+test("saved long videos queue original and English default caption tracks together", async (t) => {
+  setTestEnvironment(t);
+  const previousOpenAiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
+  const previousOpenAiBaseUrl = process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
+  process.env.AI_INTEGRATIONS_OPENAI_API_KEY = "test-openai-key";
+  process.env.AI_INTEGRATIONS_OPENAI_BASE_URL = "https://openai.test/v1";
+  t.after(() => {
+    if (previousOpenAiKey === undefined) delete process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
+    else process.env.AI_INTEGRATIONS_OPENAI_API_KEY = previousOpenAiKey;
+    if (previousOpenAiBaseUrl === undefined) delete process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
+    else process.env.AI_INTEGRATIONS_OPENAI_BASE_URL = previousOpenAiBaseUrl;
+  });
+
+  const postId = "4b5f8a5b-7d6c-4a2c-9e10-7a9c5f3d2b1a";
+  const captionLookups: string[] = [];
+  let sourceFetchStartedResolve = () => {};
+  const sourceFetchStarted = new Promise<void>((resolve) => {
+    sourceFetchStartedResolve = resolve;
+  });
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0]) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/auth/v1/user") return jsonResponse({ id: "caption-owner" });
+    if (url.pathname === "/rest/v1/posts") {
+      return jsonResponse([{
+        id: postId,
+        user_id: "caption-owner",
+        kind: "video",
+        video_url: "videos/caption-owner/source.mp4",
+      }]);
+    }
+    if (url.pathname.includes("/.captions/")) {
+      captionLookups.push(url.pathname);
+      return jsonResponse({ error: "not found" }, 404);
+    }
+    if (url.pathname === "/storage/v1/object/sign/videos/caption-owner/source.mp4") {
+      return jsonResponse({ signedURL: "https://source.test/source.mp4" });
+    }
+    if (url.hostname === "source.test") {
+      sourceFetchStartedResolve();
+      return jsonResponse({ error: "source unavailable for background test" }, 404);
+    }
+    return jsonResponse({ error: `Unexpected mocked request: ${url.pathname}` }, 500);
+  });
+
+  const baseUrl = await startServer(t);
+  const response = await nativeFetch(`${baseUrl}/api/media/captions`, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer test-user-access-token",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ postId, defaultTracks: true }),
+  });
+
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), { status: "processing" });
+  assert.ok(captionLookups.some((path) => path.endsWith("-auto.json")));
+  assert.ok(captionLookups.some((path) => path.endsWith("-en.json")));
+  await sourceFetchStarted;
+});
+
+test("default English subtitles are translated from cached timed cues without re-reading audio", async (t) => {
+  setTestEnvironment(t);
+  const previousOpenAiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
+  const previousOpenAiBaseUrl = process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
+  process.env.AI_INTEGRATIONS_OPENAI_API_KEY = "test-openai-key";
+  process.env.AI_INTEGRATIONS_OPENAI_BASE_URL = "https://openai.test/v1";
+  t.after(() => {
+    if (previousOpenAiKey === undefined) delete process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
+    else process.env.AI_INTEGRATIONS_OPENAI_API_KEY = previousOpenAiKey;
+    if (previousOpenAiBaseUrl === undefined) delete process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
+    else process.env.AI_INTEGRATIONS_OPENAI_BASE_URL = previousOpenAiBaseUrl;
+  });
+
+  const postId = "5b5f8a5b-7d6c-4a2c-9e10-7a9c5f3d2b1a";
+  const originalDocument = {
+    version: 1,
+    language: "auto",
+    sourceLanguage: "auto",
+    cues: [{ start: 0, end: 2, text: "Hola, ¿cómo estás?" }],
+    vtt: "WEBVTT\n\n1\n00:00:00.000 --> 00:00:02.000\nHola, ¿cómo estás?\n",
+  };
+  let englishDocumentBody: string | null = null;
+  let sourceRequests = 0;
+  let resolveEnglishWrite = () => {};
+  const englishWrite = new Promise<void>((resolve) => {
+    resolveEnglishWrite = resolve;
+  });
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/auth/v1/user") return jsonResponse({ id: "caption-owner" });
+      if (url.pathname === "/rest/v1/posts") {
+        return jsonResponse([{
+          id: postId,
+          user_id: "caption-owner",
+          kind: "video",
+          video_url: "videos/caption-owner/source.mp4",
+        }]);
+      }
+      if (url.pathname.includes("/.captions/")) {
+        if (url.pathname.endsWith("-auto.json")) return jsonResponse(originalDocument);
+        if (url.pathname.endsWith("-en.json") && init?.method === "POST") {
+          englishDocumentBody = String(init.body ?? "");
+          resolveEnglishWrite();
+          return jsonResponse({ Key: "cached" });
+        }
+        return jsonResponse({ error: "not found" }, 404);
+      }
+      if (url.hostname === "openai.test") {
+        return jsonResponse({
+          choices: [{
+            message: { content: JSON.stringify({ translations: ["Hello, how are you?"] }) },
+          }],
+        });
+      }
+      if (url.pathname.startsWith("/storage/v1/object/sign/")) {
+        sourceRequests += 1;
+        return jsonResponse({ signedURL: "https://source.test/source.mp4" });
+      }
+      if (url.hostname === "source.test") {
+        sourceRequests += 1;
+        return jsonResponse({ error: "audio source should not be requested" }, 500);
+      }
+      return jsonResponse({ error: `Unexpected mocked request: ${url.pathname}` }, 500);
+    },
+  );
+
+  const baseUrl = await startServer(t);
+  const response = await nativeFetch(`${baseUrl}/api/media/captions`, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer test-user-access-token",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ postId, defaultTracks: true }),
+  });
+
+  assert.equal(response.status, 202);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    englishWrite,
+    new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error("English caption track was not saved.")), 5_000);
+    }),
+  ]);
+  if (timeout) clearTimeout(timeout);
+  assert.equal(sourceRequests, 0);
+  const englishDocument = JSON.parse(englishDocumentBody ?? "{}") as {
+    language?: string;
+    cues?: { text?: string }[];
+  };
+  assert.equal(englishDocument.language, "en");
+  assert.equal(englishDocument.cues?.[0]?.text, "Hello, how are you?");
+});
+
 test("long-video caption prefetch has no per-user cooldown", async (t) => {
   setTestEnvironment(t);
   const previousOpenAiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
