@@ -69,7 +69,7 @@ import java.util.Collections;
 )
 public class VideoOptimizerPlugin extends Plugin {
     private static final int MAX_SHORT_SIDE = 1080;
-    private static final int CHAT_MAX_SHORT_SIDE = 720;
+    private static final int CHAT_MAX_SHORT_SIDE = 1080;
     private static final int MP4_FRONT_METADATA_RESERVE_BYTES = 8 * 1024 * 1024;
     private static final long MIN_LARGE_OUTPUT_BYTES = 200_000_000L;
     private static final long MAX_LARGE_OUTPUT_BYTES = 300_000_000L;

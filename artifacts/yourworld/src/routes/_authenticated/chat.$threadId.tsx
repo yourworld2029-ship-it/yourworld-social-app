@@ -3456,7 +3456,7 @@ function NativeChatThreadPage() {
             lastModified: file.lastModified || Date.now(),
           });
       const videoBudget = {
-        targetTier: "720p" as const,
+        targetTier: "1080p" as const,
         maxBytes: 15_000_000,
         maxVideoBitrate: 1_800_000,
         minVideoBitrate: 300_000,
