@@ -32,6 +32,7 @@ import {
   compressLongVideoByTier,
   MAX_LONG_VIDEO_INPUT_BYTES,
   MAX_LONG_VIDEO_REQUIRED_COMPRESSION_BYTES,
+  MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES,
   MAX_LONG_VIDEO_STORAGE_BYTES,
   isVideoBlobUploadReady,
   isNativeOptimizedVideo,
@@ -47,6 +48,9 @@ import {
 type AccessOption = "public" | "vip" | "paid";
 const MIN_PAID_VIDEO_PRICE = 10;
 const MAX_PAID_VIDEO_PRICE = 9999;
+const MIN_FREE_STORAGE_BYTES = 400_000_000;
+const LOW_STORAGE_MESSAGE =
+  "Please free up at least 500 MB space to optimize and upload video.";
 
 export const Route = createFileRoute("/video/upload")({
   head: () => ({
@@ -71,6 +75,17 @@ export const Route = createFileRoute("/video/upload")({
 const MIN_DURATION = 90;
 const UPLOAD_VIDEO_CATEGORIES = [...VIDEO_CATEGORIES, "Sports", "Entertainment"] as const;
 
+async function getEstimatedBrowserFreeStorageBytes() {
+  if (typeof navigator === "undefined" || !navigator.storage?.estimate) return null;
+  try {
+    const { quota, usage } = await navigator.storage.estimate();
+    if (typeof quota !== "number" || typeof usage !== "number") return null;
+    return Math.max(0, quota - usage);
+  } catch {
+    return null;
+  }
+}
+
 function VideoUploadPage() {
 
   const navigate = useNavigate();
@@ -82,7 +97,6 @@ function VideoUploadPage() {
   const thumbnailFileRef = useRef<File | null>(null);
   const videoInput = useRef<HTMLInputElement | null>(null);
   const thumbInput = useRef<HTMLInputElement | null>(null);
-  const directUploadNextSelectionRef = useRef(false);
   const mountedRef = useRef(true);
   const uploadSubmittedRef = useRef(false);
   const compressionAbortRef = useRef<AbortController | null>(null);
@@ -132,7 +146,7 @@ function VideoUploadPage() {
     };
   }, []);
 
-  const pickVideo = (file: File | undefined) => {
+  const pickVideo = (file: File | undefined, nativePrepared = false) => {
     if (!file) return;
     if (!file.type.startsWith("video/")) {
       toast.error("Please choose a video file");
@@ -159,11 +173,11 @@ function VideoUploadPage() {
     setDuration(null);
     setCurrentTime(0);
     setDimensions(null);
-    const skipCompressionForDirectFallback = directUploadNextSelectionRef.current;
-    directUploadNextSelectionRef.current = false;
     if (
-      skipCompressionForDirectFallback ||
-      isVideoBlobUploadReady(file) ||
+      isNativeOptimizedVideo(file) ||
+      (nativePrepared &&
+        isVideoBlobUploadReady(file) &&
+        file.size <= MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES) ||
       file.size <= MAX_LONG_VIDEO_REQUIRED_COMPRESSION_BYTES
     ) {
       const original: LongVideoCompressionResult = {
@@ -183,37 +197,53 @@ function VideoUploadPage() {
     const controller = new AbortController();
     compressionAbortRef.current = controller;
     setCompressionPending(true);
-    const compressionPromise = compressLongVideoByTier(file, {
-      signal: controller.signal,
-      onProgress: (percent) => {
-        compressionTaskProgressRef.current?.(
-          Math.min(9, Math.round(percent * 0.09)),
-          `Optimizing large video · ${percent}%`,
-          null,
-        );
-      },
-    }).catch((error): LongVideoCompressionResult => {
-      if (!controller.signal.aborted) {
-        console.warn(
-          "Long-video compression failed; the original remains eligible for the 2 GB Videos bucket.",
-          error,
-        );
+    const compressionPromise = (async () => {
+      const availableStorage = await getEstimatedBrowserFreeStorageBytes();
+      if (availableStorage !== null && availableStorage < MIN_FREE_STORAGE_BYTES) {
+        throw new Error(LOW_STORAGE_MESSAGE);
       }
-      markVideoBlobAsUploadReady(file);
-      return {
-        blob: file,
-        width: null,
-        height: null,
-        tier: null,
-        compressed: false,
-      };
-    });
+      const optimized = await compressLongVideoByTier(file, {
+        signal: controller.signal,
+        onProgress: (percent) => {
+          compressionTaskProgressRef.current?.(
+            Math.min(9, Math.round(percent * 0.09)),
+            `Optimizing large video · ${percent}%`,
+            null,
+          );
+        },
+      });
+      if (controller.signal.aborted) {
+        throw new DOMException("Video compression was cancelled.", "AbortError");
+      }
+      if (optimized.blob === file && file.size > MAX_LONG_VIDEO_REQUIRED_COMPRESSION_BYTES) {
+        const remainingStorage = await getEstimatedBrowserFreeStorageBytes();
+        if (remainingStorage !== null && remainingStorage < MIN_FREE_STORAGE_BYTES) {
+          throw new Error(LOW_STORAGE_MESSAGE);
+        }
+        throw new Error("Could not compress this video. The original was not uploaded.");
+      }
+      return optimized;
+    })();
     compressionPromiseRef.current = compressionPromise;
     void compressionPromise.then((result) => {
       if (mountedRef.current && selectedFileRef.current === file) {
         compressionResultRef.current = result;
         setCompressionPending(false);
       }
+    }).catch((error: unknown) => {
+      if (controller.signal.aborted || selectedFileRef.current !== file) return;
+      const message = error instanceof Error ? error.message : "";
+      if (message === LOW_STORAGE_MESSAGE) {
+        toast.error(LOW_STORAGE_MESSAGE);
+      } else {
+        console.warn("Long-video compression failed; the original will not be uploaded.", error);
+        if (!uploadSubmittedRef.current) {
+          toast.error(message || "Could not compress this video. Please try again.");
+        }
+      }
+      compressionResultRef.current = null;
+      compressionPromiseRef.current = null;
+      setCompressionPending(false);
     });
     if (videoInput.current) videoInput.current.value = "";
   };
@@ -227,21 +257,8 @@ function VideoUploadPage() {
     try {
       const nativeFile = await pickAndOptimizeNativeVideo(() => undefined, {
         longVideo: true,
-        onStorageFallback: (directPickerRequired) => {
-          if (directPickerRequired) {
-            directUploadNextSelectionRef.current = true;
-            toast.warning(
-              "Low device storage. Select the video again to upload the original without compression.",
-            );
-            window.requestAnimationFrame(() => videoInput.current?.click());
-          } else {
-            toast.warning(
-              "Low device storage: uploading the original video without local compression.",
-            );
-          }
-        },
       });
-      if (nativeFile && mountedRef.current) pickVideo(nativeFile);
+      if (nativeFile && mountedRef.current) pickVideo(nativeFile, true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not prepare this video.");
     } finally {
@@ -750,7 +767,6 @@ function VideoUploadPage() {
           hidden
           onChange={(e) => {
             const selectedFile = e.target.files?.[0];
-            if (!selectedFile) directUploadNextSelectionRef.current = false;
             pickVideo(selectedFile);
             e.currentTarget.value = "";
           }}

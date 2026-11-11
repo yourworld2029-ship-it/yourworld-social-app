@@ -73,7 +73,9 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final int MP4_FRONT_METADATA_RESERVE_BYTES = 8 * 1024 * 1024;
     private static final long MIN_LARGE_OUTPUT_BYTES = 200_000_000L;
     private static final long MAX_LARGE_OUTPUT_BYTES = 300_000_000L;
-    private static final long LOW_STORAGE_BUFFER_BYTES = 300_000_000L;
+    private static final long MIN_FREE_STORAGE_BYTES = 400_000_000L;
+    private static final String LOW_STORAGE_MESSAGE =
+            "Please free up at least 500 MB space to optimize and upload video.";
     private static final long REEL_MAX_OUTPUT_BYTES = 40_000_000L;
     private static final long MOMENT_MAX_OUTPUT_BYTES = 12_000_000L;
     private static final long CHAT_MAX_OUTPUT_BYTES = 15_000_000L;
@@ -347,18 +349,14 @@ public class VideoOptimizerPlugin extends Plugin {
         try {
             startOptimization(call, input);
         } catch (Exception error) {
-            if (activeLongVideoFlow) {
-                fallbackToOriginal(call, input, contentLength(input), error);
-            } else {
-                String message = error.getMessage();
-                failOptimization(
-                        call,
-                        message == null || message.trim().isEmpty()
-                                ? "Could not prepare this video for upload."
-                                : message,
-                        error
-                );
-            }
+            String message = error.getMessage();
+            failOptimization(
+                    call,
+                    message == null || message.trim().isEmpty()
+                            ? "Could not prepare this video for upload."
+                            : message,
+                    error
+            );
         }
     }
 
@@ -413,6 +411,10 @@ public class VideoOptimizerPlugin extends Plugin {
         if (inputSize > MAX_INPUT_BYTES) {
             throw new IOException("Videos must be 2 GB or smaller.");
         }
+        File cacheDir = getContext().getCacheDir();
+        if (activeLongVideoFlow && cacheDir.getUsableSpace() < MIN_FREE_STORAGE_BYTES) {
+            throw new IOException(LOW_STORAGE_MESSAGE);
+        }
         if (activeLongVideoFlow && inputSize > 0 &&
                 inputSize <= COMPRESSION_TRIGGER_BYTES) {
             copyOriginalToCache(call, input, inputSize);
@@ -463,10 +465,6 @@ public class VideoOptimizerPlugin extends Plugin {
                                 inputSize > 0 &&
                                 minimumOutputBytes >= inputSize)
         ) {
-            if (activeLongVideoFlow) {
-                copyOriginalToCache(call, input, inputSize);
-                return;
-            }
             throw new IOException(
                     "This video is too long to fit the optimized upload size. Trim it and try again."
             );
@@ -485,19 +483,11 @@ public class VideoOptimizerPlugin extends Plugin {
                 activeMetadataReserveBytes()
         );
 
-        File cacheDir = getContext().getCacheDir();
         long estimatedOutputBytes =
                 (durationMs * ((long) targetBitrate + audioBitrate) / 8_000L * 115L / 100L)
                         + activeMetadataReserveBytes();
-        long requiredFreeSpace = estimatedOutputBytes +
-                (activeLongVideoFlow ? LOW_STORAGE_BUFFER_BYTES : 0L);
-        if (cacheDir.getUsableSpace() < requiredFreeSpace) {
-            if (!activeLongVideoFlow || inputSize <= 0 || inputSize > MAX_INPUT_BYTES) {
-                throw new IOException("There is not enough free device storage to optimize this video.");
-            }
-            activeStorageFallback = true;
-            copyOriginalToCache(call, input, inputSize);
-            return;
+        if (!activeLongVideoFlow && cacheDir.getUsableSpace() < estimatedOutputBytes) {
+            throw new IOException("There is not enough free device storage to optimize this video.");
         }
         File output = new File(cacheDir, "yw-optimized-" + System.currentTimeMillis() + ".mp4");
         output.delete();
@@ -540,7 +530,7 @@ public class VideoOptimizerPlugin extends Plugin {
                             ExportException exportException
                     ) {
                         if (activeLongVideoFlow) {
-                            fallbackToOriginal(call, input, inputSize, exportException);
+                            failWithoutOriginalFallback(call, exportException);
                         } else {
                             failOptimization(call, "Video optimization failed.", exportException);
                         }
@@ -604,9 +594,10 @@ public class VideoOptimizerPlugin extends Plugin {
         );
         if (expectedSize > 0 && getContext().getCacheDir().getUsableSpace() < expectedSize) {
             if (activeLongVideoFlow) {
-                activeStorageFallback = true;
-                resolveDirectUploadFallback(call);
-                return;
+                String message = getContext().getCacheDir().getUsableSpace() < MIN_FREE_STORAGE_BYTES
+                        ? LOW_STORAGE_MESSAGE
+                        : "There is not enough free device storage to prepare this video.";
+                throw new IllegalStateException(message);
             }
             throw new IllegalStateException("There is not enough free device storage to prepare this video.");
         }
@@ -649,24 +640,6 @@ public class VideoOptimizerPlugin extends Plugin {
                     input
             ));
         }, "YourWorld-video-copy").start();
-    }
-
-    private void resolveDirectUploadFallback(PluginCall call) {
-        if (activeCall != call) return;
-        activeCall = null;
-        activeTransformer = null;
-        activeOutput = null;
-        activeInputFile = null;
-        activeInputContentType = null;
-        fallbackInProgress = false;
-        activeLongVideoFlow = false;
-        activeProfile = "reel";
-
-        JSObject response = new JSObject();
-        response.put("cancelled", true);
-        response.put("optimizationSkippedForStorage", true);
-        response.put("directUploadRequired", true);
-        call.resolve(response);
     }
 
     private InputStream openInputStream(Uri input) throws IOException {
@@ -789,10 +762,8 @@ public class VideoOptimizerPlugin extends Plugin {
                         !hasFastStartLayout(output)
         ) {
             if (activeLongVideoFlow) {
-                fallbackToOriginal(
+                failWithoutOriginalFallback(
                         call,
-                        input,
-                        sourceSizeBytes,
                         new IOException("Could not produce a smaller fast-start MP4.")
                 );
             } else if (sourceMeetsProfileConstraints(
@@ -801,10 +772,8 @@ public class VideoOptimizerPlugin extends Plugin {
                     durationMs,
                     sourceSizeBytes
             )) {
-                fallbackToOriginal(
+                failWithoutOriginalFallback(
                         call,
-                        input,
-                        sourceSizeBytes,
                         new IOException("The source already meets this upload profile.")
                 );
             } else {
@@ -836,55 +805,19 @@ public class VideoOptimizerPlugin extends Plugin {
         call.resolve(response);
     }
 
-    private void fallbackToOriginal(
-            PluginCall call,
-            Uri input,
-            long expectedSize,
-            Throwable cause
-    ) {
-        if (activeCall != call || fallbackInProgress) return;
-        if (!activeLongVideoFlow) {
-            String message = cause.getMessage();
-            failOptimization(
-                    call,
-                    message == null || message.trim().isEmpty()
-                            ? "Video optimization failed."
-                            : message,
-                    cause
-            );
-            return;
+    private void failWithoutOriginalFallback(PluginCall call, Throwable cause) {
+        if (activeCall != call) return;
+        String message;
+        if (activeLongVideoFlow &&
+                getContext().getCacheDir().getUsableSpace() < MIN_FREE_STORAGE_BYTES) {
+            message = LOW_STORAGE_MESSAGE;
+        } else if (cause != null && cause.getMessage() != null &&
+                !cause.getMessage().trim().isEmpty()) {
+            message = cause.getMessage();
+        } else {
+            message = "Video optimization failed. The original video was not uploaded.";
         }
-        if (expectedSize > MAX_INPUT_BYTES) {
-            failOptimization(call, "Videos must be 2 GB or smaller.", cause);
-            return;
-        }
-
-        fallbackInProgress = true;
-        Transformer transformer = activeTransformer;
-        activeTransformer = null;
-        mainHandler.removeCallbacks(progressPoll);
-        if (transformer != null) {
-            try {
-                transformer.cancel();
-            } catch (Exception ignored) {
-                // The encoder may already have stopped after reporting its error.
-            }
-        }
-        File partialOutput = activeOutput;
-        activeOutput = null;
-        if (partialOutput != null) partialOutput.delete();
-        try {
-            copyOriginalToCache(call, input, expectedSize);
-        } catch (Exception fallbackError) {
-            String message = fallbackError.getMessage();
-            failOptimization(
-                    call,
-                    message == null || message.trim().isEmpty()
-                            ? "The original video could not be prepared for upload."
-                            : message,
-                    fallbackError
-            );
-        }
+        failOptimization(call, message, cause);
     }
 
     private void failOptimization(PluginCall call, String message, @Nullable Throwable error) {
