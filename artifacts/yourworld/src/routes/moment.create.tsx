@@ -63,6 +63,7 @@ import {
   splitMomentIntoParts,
 } from "@/lib/moment-parts";
 import { adaptiveCameraCaptureAttempts } from "@/lib/adaptive-performance";
+import { MAX_MOMENT_VIDEO_INPUT_BYTES } from "@/lib/video-upload-limits";
 import { useAuth } from "@/lib/auth-store";
 import { useFollowList } from "@/lib/follow-data";
 import { resolveMediaUrl } from "@/lib/social-data";
@@ -236,6 +237,9 @@ function MomentCreatePage() {
 
   const recordedChunksRef =
     useRef<Blob[]>([]);
+
+  const recordedBytesRef = useRef(0);
+  const recordingTooLargeRef = useRef(false);
 
   const imageInputRef =
     useRef<HTMLInputElement>(null);
@@ -1373,6 +1377,8 @@ function MomentCreatePage() {
     try {
       recordedChunksRef.current =
         [];
+      recordedBytesRef.current = 0;
+      recordingTooLargeRef.current = false;
 
       const mimeType =
         getMimeType();
@@ -1397,6 +1403,17 @@ function MomentCreatePage() {
         if (
           event.data.size > 0
         ) {
+          if (
+            recordedBytesRef.current + event.data.size >
+            MAX_MOMENT_VIDEO_INPUT_BYTES
+          ) {
+            recordingTooLargeRef.current = true;
+            recordedChunksRef.current = [];
+            recordedBytesRef.current = 0;
+            if (recorder.state !== "inactive") recorder.stop();
+            return;
+          }
+          recordedBytesRef.current += event.data.size;
           recordedChunksRef.current.push(
             event.data
           );
@@ -1404,6 +1421,15 @@ function MomentCreatePage() {
       };
 
       recorder.onstop = () => {
+        if (recordingTooLargeRef.current) {
+          recordingTooLargeRef.current = false;
+          recordedChunksRef.current = [];
+          recordedBytesRef.current = 0;
+          setIsRecording(false);
+          setRecordingSeconds(0);
+          toast.error("Moment videos must be 200 MB or smaller.");
+          return;
+        }
         const blob =
           new Blob(
             recordedChunksRef.current,
@@ -1511,6 +1537,14 @@ function MomentCreatePage() {
         "video/"
       )
     ) {
+      return;
+    }
+    if (
+      file.type.startsWith("video/") &&
+      file.size > MAX_MOMENT_VIDEO_INPUT_BYTES
+    ) {
+      toast.error("Moment videos must be 200 MB or smaller.");
+      event.target.value = "";
       return;
     }
 

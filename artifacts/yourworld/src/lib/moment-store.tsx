@@ -23,6 +23,7 @@ import {
   normalizeAutoDeleteSetting,
 } from "@/lib/auto-delete";
 import { compressVideoBlobToBudget } from "@/lib/video-compression";
+import { getCompactVideoInputSizeError } from "@/lib/video-upload-limits";
 import {
   compressNativeVideoBlob,
   supportsNativeVideoOptimization,
@@ -534,13 +535,20 @@ async function uploadMomentMedia(
     const videoBlob = blob.type.startsWith("video/")
       ? blob
       : new Blob([blob], { type });
+    const inputSizeError = getCompactVideoInputSizeError(
+      "moment",
+      videoBlob.size,
+    );
+    if (inputSizeError) throw new Error(inputSizeError);
     const reportCompressionProgress = (percent: number) =>
       onProgress?.(Math.min(45, Math.round(percent * 0.45)), "Optimizing Moment video");
     const budget = {
       targetTier: "1080p" as const,
-      maxBytes: 12_000_000,
-      maxVideoBitrate: 2_500_000,
+      maxBytes: 20_000_000,
+      maxVideoBitrate: 4_000_000,
       minVideoBitrate: 300_000,
+      requireMaxBytes: true,
+      ensureFastStart: true,
     };
     if (supportsNativeVideoOptimization()) {
       try {

@@ -417,6 +417,8 @@ export type VideoUploadBudget = {
   maxVideoBitrate: number;
   minVideoBitrate?: number;
   force?: boolean;
+  requireMaxBytes?: boolean;
+  ensureFastStart?: boolean;
 };
 
 export function getVideoUploadBudgetBitrate(
@@ -457,6 +459,9 @@ export async function compressVideoBlobToBudget(
   }
 
   let sourceUrl: string | null = null;
+  const sourceNeedsFastStart =
+    budget.ensureFastStart && source.type.toLowerCase().includes("mp4");
+  let sourceHasFastStart: boolean | null = null;
   try {
     sourceUrl = URL.createObjectURL(source);
     const metadata = await readVideoMetadata(sourceUrl);
@@ -477,7 +482,16 @@ export async function compressVideoBlobToBudget(
       outputSize.width === metadata.width &&
       outputSize.height === metadata.height &&
       sourceBitsPerSecond <= videoBitrate + targetBitrates(targetTier).audioBitsPerSecond;
-    if (sourceMeetsBudget && !budget.force) return source;
+    if (sourceNeedsFastStart) {
+      sourceHasFastStart = await hasFastStartMp4Layout(source);
+    }
+    if (
+      sourceMeetsBudget &&
+      !budget.force &&
+      (!sourceNeedsFastStart || sourceHasFastStart)
+    ) {
+      return source;
+    }
 
     const mimeType = supportedMimeType();
     if (!mimeType) throw new Error("This device cannot encode the selected video.");
@@ -491,13 +505,41 @@ export async function compressVideoBlobToBudget(
       onProgress,
       videoBitrate,
     );
-    if (encoded.size > 0 && encoded.size <= budget.maxBytes && encoded.size < source.size) {
+    const encodedNeedsFastStart =
+      budget.ensureFastStart && encoded.type.toLowerCase().includes("mp4");
+    const encodedHasFastStart =
+      !encodedNeedsFastStart || (await hasFastStartMp4Layout(encoded));
+    if (
+      encoded.size > 0 &&
+      encoded.size <= budget.maxBytes &&
+      encoded.size < source.size &&
+      encodedHasFastStart
+    ) {
       onProgress?.(100, "Optimized video ready");
       return encoded;
     }
-    if (source.size <= budget.maxBytes) return source;
+    if (
+      source.size <= budget.maxBytes &&
+      (!sourceNeedsFastStart || sourceHasFastStart)
+    ) {
+      return source;
+    }
     throw new Error("Compression could not meet the selected video size target.");
   } catch (error) {
+    if (budget.requireMaxBytes && source.size > budget.maxBytes) {
+      throw new Error("Compression could not meet the selected video size target.", {
+        cause: error,
+      });
+    }
+    if (
+      sourceNeedsFastStart &&
+      sourceHasFastStart !== true &&
+      (await hasFastStartMp4Layout(source).catch(() => false)) !== true
+    ) {
+      throw new Error("Could not prepare this video as a fast-start MP4.", {
+        cause: error,
+      });
+    }
     console.warn("Video attachment compression failed; retaining its original audio-safe source.", error);
     // Audio preservation is more important than publishing a silent derivative.
     return source;

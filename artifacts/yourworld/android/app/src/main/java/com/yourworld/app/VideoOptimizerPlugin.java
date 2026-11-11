@@ -78,8 +78,10 @@ public class VideoOptimizerPlugin extends Plugin {
             "Please free up at least 500 MB space to optimize and upload video.";
     private static final long REEL_MAX_OUTPUT_BYTES = 40_000_000L;
     private static final long REEL_MAX_INPUT_BYTES = 500L * 1024L * 1024L;
-    private static final long MOMENT_MAX_OUTPUT_BYTES = 12_000_000L;
-    private static final long CHAT_MAX_OUTPUT_BYTES = 15_000_000L;
+    private static final long MOMENT_MAX_INPUT_BYTES = 200_000_000L;
+    private static final long CHAT_MAX_INPUT_BYTES = 200_000_000L;
+    private static final long MOMENT_MAX_OUTPUT_BYTES = 20_000_000L;
+    private static final long CHAT_MAX_OUTPUT_BYTES = 20_000_000L;
     private static final long MAX_INPUT_BYTES = 2_000_000_000L;
     private static final long COMPRESSION_TRIGGER_BYTES = 250_000_000L;
     private static final int AUDIO_BITRATE = 128_000;
@@ -87,8 +89,8 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final int MAX_LONG_VIDEO_BITRATE = 2_500_000;
     private static final int COMPACT_AUDIO_BITRATE = 128_000;
     private static final int MIN_COMPACT_VIDEO_BITRATE = 300_000;
-    private static final int MAX_CHAT_VIDEO_BITRATE = 1_800_000;
-    private static final int MAX_MOMENT_VIDEO_BITRATE = 2_500_000;
+    private static final int MAX_CHAT_VIDEO_BITRATE = 4_000_000;
+    private static final int MAX_MOMENT_VIDEO_BITRATE = 4_000_000;
     private static final int MAX_REEL_VIDEO_BITRATE = 3_000_000;
     private static final int TRANSFER_CHUNK_MAX_BYTES = 1_048_576;
 
@@ -101,6 +103,7 @@ public class VideoOptimizerPlugin extends Plugin {
     private File stagedTransferFile;
     private String stagedTransferId;
     private String stagedTransferContentType;
+    private String stagedTransferProfile;
     private String activeInputContentType;
     private long stagedTransferExpectedBytes;
     private long stagedTransferReceivedBytes;
@@ -201,9 +204,14 @@ public class VideoOptimizerPlugin extends Plugin {
         String transferId = call.getString("transferId");
         Long expectedBytes = call.getLong("size");
         String contentType = call.getString("contentType");
+        String profile = normalizedProfile(call.getString("profile"));
+        long profileInputLimit = maxInputBytesForProfile(profile);
+        if (expectedBytes == null || expectedBytes <= 0 ||
+                expectedBytes > profileInputLimit) {
+            call.reject(inputSizeError(profile));
+            return;
+        }
         if (transferId == null || !transferId.matches("[A-Za-z0-9_-]{1,80}") ||
-                expectedBytes == null || expectedBytes <= 0 ||
-                expectedBytes > MAX_INPUT_BYTES ||
                 contentType == null || !contentType.toLowerCase(Locale.ROOT).startsWith("video/")) {
             call.reject("The selected video could not be transferred for compression.");
             return;
@@ -230,6 +238,7 @@ public class VideoOptimizerPlugin extends Plugin {
             stagedTransferFile = file;
             stagedTransferId = transferId;
             stagedTransferContentType = contentType;
+            stagedTransferProfile = profile;
             stagedTransferExpectedBytes = expectedBytes;
             stagedTransferReceivedBytes = 0L;
         }
@@ -285,6 +294,7 @@ public class VideoOptimizerPlugin extends Plugin {
         synchronized (transferLock) {
             if (activeCall != null || transferId == null ||
                     !transferId.equals(stagedTransferId) || stagedTransferFile == null ||
+                    !profile.equals(stagedTransferProfile) ||
                     stagedTransferReceivedBytes != stagedTransferExpectedBytes ||
                     !stagedTransferFile.isFile() ||
                     stagedTransferFile.length() != stagedTransferExpectedBytes) {
@@ -296,6 +306,7 @@ public class VideoOptimizerPlugin extends Plugin {
             stagedTransferFile = null;
             stagedTransferId = null;
             stagedTransferContentType = null;
+            stagedTransferProfile = null;
             stagedTransferExpectedBytes = 0L;
             stagedTransferReceivedBytes = 0L;
         }
@@ -323,6 +334,7 @@ public class VideoOptimizerPlugin extends Plugin {
                 stagedTransferFile = null;
                 stagedTransferId = null;
                 stagedTransferContentType = null;
+                stagedTransferProfile = null;
                 stagedTransferExpectedBytes = 0L;
                 stagedTransferReceivedBytes = 0L;
             }
@@ -428,6 +440,9 @@ public class VideoOptimizerPlugin extends Plugin {
             throw new IOException(
                     "Reels support source videos up to 500 MiB. Larger videos must use Videos upload."
             );
+        }
+        if (!activeLongVideoFlow && inputSize > maxInputBytesForProfile(activeProfile)) {
+            throw new IOException(inputSizeError(activeProfile));
         }
         if (inputSize > MAX_INPUT_BYTES) {
             throw new IOException("Videos must be 2 GB or smaller.");
@@ -991,7 +1006,7 @@ public class VideoOptimizerPlugin extends Plugin {
             return Math.min(maxTargetBytes, Math.max(20_000_000L, inputSize / 2L));
         }
         if ("moment".equals(activeProfile) || "chat".equals(activeProfile)) {
-            return Math.min(maxTargetBytes, Math.max(5_000_000L, inputSize / 2L));
+            return Math.min(maxTargetBytes, Math.max(15_000_000L, inputSize / 2L));
         }
         return Math.min(maxTargetBytes, Math.max(MIN_LARGE_OUTPUT_BYTES, inputSize / 2L));
     }
@@ -1061,6 +1076,18 @@ public class VideoOptimizerPlugin extends Plugin {
     private static String normalizedProfile(String profile) {
         if ("moment".equals(profile) || "chat".equals(profile)) return profile;
         return "reel".equals(profile) ? profile : "reel";
+    }
+
+    private static long maxInputBytesForProfile(String profile) {
+        if ("moment".equals(profile)) return MOMENT_MAX_INPUT_BYTES;
+        if ("chat".equals(profile)) return CHAT_MAX_INPUT_BYTES;
+        return MAX_INPUT_BYTES;
+    }
+
+    private static String inputSizeError(String profile) {
+        if ("moment".equals(profile)) return "Moment videos must be 200 MB or smaller.";
+        if ("chat".equals(profile)) return "Chat videos must be 200 MB or smaller.";
+        return "The selected video could not be transferred for compression.";
     }
 
     private static int targetVideoBitrate(

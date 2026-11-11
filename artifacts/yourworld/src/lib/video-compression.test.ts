@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   compressLongVideoByTier,
+  compressVideoBlobToBudget,
   getLongVideoCompressionPlan,
   getVideoUploadBudgetBitrate,
   hasFastStartMp4Layout,
@@ -55,7 +56,7 @@ test("upload optimization targets 2500 kbps video before audio overhead", () => 
   assert.equal(VIDEO_UPLOAD_BITRATE, 2_500_000);
 });
 
-test("Reel, Moment, and chat video budgets derive bitrate below their output caps", () => {
+test("Reel, Moment, and chat budgets keep their profile-specific bitrates under output caps", () => {
   assert.equal(
     getVideoUploadBudgetBitrate(90, {
       targetTier: "1080p",
@@ -67,27 +68,41 @@ test("Reel, Moment, and chat video budgets derive bitrate below their output cap
   assert.equal(
     getVideoUploadBudgetBitrate(60, {
       targetTier: "1080p",
-      maxBytes: 12_000_000,
-      maxVideoBitrate: 2_500_000,
+      maxBytes: 20_000_000,
+      maxVideoBitrate: 4_000_000,
     }),
-    1_472_000,
+    2_538_666,
   );
   assert.equal(
-    getVideoUploadBudgetBitrate(60, {
-      targetTier: "720p",
-      maxBytes: 15_000_000,
-      maxVideoBitrate: 1_800_000,
+    getVideoUploadBudgetBitrate(30, {
+      targetTier: "1080p",
+      maxBytes: 20_000_000,
+      maxVideoBitrate: 4_000_000,
     }),
-    1_800_000,
+    4_000_000,
   );
   assert.throws(
     () =>
       getVideoUploadBudgetBitrate(600, {
-        targetTier: "720p",
-        maxBytes: 15_000_000,
-        maxVideoBitrate: 1_800_000,
+        targetTier: "1080p",
+        maxBytes: 20_000_000,
+        maxVideoBitrate: 4_000_000,
       }),
     /too long to fit/,
+  );
+});
+
+test("required compact-video budget never falls back to an oversized source", async () => {
+  const source = new Blob([new Uint8Array(20_000_001)], { type: "video/mp4" });
+  await assert.rejects(
+    compressVideoBlobToBudget(source, {
+      targetTier: "1080p",
+      maxBytes: 20_000_000,
+      maxVideoBitrate: 4_000_000,
+      requireMaxBytes: true,
+      ensureFastStart: true,
+    }),
+    /size target/,
   );
 });
 

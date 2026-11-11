@@ -31,6 +31,7 @@ import { ChatMessageText } from "@/components/yw/ChatRichLinkCard";
 import { ChatMessageErrorBoundary } from "@/components/yw/ChatMessageErrorBoundary";
 import { compressImageDataUrl, compressImageFile } from "@/lib/image-compress";
 import { compressVideoBlobToBudget } from "@/lib/video-compression";
+import { getCompactVideoInputSizeError } from "@/lib/video-upload-limits";
 import {
   compressNativeVideoBlob,
   supportsNativeVideoOptimization,
@@ -3411,13 +3412,18 @@ function NativeChatThreadPage() {
 
   const sendRecordedVideo = async () => {
     if (!recordedVideo || cameraVideoSendInFlightRef.current) return;
+    const file = recordedVideo.file;
+    const inputSizeError = getCompactVideoInputSizeError("chat", file.size);
+    if (inputSizeError) {
+      toast.error(inputSizeError);
+      return;
+    }
     if (!currentUserId) {
       toast.error("Sign in to send messages.");
       return;
     }
     cameraVideoSendInFlightRef.current = true;
     setIsSendingCameraVideo(true);
-    const file = recordedVideo.file;
     const savedCaption = caption.trim();
     const localPreviewUrl = URL.createObjectURL(file);
     const pendingId = `local-camera-video-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -3457,9 +3463,11 @@ function NativeChatThreadPage() {
           });
       const videoBudget = {
         targetTier: "1080p" as const,
-        maxBytes: 15_000_000,
-        maxVideoBitrate: 1_800_000,
+        maxBytes: 20_000_000,
+        maxVideoBitrate: 4_000_000,
         minVideoBitrate: 300_000,
+        requireMaxBytes: true,
+        ensureFastStart: true,
       };
       let uploadFile: Blob;
       if (supportsNativeVideoOptimization()) {

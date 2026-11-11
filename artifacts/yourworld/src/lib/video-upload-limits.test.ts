@@ -2,10 +2,32 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   getReelVideoSizeError,
+  getCompactVideoInputSizeError,
   getVideoUploadSizeError,
+  MAX_CHAT_VIDEO_INPUT_BYTES,
   MAX_LONG_VIDEO_BYTES,
+  MAX_MOMENT_VIDEO_INPUT_BYTES,
   MAX_REEL_VIDEO_BYTES,
 } from "./video-upload-limits";
+
+test("Moment and chat video inputs stop at 200 MB", () => {
+  assert.equal(
+    getCompactVideoInputSizeError("moment", MAX_MOMENT_VIDEO_INPUT_BYTES),
+    null,
+  );
+  assert.match(
+    getCompactVideoInputSizeError("moment", MAX_MOMENT_VIDEO_INPUT_BYTES + 1) ?? "",
+    /Moment videos must be 200 MB or smaller/,
+  );
+  assert.equal(
+    getCompactVideoInputSizeError("chat", MAX_CHAT_VIDEO_INPUT_BYTES),
+    null,
+  );
+  assert.match(
+    getCompactVideoInputSizeError("chat", MAX_CHAT_VIDEO_INPUT_BYTES + 1) ?? "",
+    /Chat videos must be 200 MB or smaller/,
+  );
+});
 
 test("Reel size limit is checked before a transfer begins", () => {
   assert.equal(getReelVideoSizeError(MAX_REEL_VIDEO_BYTES), null);

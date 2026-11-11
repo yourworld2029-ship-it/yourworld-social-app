@@ -4,6 +4,7 @@ import {
   markVideoBlobAsOptimized,
   markVideoBlobAsUploadReady,
 } from "@/lib/video-compression";
+import { getCompactVideoInputSizeError } from "@/lib/video-upload-limits";
 
 type VideoOptimizerPlugin = {
   pickAndOptimize(options?: { longVideo?: boolean; profile?: CompressionProfile }): Promise<{
@@ -20,6 +21,7 @@ type VideoOptimizerPlugin = {
     transferId: string;
     size: number;
     contentType: string;
+    profile: CompressionProfile;
   }): Promise<void>;
   appendVideoTransferChunk(options: {
     transferId: string;
@@ -153,6 +155,11 @@ export async function compressNativeVideoBlob(
   if (!source.type.startsWith("video/") || source.size <= 0) {
     throw new Error("The selected file is not a video.");
   }
+  const inputSizeError =
+    profile === "reel"
+      ? null
+      : getCompactVideoInputSizeError(profile, source.size);
+  if (inputSizeError) throw new Error(inputSizeError);
   const transferId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const chunkBytes = 768 * 1024;
   let progressListener: PluginListenerHandle | null = null;
@@ -166,6 +173,7 @@ export async function compressNativeVideoBlob(
       transferId,
       size: source.size,
       contentType: source.type || "video/mp4",
+      profile,
     });
     for (let offset = 0; offset < source.size; offset += chunkBytes) {
       const bytes = new Uint8Array(
