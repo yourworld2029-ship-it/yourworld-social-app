@@ -38,6 +38,7 @@ import {
   LONG_VIDEO_CAPTION_LANGUAGES,
   longVideoCaptionLanguageLabel,
   longVideoCaptionTextAtTime,
+  prefetchCachedLongVideoCaptionTracks,
   startLongVideoCaptionPrefetch,
   type LongVideoCaptionDocument,
   type LongVideoCaptionLanguage,
@@ -491,6 +492,9 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   captionLanguageRef.current = captionLanguage;
   const [captionTrack, setCaptionTrack] = useState<ActiveCaptionTrack | null>(null);
   const captionTrackRef = useRef<ActiveCaptionTrack | null>(null);
+  const captionTracksByLanguageRef = useRef(
+    new Map<LongVideoCaptionLanguage, ActiveCaptionTrack>(),
+  );
   const captionLongPressTimerRef = useRef<number | null>(null);
   const captionLongPressTriggeredUntilRef = useRef(0);
   const [captionSheetOpen, setCaptionSheetOpen] = useState(false);
@@ -924,6 +928,18 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       setCaptionLanguage(language);
       if (language) setLastCaptionLanguage(language);
       setCaptionSheetOpen(false);
+      const cachedTrack = language
+        ? captionTracksByLanguageRef.current.get(language)
+        : null;
+      if (cachedTrack && cachedTrack.videoId === activeVideoRef.current?.id) {
+        captionTrackRef.current = cachedTrack;
+        setCaptionTrack(cachedTrack);
+        setVisibleCaptionText(
+          longVideoCaptionTextAtTime(cachedTrack.document, videoRef.current?.currentTime ?? 0),
+        );
+      } else if (!language) {
+        setVisibleCaptionText("");
+      }
       try {
         window.localStorage.setItem("yw:long-video-captions-language", language ?? "off");
         if (language) {
@@ -943,18 +959,38 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   const installCaptionDocument = useCallback(
     (videoId: string, language: LongVideoCaptionLanguage, document: LongVideoCaptionDocument) => {
       if (activeVideoRef.current?.id !== videoId) return;
+      const track = { videoId, language, document };
+      captionTracksByLanguageRef.current.set(language, track);
       const selectedLanguage = captionLanguageRef.current;
       if (selectedLanguage && selectedLanguage !== language) return;
       const existingTrack = captionTrackRef.current;
       if (existingTrack?.videoId === videoId && existingTrack.language === language) {
         return;
       }
-      const track = { videoId, language, document };
       captionTrackRef.current = track;
       setCaptionTrack(track);
     },
     [],
   );
+  useEffect(() => {
+    captionTracksByLanguageRef.current.clear();
+  }, [activeVideo?.id]);
+  useEffect(() => {
+    const videoId = activeVideo?.id;
+    if (!isLongVideoWatchRoute || !videoId) return;
+    let cancelled = false;
+    void prefetchCachedLongVideoCaptionTracks(videoId)
+      .then((documents) => {
+        if (cancelled) return;
+        for (const document of documents) {
+          installCaptionDocument(videoId, document.language, document);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeVideo?.id, installCaptionDocument, isLongVideoWatchRoute]);
   useEffect(() => {
     const videoId = activeVideo?.id;
     if (!isLongVideoWatchRoute || !videoId) return;
@@ -3014,7 +3050,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                     <div
                       aria-live="polite"
                       aria-atomic="true"
-                      className="pointer-events-none absolute inset-x-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] z-[95] mx-auto line-clamp-2 max-w-[min(88%,42rem)] whitespace-pre-line rounded-md bg-black/70 px-2.5 py-1.5 text-center text-xs font-medium leading-snug text-white shadow-md sm:text-sm"
+                      className="pointer-events-none absolute inset-x-4 bottom-[3.75rem] z-[95] mx-auto line-clamp-2 max-w-[min(88%,42rem)] whitespace-pre-line rounded-lg bg-black/75 px-3 py-1.5 text-center text-sm font-medium leading-snug text-white shadow-lg backdrop-blur-sm"
                       data-testid="long-video-caption-cue"
                     >
                       {visibleCaptionText}

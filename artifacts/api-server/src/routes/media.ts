@@ -52,13 +52,10 @@ const STREAM_BUFFER_BYTES = 512 * 1024;
 const MAX_CONCURRENT_TRANSCODES = 2;
 const FFMPEG_TIMEOUT_MS = 10 * 60 * 1000;
 const CAPTION_MAX_DURATION_SECONDS = 90 * 60;
-const CAPTION_MAX_REQUESTS_PER_WINDOW = 12;
-const CAPTION_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
 const CAPTION_CHUNK_SECONDS = 30;
 const CAPTION_CACHE_CONTROL = "31536000";
 const SIGNED_SOURCE_TTL_SECONDS = 60 * 60;
 let activeTranscodes = 0;
-const captionGenerationWindows = new Map<string, number[]>();
 const captionJobs = new Map<string, Promise<VideoCaptionDocument>>();
 const captionPrefetchJobs = new Map<string, Promise<void>>();
 
@@ -674,28 +671,6 @@ async function writeCaptionObject(
     await response.body?.cancel().catch(() => {});
     throw new Error(`Supabase rejected the generated caption file (${response.status}).`);
   }
-}
-
-function checkCaptionRateLimit(userId: string) {
-  const now = Date.now();
-  const cutoff = now - CAPTION_RATE_LIMIT_WINDOW_MS;
-  const recent = (captionGenerationWindows.get(userId) ?? []).filter(
-    (timestamp) => timestamp > cutoff,
-  );
-  if (recent.length >= CAPTION_MAX_REQUESTS_PER_WINDOW) {
-    captionGenerationWindows.set(userId, recent);
-    return false;
-  }
-  recent.push(now);
-  captionGenerationWindows.set(userId, recent);
-  if (captionGenerationWindows.size > 2_000) {
-    for (const [id, timestamps] of captionGenerationWindows) {
-      if (timestamps.every((timestamp) => timestamp <= cutoff)) {
-        captionGenerationWindows.delete(id);
-      }
-    }
-  }
-  return true;
 }
 
 function runCaptionCommand(command: "ffmpeg" | "ffprobe", args: string[], timeoutMs: number) {
@@ -1892,10 +1867,11 @@ router.post("/media/captions", async (req, res): Promise<void> => {
   res.setHeader("Cache-Control", "no-store");
   const postId = typeof req.body?.postId === "string" ? req.body.postId.trim() : "";
   const language = parseVideoCaptionLanguage(req.body?.language);
+  const cachedOnly = req.body?.cachedOnly === true;
   const background = req.body?.background === true;
   if (
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(postId) ||
-    !language
+    (!cachedOnly && !language)
   ) {
     res.status(400).json({ error: "Provide a valid long video and caption language." });
     return;
@@ -1933,6 +1909,24 @@ router.post("/media/captions", async (req, res): Promise<void> => {
     )
     .digest("hex")
     .slice(0, 20);
+  if (cachedOnly) {
+    const languages = ["auto", ...Object.keys(VIDEO_CAPTION_LANGUAGES)];
+    const documents = await Promise.all(
+      languages.map((cachedLanguage) =>
+        readCaptionObject(
+          config.url,
+          config.serviceRoleKey,
+          captionCachePath(String(row.user_id), postId, sourceKey, cachedLanguage),
+        ),
+      ),
+    );
+    res.status(200).json({ documents: documents.filter(Boolean) });
+    return;
+  }
+  if (!language) {
+    res.status(400).json({ error: "Provide a valid long video and caption language." });
+    return;
+  }
   const targetPath = captionCachePath(String(row.user_id), postId, sourceKey, language);
   const cached = await readCaptionObject(
     config.url,
@@ -1957,10 +1951,6 @@ router.post("/media/captions", async (req, res): Promise<void> => {
     const openai = captionOpenAiClient();
     if (!openai) {
       res.status(503).json({ error: "Automatic captions are temporarily unavailable." });
-      return;
-    }
-    if (!checkCaptionRateLimit(authorized.userId)) {
-      res.status(429).json({ error: "Please wait before generating captions for more videos." });
       return;
     }
 
@@ -2008,10 +1998,6 @@ router.post("/media/captions", async (req, res): Promise<void> => {
   const openai = captionOpenAiClient();
   if (!openai) {
     res.status(503).json({ error: "Automatic captions are temporarily unavailable." });
-    return;
-  }
-  if (!checkCaptionRateLimit(authorized.userId)) {
-    res.status(429).json({ error: "Please wait before generating captions for more videos." });
     return;
   }
 

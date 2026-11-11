@@ -252,6 +252,116 @@ test("long-video caption prefetch returns immediately and stays behind video aut
   await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
+test("cached long-video caption tracks load together without triggering generation", async (t) => {
+  setTestEnvironment(t);
+  const postId = "2b5f8a5b-7d6c-4a2c-9e10-7a9c5f3d2b1a";
+  const cachedDocument = {
+    version: 1,
+    language: "hi",
+    sourceLanguage: "auto",
+    cues: [{ start: 0, end: 2, text: "नमस्ते" }],
+    vtt: "WEBVTT\n\n1\n00:00:00.000 --> 00:00:02.000\nनमस्ते\n",
+  };
+  let cachedTrackLookups = 0;
+  let unexpectedMediaRequests = 0;
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0]) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/auth/v1/user") return jsonResponse({ id: "viewer-1" });
+    if (url.pathname === "/rest/v1/posts") {
+      return jsonResponse([{
+        id: postId,
+        user_id: "caption-owner",
+        kind: "video",
+        video_url: "videos/caption-owner/source.mp4",
+      }]);
+    }
+    if (url.pathname.includes("/.captions/")) {
+      cachedTrackLookups += 1;
+      return url.pathname.endsWith("-hi.json")
+        ? jsonResponse(cachedDocument)
+        : jsonResponse({ error: "not found" }, 404);
+    }
+    unexpectedMediaRequests += 1;
+    return jsonResponse({ error: `Unexpected request: ${url.pathname}` }, 500);
+  });
+
+  const baseUrl = await startServer(t);
+  const response = await nativeFetch(`${baseUrl}/api/media/captions`, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer test-user-access-token",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ postId, cachedOnly: true }),
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { documents: [cachedDocument] });
+  assert.equal(cachedTrackLookups, 9);
+  assert.equal(unexpectedMediaRequests, 0);
+});
+
+test("long-video caption prefetch has no per-user cooldown", async (t) => {
+  setTestEnvironment(t);
+  const previousOpenAiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
+  const previousOpenAiBaseUrl = process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
+  process.env.AI_INTEGRATIONS_OPENAI_API_KEY = "test-openai-key";
+  process.env.AI_INTEGRATIONS_OPENAI_BASE_URL = "https://openai.test/v1";
+  t.after(() => {
+    if (previousOpenAiKey === undefined) delete process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
+    else process.env.AI_INTEGRATIONS_OPENAI_API_KEY = previousOpenAiKey;
+    if (previousOpenAiBaseUrl === undefined) delete process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
+    else process.env.AI_INTEGRATIONS_OPENAI_BASE_URL = previousOpenAiBaseUrl;
+  });
+
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: Parameters<typeof fetch>[0]) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/auth/v1/user") {
+        return jsonResponse({ id: "caption-owner" });
+      }
+      if (url.pathname === "/rest/v1/posts") {
+        const postId = url.searchParams.get("id")?.replace(/^eq\./, "");
+        return jsonResponse([{
+          id: postId,
+          user_id: "caption-owner",
+          kind: "video",
+          video_url: `videos/caption-owner/${postId}.mp4`,
+        }]);
+      }
+      if (url.pathname.includes("/.captions/")) {
+        return jsonResponse({ error: "not found" }, 404);
+      }
+      if (url.pathname.startsWith("/storage/v1/object/sign/videos/caption-owner/")) {
+        return jsonResponse({ signedURL: "https://source.test/source.mp4" });
+      }
+      if (url.hostname === "source.test") {
+        return jsonResponse({ error: "source unavailable for cooldown test" }, 404);
+      }
+      return jsonResponse({ error: `Unexpected request: ${url.pathname}` }, 500);
+    },
+  );
+
+  const baseUrl = await startServer(t);
+  const responses = await Promise.all(
+    Array.from({ length: 13 }, (_, index) => {
+      const postId = `3b5f8a5b-7d6c-4a2c-9e10-${String(index + 100).padStart(12, "0")}`;
+      return nativeFetch(`${baseUrl}/api/media/captions`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer test-user-access-token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ postId, language: "auto", background: true }),
+      });
+    }),
+  );
+
+  assert.deepEqual(responses.map((response) => response.status), Array(13).fill(202));
+});
+
 test("Cloudflare TUS creation exposes protocol headers to native WebViews", async (t) => {
   setTestEnvironment(t);
   t.mock.method(

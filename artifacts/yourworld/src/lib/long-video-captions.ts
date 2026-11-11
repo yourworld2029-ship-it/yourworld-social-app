@@ -172,6 +172,38 @@ export async function getCachedLongVideoCaptions(
   }
 }
 
+export async function prefetchCachedLongVideoCaptionTracks(
+  postId: string,
+): Promise<LongVideoCaptionDocument[]> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  const session = data.session;
+  if (!session?.access_token || !session.user.id) return [];
+
+  const response = await fetch(mediaApiUrl("/api/media/captions"), {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${session.access_token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ postId, cachedOnly: true }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) return [];
+  const rows =
+    payload && typeof payload === "object" && "documents" in payload
+      ? (payload.documents as unknown)
+      : null;
+  if (!Array.isArray(rows)) return [];
+
+  const documents = rows.filter(isLongVideoCaptionDocument);
+  for (const document of documents) {
+    rememberCaptionDocument(postId, document.language, session.user.id, document);
+  }
+  return documents;
+}
+
 export async function fetchLongVideoCaptions(
   postId: string,
   language: LongVideoCaptionLanguage,
