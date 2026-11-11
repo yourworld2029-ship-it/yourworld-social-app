@@ -71,7 +71,6 @@ import {
   LONG_VIDEO_CREATOR_VISIBILITY_EVENT,
   type LongVideoCreatorVisibilityDetail,
 } from "@/lib/long-video-preferences";
-import { startLongVideoCaptionDefaultsPrefetch } from "@/lib/long-video-captions";
 
 const liveLikesTable = () => supabase.from("likes");
 
@@ -762,9 +761,6 @@ export async function publishLongVideo(opts: {
   if (insertError) console.error("Long-video database insert failed", insertError);
   else {
     rememberLocalMedia(mediaUrl, opts.fileUrl);
-    void startLongVideoCaptionDefaultsPrefetch(postId).catch((error: unknown) => {
-      console.warn("Could not queue background captions for the published long video", error);
-    });
     if (!opts.scheduledAt && !needsReview) {
       announcePublishedPost({ id: postId, kind: "video", mediaType: "video" });
     }
