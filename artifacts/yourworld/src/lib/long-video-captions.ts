@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { mediaApiUrl } from "@/lib/media-api-url";
+import { createStore, del, entries, get, set } from "idb-keyval";
 
 export const LONG_VIDEO_CAPTION_LANGUAGES = [
   { id: "auto", label: "Original (auto-detect)" },
@@ -13,8 +14,7 @@ export const LONG_VIDEO_CAPTION_LANGUAGES = [
   { id: "ar", label: "Arabic" },
 ] as const;
 
-export type LongVideoCaptionLanguage =
-  (typeof LONG_VIDEO_CAPTION_LANGUAGES)[number]["id"];
+export type LongVideoCaptionLanguage = (typeof LONG_VIDEO_CAPTION_LANGUAGES)[number]["id"];
 
 export type LongVideoCaptionCue = {
   start: number;
@@ -31,23 +31,29 @@ export type LongVideoCaptionDocument = {
 };
 
 const MAX_CACHED_CAPTION_DOCUMENTS = 24;
+const CAPTION_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const captionDocumentCache = new Map<string, LongVideoCaptionDocument>();
-const captionDocumentRequests = new Map<
-  string,
-  Promise<LongVideoCaptionDocument>
->();
-const captionPrefetchRequests = new Map<string, Promise<void>>();
+const captionDocumentRequests = new Map<string, Promise<LongVideoCaptionDocument>>();
+const captionPrefetchRequests = new Map<string, Promise<LongVideoCaptionDocument | null>>();
+const captionCacheStore =
+  typeof window === "undefined" ? null : createStore("yw-long-video-captions", "tracks");
 
-function captionCacheKey(postId: string, language: LongVideoCaptionLanguage) {
-  return `${postId}:${language}`;
+type PersistedCaptionDocument = {
+  savedAt: number;
+  document: LongVideoCaptionDocument;
+};
+
+function captionCacheKey(postId: string, language: LongVideoCaptionLanguage, userId: string) {
+  return `${userId}:${postId}:${language}`;
 }
 
 function rememberCaptionDocument(
   postId: string,
   language: LongVideoCaptionLanguage,
+  userId: string,
   document: LongVideoCaptionDocument,
 ) {
-  const key = captionCacheKey(postId, language);
+  const key = captionCacheKey(postId, language, userId);
   captionDocumentCache.delete(key);
   captionDocumentCache.set(key, document);
   while (captionDocumentCache.size > MAX_CACHED_CAPTION_DOCUMENTS) {
@@ -55,11 +61,36 @@ function rememberCaptionDocument(
     if (!oldestKey) break;
     captionDocumentCache.delete(oldestKey);
   }
+  if (captionCacheStore) {
+    void set(key, { savedAt: Date.now(), document }, captionCacheStore)
+      .then(async () => {
+        const cachedEntries = await entries(captionCacheStore);
+        const captionEntries = cachedEntries
+          .filter(([entryKey]) => typeof entryKey === "string")
+          .map(([entryKey, entry]) => ({
+            key: entryKey as string,
+            savedAt:
+              entry &&
+              typeof entry === "object" &&
+              "savedAt" in entry &&
+              typeof entry.savedAt === "number"
+                ? entry.savedAt
+                : 0,
+          }))
+          .sort((left, right) => right.savedAt - left.savedAt);
+        await Promise.all(
+          captionEntries
+            .slice(MAX_CACHED_CAPTION_DOCUMENTS)
+            .map(({ key: staleKey }) => del(staleKey, captionCacheStore)),
+        );
+      })
+      .catch(() => {
+        // The session cache still works if IndexedDB is unavailable or full.
+      });
+  }
 }
 
-export function isLongVideoCaptionDocument(
-  value: unknown,
-): value is LongVideoCaptionDocument {
+export function isLongVideoCaptionDocument(value: unknown): value is LongVideoCaptionDocument {
   if (!value || typeof value !== "object") return false;
   const row = value as Record<string, unknown>;
   return (
@@ -84,12 +115,75 @@ export function longVideoCaptionLanguageLabel(language: LongVideoCaptionLanguage
   return LONG_VIDEO_CAPTION_LANGUAGES.find((option) => option.id === language)?.label ?? "Captions";
 }
 
+export function longVideoCaptionTextAtTime(
+  document: LongVideoCaptionDocument,
+  currentTime: number,
+) {
+  if (!Number.isFinite(currentTime) || currentTime < 0 || document.cues.length === 0) {
+    return "";
+  }
+  let low = 0;
+  let high = document.cues.length - 1;
+  let candidate = -1;
+  while (low <= high) {
+    const middle = (low + high) >>> 1;
+    const cue = document.cues[middle];
+    if (cue.start <= currentTime) {
+      candidate = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  if (candidate < 0) return "";
+  const cue = document.cues[candidate];
+  return currentTime < cue.end ? cue.text : "";
+}
+
+export async function getCachedLongVideoCaptions(
+  postId: string,
+  language: LongVideoCaptionLanguage,
+): Promise<LongVideoCaptionDocument | null> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error || !data.session?.user.id) return null;
+  const key = captionCacheKey(postId, language, data.session.user.id);
+  const cached = captionDocumentCache.get(key);
+  if (cached) {
+    captionDocumentCache.delete(key);
+    captionDocumentCache.set(key, cached);
+    return cached;
+  }
+  if (!captionCacheStore) return null;
+  try {
+    const persisted = await get<PersistedCaptionDocument>(key, captionCacheStore);
+    if (
+      !persisted ||
+      !Number.isFinite(persisted.savedAt) ||
+      Date.now() - persisted.savedAt > CAPTION_CACHE_TTL_MS ||
+      !isLongVideoCaptionDocument(persisted.document)
+    ) {
+      if (persisted) await del(key, captionCacheStore);
+      return null;
+    }
+    rememberCaptionDocument(postId, language, data.session.user.id, persisted.document);
+    return persisted.document;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchLongVideoCaptions(
   postId: string,
   language: LongVideoCaptionLanguage,
   signal?: AbortSignal,
 ): Promise<LongVideoCaptionDocument> {
-  const key = captionCacheKey(postId, language);
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  const session = data.session;
+  if (!session?.access_token || !session.user.id) {
+    throw new Error("Sign in to generate captions for this video.");
+  }
+  const key = captionCacheKey(postId, language, session.user.id);
   const cached = captionDocumentCache.get(key);
   if (cached) {
     captionDocumentCache.delete(key);
@@ -98,21 +192,17 @@ export async function fetchLongVideoCaptions(
   }
   const existingRequest = captionDocumentRequests.get(key);
   if (existingRequest) return existingRequest;
+  const persisted = await getCachedLongVideoCaptions(postId, language);
+  if (persisted) return persisted;
+  const racedRequest = captionDocumentRequests.get(key);
+  if (racedRequest) return racedRequest;
 
-  const request = startLongVideoCaptionPrefetch(postId, language)
-    .then(() => {
-      const prepared = captionDocumentCache.get(key);
-      if (prepared) {
-        captionDocumentCache.delete(key);
-        captionDocumentCache.set(key, prepared);
-        return prepared;
-      }
-      return requestLongVideoCaptions(postId, language, signal);
-    })
-    .then((document) => {
-      rememberCaptionDocument(postId, language, document);
+  const request = requestLongVideoCaptions(postId, language, session.access_token, signal).then(
+    (document) => {
+      rememberCaptionDocument(postId, language, session.user.id, document);
       return document;
-    });
+    },
+  );
   const trackedRequest = request.finally(() => {
     if (captionDocumentRequests.get(key) === trackedRequest) {
       captionDocumentRequests.delete(key);
@@ -125,13 +215,9 @@ export async function fetchLongVideoCaptions(
 async function requestLongVideoCaptions(
   postId: string,
   language: LongVideoCaptionLanguage,
+  accessToken: string,
   signal?: AbortSignal,
 ) {
-  const { data, error } = await supabase.auth.getSession();
-  if (error) throw error;
-  const accessToken = data.session?.access_token;
-  if (!accessToken) throw new Error("Sign in to generate captions for this video.");
-
   const response = await fetch(mediaApiUrl("/api/media/captions"), {
     method: "POST",
     headers: {
@@ -158,24 +244,23 @@ async function requestLongVideoCaptions(
   return payload;
 }
 
-export function startLongVideoCaptionPrefetch(
+export async function startLongVideoCaptionPrefetch(
   postId: string,
   language: LongVideoCaptionLanguage = "auto",
-) {
-  const key = captionCacheKey(postId, language);
+): Promise<LongVideoCaptionDocument | null> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  const session = data.session;
+  if (!session?.access_token || !session.user.id) return null;
+  const key = captionCacheKey(postId, language, session.user.id);
   const existingRequest = captionPrefetchRequests.get(key);
   if (existingRequest) return existingRequest;
 
   const request = (async () => {
-    const { data, error } = await supabase.auth.getSession();
-    if (error) throw error;
-    const accessToken = data.session?.access_token;
-    if (!accessToken) return;
-
     const response = await fetch(mediaApiUrl("/api/media/captions"), {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${accessToken}`,
+        Authorization: `Bearer ${session.access_token}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
@@ -197,8 +282,21 @@ export function startLongVideoCaptionPrefetch(
       throw new Error(message);
     }
     if (isLongVideoCaptionDocument(payload)) {
-      rememberCaptionDocument(postId, language, payload);
+      rememberCaptionDocument(postId, language, session.user.id, payload);
+      return payload;
     }
+    // A 202 response means generation is already running in the background.
+    // Join that job now so its result is persisted locally before the viewer
+    // taps CC, without delaying the player mount.
+    if (
+      payload &&
+      typeof payload === "object" &&
+      "status" in payload &&
+      payload.status === "processing"
+    ) {
+      void fetchLongVideoCaptions(postId, language).catch(() => undefined);
+    }
+    return null;
   })();
   const trackedRequest = request.finally(() => {
     if (captionPrefetchRequests.get(key) === trackedRequest) {

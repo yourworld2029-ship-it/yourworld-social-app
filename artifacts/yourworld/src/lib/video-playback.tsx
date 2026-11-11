@@ -20,10 +20,7 @@ import { ScreenOrientation } from "@capacitor/screen-orientation";
 import { getAppScrollContainer } from "@/lib/app-scroll-container";
 import { switchPlaybackQuality } from "@/lib/video-quality-switch";
 import type { VideoQualityTier } from "@/lib/video-quality";
-import {
-  getFullscreenGestureZone,
-  isVerticalAdjustmentGesture,
-} from "@/lib/video-player-gestures";
+import { getFullscreenGestureZone, isVerticalAdjustmentGesture } from "@/lib/video-player-gestures";
 import { getAdjacentVideo } from "@/lib/video-queue";
 import { resolveMediaUrl } from "@/lib/social-data";
 import { VideoPlayerErrorBoundary } from "@/components/yw/VideoPlayerErrorBoundary";
@@ -37,15 +34,15 @@ import {
 } from "@/components/ui/sheet";
 import {
   fetchLongVideoCaptions,
+  getCachedLongVideoCaptions,
   LONG_VIDEO_CAPTION_LANGUAGES,
   longVideoCaptionLanguageLabel,
+  longVideoCaptionTextAtTime,
   startLongVideoCaptionPrefetch,
+  type LongVideoCaptionDocument,
   type LongVideoCaptionLanguage,
 } from "@/lib/long-video-captions";
-import {
-  cacheVideoPoster,
-  getResolvedVideoCover,
-} from "@/lib/video-prefetch";
+import { cacheVideoPoster, getResolvedVideoCover } from "@/lib/video-prefetch";
 import {
   createVideoPlaybackProgressStore,
   type VideoPlaybackProgressStore,
@@ -104,7 +101,7 @@ export type QualityUrls = Partial<Record<VideoQualityTier, string>>;
 type ActiveCaptionTrack = {
   videoId: string;
   language: LongVideoCaptionLanguage;
-  url: string;
+  document: LongVideoCaptionDocument;
 };
 
 function readSavedCaptionLanguage(): LongVideoCaptionLanguage | null {
@@ -119,10 +116,7 @@ function readLastCaptionLanguage(): LongVideoCaptionLanguage {
   if (activeLanguage) return activeLanguage;
   if (typeof window === "undefined") return "auto";
   const saved = window.localStorage.getItem("yw:long-video-captions-last-language");
-  return (
-    LONG_VIDEO_CAPTION_LANGUAGES.find((language) => language.id === saved)?.id ??
-    "auto"
-  );
+  return LONG_VIDEO_CAPTION_LANGUAGES.find((language) => language.id === saved)?.id ?? "auto";
 }
 
 function qualityLabel(quality: QualityId, activeHeight?: number | null) {
@@ -264,9 +258,7 @@ export type PersistentVideo = {
   detailRoute?: string;
   backTo?: string;
   qualityUrls?: QualityUrls;
-  resolvePlaybackQuality?: (
-    quality: Exclude<QualityId, "auto">,
-  ) => Promise<string>;
+  resolvePlaybackQuality?: (quality: Exclude<QualityId, "auto">) => Promise<string>;
   fallbackUrls?: string[];
   initialTime?: number;
 };
@@ -285,9 +277,7 @@ type VideoPlaybackContextValue = {
   isPlaying: boolean;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   activateVideo: (video: PersistentVideo) => void;
-  setLongVideoPlayerMenuActions: (
-    actions: LongVideoPlayerMenuActions | null,
-  ) => void;
+  setLongVideoPlayerMenuActions: (actions: LongVideoPlayerMenuActions | null) => void;
   setTimeUpdateHandler: (
     handler: ((currentTime: number, duration: number, wasSeeking: boolean) => void) | null,
   ) => void;
@@ -296,12 +286,10 @@ type VideoPlaybackContextValue = {
 };
 
 const VideoPlaybackContext = createContext<VideoPlaybackContextValue | null>(null);
-const VideoPlaybackProgressContext =
-  createContext<VideoPlaybackProgressStore | null>(null);
+const VideoPlaybackProgressContext = createContext<VideoPlaybackProgressStore | null>(null);
 
 const PLAYER_SWIPE_TRANSITION_MS = 130;
-const PLAYER_SWIPE_TRANSITION =
-  `transform ${PLAYER_SWIPE_TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+const PLAYER_SWIPE_TRANSITION = `transform ${PLAYER_SWIPE_TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`;
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
@@ -490,30 +478,33 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   const [floatingPosition, setFloatingPosition] = useState<FloatingPosition | null>(null);
   const [floatingWidth, setFloatingWidth] = useState<number | null>(null);
   const [floatingDragging, setFloatingDragging] = useState(false);
-  const isAndroidApp =
-    Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
-  const [settingsMenu, setSettingsMenu] = useState<"closed" | "root" | "speed" | "quality">("closed");
-  const [captionLanguage, setCaptionLanguage] =
-    useState<LongVideoCaptionLanguage | null>(readSavedCaptionLanguage);
+  const isAndroidApp = Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
+  const [settingsMenu, setSettingsMenu] = useState<"closed" | "root" | "speed" | "quality">(
+    "closed",
+  );
+  const [captionLanguage, setCaptionLanguage] = useState<LongVideoCaptionLanguage | null>(
+    readSavedCaptionLanguage,
+  );
   const [lastCaptionLanguage, setLastCaptionLanguage] =
     useState<LongVideoCaptionLanguage>(readLastCaptionLanguage);
   const captionLanguageRef = useRef(captionLanguage);
   captionLanguageRef.current = captionLanguage;
   const [captionTrack, setCaptionTrack] = useState<ActiveCaptionTrack | null>(null);
   const captionTrackRef = useRef<ActiveCaptionTrack | null>(null);
-  const captionTrackUrlRef = useRef<string | null>(null);
+  const captionLongPressTimerRef = useRef<number | null>(null);
+  const captionLongPressTriggeredUntilRef = useRef(0);
   const [captionSheetOpen, setCaptionSheetOpen] = useState(false);
   const [captionLoadingVideoId, setCaptionLoadingVideoId] = useState<string | null>(null);
   const [visibleCaptionText, setVisibleCaptionText] = useState("");
-  const [settingsMenuPlacement, setSettingsMenuPlacement] =
-    useState<PlayerMenuPlacement | null>(null);
+  const [settingsMenuPlacement, setSettingsMenuPlacement] = useState<PlayerMenuPlacement | null>(
+    null,
+  );
   const [longVideoPlayerMenuActions, setLongVideoPlayerMenuActionsState] =
     useState<LongVideoPlayerMenuActions | null>(null);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [loopVideo, setLoopVideo] = useState(false);
   const [quality, setQuality] = useState<QualityId>("auto");
-  const [pendingQualitySwitch, setPendingQualitySwitch] =
-    useState<QualityId | null>(null);
+  const [pendingQualitySwitch, setPendingQualitySwitch] = useState<QualityId | null>(null);
   const [hlsLevels, setHlsLevels] = useState<Hls["levels"]>([]);
   const [activeHlsHeight, setActiveHlsHeight] = useState<number | null>(null);
 
@@ -654,45 +645,34 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     [clearPendingPlaybackReady],
   );
 
-  const attemptStorageFallback = useCallback(
-    (source: { id: string; url: string }) => {
-      const video = activeVideoRef.current;
-      const fallbackUrl = firstPlayablePlaybackFallback(
-        source.url,
-        video?.fallbackUrls,
-      );
-      if (
-        !video ||
-        video.id !== source.id ||
-        video.url !== source.url ||
-        !fallbackUrl
-      ) {
-        return false;
-      }
+  const attemptStorageFallback = useCallback((source: { id: string; url: string }) => {
+    const video = activeVideoRef.current;
+    const fallbackUrl = firstPlayablePlaybackFallback(source.url, video?.fallbackUrls);
+    if (!video || video.id !== source.id || video.url !== source.url || !fallbackUrl) {
+      return false;
+    }
 
-      const attemptKey = `${source.id}\u0000${source.url}`;
-      if (fallbackAttemptRef.current === attemptKey) return true;
-      fallbackAttemptRef.current = attemptKey;
+    const attemptKey = `${source.id}\u0000${source.url}`;
+    if (fallbackAttemptRef.current === attemptKey) return true;
+    fallbackAttemptRef.current = attemptKey;
 
-      // Point the native player directly at Supabase Storage. The <video>
-      // element handles progressive Range requests; don't prefetch bytes here
-      // because an app-side timeout can reject a playable source prematurely.
-      console.warn("[video-playback] switching to direct MP4 fallback", {
-        videoId: source.id,
-        source: safeMediaUrlForLog(source.url),
-        fallback: safeMediaUrlForLog(fallbackUrl),
-      });
-      setMediaError(null);
-      setIsBuffering(true);
-      setPlaybackSourceOverride({
-        id: source.id,
-        primaryUrl: video.url,
-        url: fallbackUrl,
-      });
-      return true;
-    },
-    [],
-  );
+    // Point the native player directly at Supabase Storage. The <video>
+    // element handles progressive Range requests; don't prefetch bytes here
+    // because an app-side timeout can reject a playable source prematurely.
+    console.warn("[video-playback] switching to direct MP4 fallback", {
+      videoId: source.id,
+      source: safeMediaUrlForLog(source.url),
+      fallback: safeMediaUrlForLog(fallbackUrl),
+    });
+    setMediaError(null);
+    setIsBuffering(true);
+    setPlaybackSourceOverride({
+      id: source.id,
+      primaryUrl: video.url,
+      url: fallbackUrl,
+    });
+    return true;
+  }, []);
 
   const handleNativeMediaError = useCallback(
     (event: ReactSyntheticEvent<HTMLVideoElement>) => {
@@ -733,42 +713,42 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
 
         if (!video.paused && !video.ended) return;
 
-      const handleRejectedPlay = (error: unknown, mayRetryMuted: boolean) => {
-        if (
-          playbackAttemptRef.current !== attempt ||
-          activeSourceRef.current?.id !== source.id ||
-          activeSourceRef.current.url !== source.url
-        ) {
-          return;
-        }
-
-        if (isAutoplayPolicyError(error)) {
-          if (retryMuted && mayRetryMuted && !video.muted) {
-            video.muted = true;
-            setIsMuted(true);
-            void attemptVideoPlay(video).catch((retryError: unknown) => {
-              handleRejectedPlay(retryError, false);
-            });
+        const handleRejectedPlay = (error: unknown, mayRetryMuted: boolean) => {
+          if (
+            playbackAttemptRef.current !== attempt ||
+            activeSourceRef.current?.id !== source.id ||
+            activeSourceRef.current.url !== source.url
+          ) {
             return;
           }
-          setIsBuffering(false);
-          setControlsVisible(true);
-          return;
-        }
 
-        if (mediaErrorName(error) === "AbortError") {
-          setIsBuffering(false);
-          return;
-        }
+          if (isAutoplayPolicyError(error)) {
+            if (retryMuted && mayRetryMuted && !video.muted) {
+              video.muted = true;
+              setIsMuted(true);
+              void attemptVideoPlay(video).catch((retryError: unknown) => {
+                handleRejectedPlay(retryError, false);
+              });
+              return;
+            }
+            setIsBuffering(false);
+            setControlsVisible(true);
+            return;
+          }
 
-        if (scheduleAutomaticPlaybackRetry(source, attempt)) return;
-        if (attemptStorageFallback(source)) return;
-        reportMediaError(source, attempt);
-      };
+          if (mediaErrorName(error) === "AbortError") {
+            setIsBuffering(false);
+            return;
+          }
 
-      void attemptVideoPlay(video).catch((error: unknown) => {
-        handleRejectedPlay(error, true);
-      });
+          if (scheduleAutomaticPlaybackRetry(source, attempt)) return;
+          if (attemptStorageFallback(source)) return;
+          reportMediaError(source, attempt);
+        };
+
+        void attemptVideoPlay(video).catch((error: unknown) => {
+          handleRejectedPlay(error, true);
+        });
       };
 
       if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
@@ -945,20 +925,11 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       if (language) setLastCaptionLanguage(language);
       setCaptionSheetOpen(false);
       try {
-        window.localStorage.setItem(
-          "yw:long-video-captions-language",
-          language ?? "off",
-        );
+        window.localStorage.setItem("yw:long-video-captions-language", language ?? "off");
         if (language) {
-          window.localStorage.setItem(
-            "yw:long-video-captions-last-language",
-            language,
-          );
+          window.localStorage.setItem("yw:long-video-captions-last-language", language);
         } else if (lastCaptionLanguage) {
-          window.localStorage.setItem(
-            "yw:long-video-captions-last-language",
-            lastCaptionLanguage,
-          );
+          window.localStorage.setItem("yw:long-video-captions-last-language", lastCaptionLanguage);
         }
       } catch {
         // Caption selection still applies for this session if storage is unavailable.
@@ -969,59 +940,78 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   const toggleCaptions = useCallback(() => {
     selectCaptionLanguage(captionLanguage ? null : lastCaptionLanguage);
   }, [captionLanguage, lastCaptionLanguage, selectCaptionLanguage]);
+  const installCaptionDocument = useCallback(
+    (videoId: string, language: LongVideoCaptionLanguage, document: LongVideoCaptionDocument) => {
+      if (activeVideoRef.current?.id !== videoId) return;
+      const selectedLanguage = captionLanguageRef.current;
+      if (selectedLanguage && selectedLanguage !== language) return;
+      const existingTrack = captionTrackRef.current;
+      if (existingTrack?.videoId === videoId && existingTrack.language === language) {
+        return;
+      }
+      const track = { videoId, language, document };
+      captionTrackRef.current = track;
+      setCaptionTrack(track);
+    },
+    [],
+  );
   useEffect(() => {
     const videoId = activeVideo?.id;
     if (!isLongVideoWatchRoute || !videoId) return;
-    void startLongVideoCaptionPrefetch(videoId, lastCaptionLanguage).catch(
-      () => undefined,
-    );
-  }, [activeVideo?.id, isLongVideoWatchRoute, lastCaptionLanguage]);
+    let cancelled = false;
+    void getCachedLongVideoCaptions(videoId, lastCaptionLanguage).then((document) => {
+      if (!cancelled && document) {
+        installCaptionDocument(videoId, lastCaptionLanguage, document);
+      }
+    });
+    void startLongVideoCaptionPrefetch(videoId, lastCaptionLanguage)
+      .then((document) => {
+        if (!cancelled && document) {
+          installCaptionDocument(videoId, lastCaptionLanguage, document);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [activeVideo?.id, installCaptionDocument, isLongVideoWatchRoute, lastCaptionLanguage]);
   useEffect(() => {
     const videoId = activeVideo?.id;
     const language = captionLanguage;
-    if (!isLongVideoWatchRoute || !videoId || !language) {
-      const previousUrl = captionTrackUrlRef.current;
-      if (previousUrl) URL.revokeObjectURL(previousUrl);
-      captionTrackUrlRef.current = null;
+    if (!isLongVideoWatchRoute || !videoId) {
       captionTrackRef.current = null;
       setCaptionTrack(null);
       setVisibleCaptionText("");
       setCaptionLoadingVideoId(null);
       return;
     }
-    const existingTrack = captionTrackRef.current;
-    if (
-      existingTrack?.videoId === videoId &&
-      existingTrack.language === language
-    ) {
+    if (captionTrackRef.current?.videoId !== videoId) {
+      captionTrackRef.current = null;
+      setCaptionTrack(null);
+    }
+    if (!language) {
+      setVisibleCaptionText("");
       setCaptionLoadingVideoId(null);
       return;
     }
-
-    const previousUrl = captionTrackUrlRef.current;
-    if (previousUrl) URL.revokeObjectURL(previousUrl);
-    captionTrackUrlRef.current = null;
-    captionTrackRef.current = null;
-    setCaptionTrack(null);
+    const existingTrack = captionTrackRef.current;
+    if (existingTrack?.videoId === videoId && existingTrack.language === language) {
+      setCaptionLoadingVideoId(null);
+      return;
+    }
     setVisibleCaptionText("");
 
     const controller = new AbortController();
-    setCaptionLoadingVideoId(videoId);
-    void fetchLongVideoCaptions(videoId, language, controller.signal)
+    void getCachedLongVideoCaptions(videoId, language)
       .then((document) => {
-        if (
-          controller.signal.aborted ||
-          activeVideoRef.current?.id !== videoId
-        ) {
-          return;
-        }
-        const url = URL.createObjectURL(
-          new Blob([document.vtt], { type: "text/vtt;charset=utf-8" }),
-        );
-        const track = { videoId, language, url };
-        captionTrackUrlRef.current = url;
-        captionTrackRef.current = track;
-        setCaptionTrack(track);
+        if (controller.signal.aborted) return null;
+        if (document) return document;
+        setCaptionLoadingVideoId(videoId);
+        return fetchLongVideoCaptions(videoId, language, controller.signal);
+      })
+      .then((document) => {
+        if (!document || controller.signal.aborted) return;
+        installCaptionDocument(videoId, language, document);
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
@@ -1039,84 +1029,71 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
 
     return () => {
       controller.abort();
-      const currentUrl = captionTrackUrlRef.current;
-      if (currentUrl) URL.revokeObjectURL(currentUrl);
-      captionTrackUrlRef.current = null;
-      captionTrackRef.current = null;
     };
-  }, [
-    activeVideo?.id,
-    captionLanguage,
-    isLongVideoWatchRoute,
-  ]);
+  }, [activeVideo?.id, captionLanguage, installCaptionDocument, isLongVideoWatchRoute]);
   useEffect(() => {
     const video = videoRef.current;
-    const trackElement = video?.querySelector<HTMLTrackElement>(
-      "track[data-long-video-captions]",
-    );
-    if (!trackElement) {
+    const track = captionTrack;
+    if (
+      !video ||
+      !track ||
+      !captionLanguage ||
+      track?.videoId !== activeVideo?.id ||
+      track.language !== captionLanguage
+    ) {
       setVisibleCaptionText("");
       return;
     }
 
-    const textTrack = trackElement.track;
     const updateActiveCue = () => {
-      const activeCues = textTrack.activeCues;
-      const text = activeCues
-        ? Array.from(activeCues)
-            .map((cue) => (cue as VTTCue).text)
-            .filter(Boolean)
-            .join("\n")
-        : "";
-      setVisibleCaptionText(text);
+      setVisibleCaptionText(longVideoCaptionTextAtTime(track.document, video.currentTime));
     };
-    const handleTrackLoad = () => {
-      textTrack.mode = "hidden";
-      updateActiveCue();
-    };
-    textTrack.mode = "hidden";
-    textTrack.addEventListener("cuechange", updateActiveCue);
-    trackElement.addEventListener("load", handleTrackLoad);
     updateActiveCue();
+    video.addEventListener("timeupdate", updateActiveCue);
+    video.addEventListener("seeking", updateActiveCue);
+    video.addEventListener("seeked", updateActiveCue);
+    video.addEventListener("loadedmetadata", updateActiveCue);
     return () => {
-      textTrack.removeEventListener("cuechange", updateActiveCue);
-      trackElement.removeEventListener("load", handleTrackLoad);
-      textTrack.mode = "disabled";
+      video.removeEventListener("timeupdate", updateActiveCue);
+      video.removeEventListener("seeking", updateActiveCue);
+      video.removeEventListener("seeked", updateActiveCue);
+      video.removeEventListener("loadedmetadata", updateActiveCue);
     };
-  }, [activeVideo?.id, captionLanguage, captionTrack?.url]);
+  }, [activeVideo?.id, captionLanguage, captionTrack]);
+  useEffect(
+    () => () => {
+      if (captionLongPressTimerRef.current !== null) {
+        window.clearTimeout(captionLongPressTimerRef.current);
+      }
+      captionTrackRef.current = null;
+    },
+    [],
+  );
   useEffect(() => {
     if (!isAndroidApp || !isLongVideoWatchRoute) return;
 
-    void systemVideoPip
-      .setWatchTopEdgeToEdge({ enabled: false })
-      .catch((error: unknown) => {
-        console.warn("Could not apply Android watch-player system-bar insets.", error);
-      });
+    void systemVideoPip.setWatchTopEdgeToEdge({ enabled: false }).catch((error: unknown) => {
+      console.warn("Could not apply Android watch-player system-bar insets.", error);
+    });
 
     return () => {
-      void systemVideoPip
-        .setWatchTopEdgeToEdge({ enabled: false })
-        .catch((error: unknown) => {
-          console.warn("Could not restore Android system-bar insets.", error);
-        });
+      void systemVideoPip.setWatchTopEdgeToEdge({ enabled: false }).catch((error: unknown) => {
+        console.warn("Could not restore Android system-bar insets.", error);
+      });
     };
   }, [isAndroidApp, isLongVideoWatchRoute]);
   const downloadDetailPath = getDownloadDetailPath(location.pathname);
   const isDetailPlayer = Boolean(
-    activeVideo &&
-      (detailVideoId !== null || activeVideo.detailRoute === downloadDetailPath),
+    activeVideo && (detailVideoId !== null || activeVideo.detailRoute === downloadDetailPath),
   );
   const isPlayerRoute = Boolean(detailVideoId || downloadDetailPath);
   const showDetailChrome = isDetailPlayer && !pictureInPicture;
-  const needsAndroidPortraitSafeArea =
-    isAndroidApp && showDetailChrome && !isFullscreen;
-  const activeResolvedPoster =
-    resolvedPoster?.key === activePosterKey ? resolvedPoster.url : null;
+  const needsAndroidPortraitSafeArea = isAndroidApp && showDetailChrome && !isFullscreen;
+  const activeResolvedPoster = resolvedPoster?.key === activePosterKey ? resolvedPoster.url : null;
   const placeholderPosterUrl =
     activeResolvedPoster ??
     (activeVideo?.id ? getResolvedVideoCover(activeVideo.id) : null) ??
-    (activeVideo?.thumbnailUrl &&
-    /^(https?:|data:|blob:)/i.test(activeVideo.thumbnailUrl)
+    (activeVideo?.thumbnailUrl && /^(https?:|data:|blob:)/i.test(activeVideo.thumbnailUrl)
       ? activeVideo.thumbnailUrl
       : null);
 
@@ -1195,66 +1172,68 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     };
   }, [isLongVideoWatchRoute, longVideoPlayerMenuActions, settingsMenu]);
 
-  const activateVideo = useCallback((video: PersistentVideo) => {
-    const source = activeSourceRef.current;
-    const previousVideo = activeVideoRef.current;
-    const player = videoRef.current;
-    if (previousVideo?.id !== video.id || previousVideo.url !== video.url) {
-      fallbackAttemptRef.current = null;
-      setPlaybackSourceOverride(null);
-    }
-    if (source?.id !== video.id || source.url !== video.url) {
-      setHasVideoFrame(false);
-    }
-    if (
-      source?.id === video.id &&
-      source.url === video.url &&
-      typeof video.initialTime === "number" &&
-      Number.isFinite(video.initialTime) &&
-      player
-    ) {
-      const requestedTime = Math.max(0, video.initialTime);
-      const safeTime = Number.isFinite(player.duration) && player.duration > 0
-        ? Math.min(requestedTime, Math.max(0, player.duration - 0.1))
-        : requestedTime;
-      player.currentTime = safeTime;
-      setCurrentTime(safeTime);
-    }
-
-    if (!video.url) {
-      playbackAttemptRef.current += 1;
-      hlsRef.current?.destroy();
-      hlsRef.current = null;
-      if (player) {
-        player.pause();
-        player.removeAttribute("src");
-        player.load();
+  const activateVideo = useCallback(
+    (video: PersistentVideo) => {
+      const source = activeSourceRef.current;
+      const previousVideo = activeVideoRef.current;
+      const player = videoRef.current;
+      if (previousVideo?.id !== video.id || previousVideo.url !== video.url) {
+        fallbackAttemptRef.current = null;
+        setPlaybackSourceOverride(null);
       }
-      activeSourceRef.current = null;
-      setMediaError(null);
-      setIsPlaying(false);
-      setIsBuffering(true);
-      setCurrentTime(0);
-      setDuration(0);
-    }
-
-    setActiveVideo((current) => {
+      if (source?.id !== video.id || source.url !== video.url) {
+        setHasVideoFrame(false);
+      }
       if (
-        current?.id === video.id &&
-        current.url === video.url &&
-        current.title === video.title &&
-        current.thumbnailUrl === video.thumbnailUrl &&
-        current.resolvePlaybackQuality === video.resolvePlaybackQuality &&
-        (current.fallbackUrls ?? []).length === (video.fallbackUrls ?? []).length &&
-        (current.fallbackUrls ?? []).every(
-          (url, index) => url === video.fallbackUrls?.[index],
-        )
+        source?.id === video.id &&
+        source.url === video.url &&
+        typeof video.initialTime === "number" &&
+        Number.isFinite(video.initialTime) &&
+        player
       ) {
-        return current;
+        const requestedTime = Math.max(0, video.initialTime);
+        const safeTime =
+          Number.isFinite(player.duration) && player.duration > 0
+            ? Math.min(requestedTime, Math.max(0, player.duration - 0.1))
+            : requestedTime;
+        player.currentTime = safeTime;
+        setCurrentTime(safeTime);
       }
-      return video;
-    });
-  }, [setCurrentTime, setDuration]);
+
+      if (!video.url) {
+        playbackAttemptRef.current += 1;
+        hlsRef.current?.destroy();
+        hlsRef.current = null;
+        if (player) {
+          player.pause();
+          player.removeAttribute("src");
+          player.load();
+        }
+        activeSourceRef.current = null;
+        setMediaError(null);
+        setIsPlaying(false);
+        setIsBuffering(true);
+        setCurrentTime(0);
+        setDuration(0);
+      }
+
+      setActiveVideo((current) => {
+        if (
+          current?.id === video.id &&
+          current.url === video.url &&
+          current.title === video.title &&
+          current.thumbnailUrl === video.thumbnailUrl &&
+          current.resolvePlaybackQuality === video.resolvePlaybackQuality &&
+          (current.fallbackUrls ?? []).length === (video.fallbackUrls ?? []).length &&
+          (current.fallbackUrls ?? []).every((url, index) => url === video.fallbackUrls?.[index])
+        ) {
+          return current;
+        }
+        return video;
+      });
+    },
+    [setCurrentTime, setDuration],
+  );
 
   const setTimeUpdateHandler = useCallback(
     (handler: ((currentTime: number, duration: number, wasSeeking: boolean) => void) | null) => {
@@ -1287,8 +1266,8 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       video.load();
     }
     activeSourceRef.current = null;
-      fallbackAttemptRef.current = null;
-      setPlaybackSourceOverride(null);
+    fallbackAttemptRef.current = null;
+    setPlaybackSourceOverride(null);
     setActiveVideo(null);
     setHasVideoFrame(false);
     setIsVerticalVideo(false);
@@ -1391,11 +1370,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     setGestureFeedback(null);
     setSettingsMenu("closed");
     restoreFullscreenScroll();
-  }, [
-    clearLockedUnlockTimer,
-    restoreFullscreenScroll,
-    setNativeFullscreenImmersive,
-  ]);
+  }, [clearLockedUnlockTimer, restoreFullscreenScroll, setNativeFullscreenImmersive]);
 
   const teardownFullscreen = useCallback(
     async (exitCurrentFullscreen: boolean) => {
@@ -1452,14 +1427,15 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     setMediaError(null);
     const isSameVideo = source?.id === activeVideoId;
     const previousTime = isSameVideo && Number.isFinite(video.currentTime) ? video.currentTime : 0;
-    const requestedStartTime = isSameVideo ? previousTime : activeVideoInitialTime ?? 0;
+    const requestedStartTime = isSameVideo ? previousTime : (activeVideoInitialTime ?? 0);
     const shouldPlay = !isSameVideo || !video.paused;
     const restorePlayback = () => {
       try {
         if (requestedStartTime > 0 && Number.isFinite(requestedStartTime)) {
-          const safeTime = Number.isFinite(video.duration) && video.duration > 0
-            ? Math.min(requestedStartTime, Math.max(0, video.duration - 0.1))
-            : requestedStartTime;
+          const safeTime =
+            Number.isFinite(video.duration) && video.duration > 0
+              ? Math.min(requestedStartTime, Math.max(0, video.duration - 0.1))
+              : requestedStartTime;
           video.currentTime = safeTime;
           setCurrentTime(safeTime);
         } else if (!isSameVideo) {
@@ -1546,9 +1522,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
             if (hlsRef.current === hls) hlsRef.current = null;
             hls.destroy();
             if (shouldRetry) return;
-            const usingStorageFallback = attemptStorageFallback(
-              source,
-            );
+            const usingStorageFallback = attemptStorageFallback(source);
             if (usingStorageFallback) return;
             if (supportsNativeHls(video)) {
               activeSourceRef.current = null;
@@ -1567,11 +1541,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
           video.src = activeVideoUrl;
           video.load();
         } else {
-          if (
-            !attemptStorageFallback(
-              { id: activeVideoId, url: activeVideoUrl },
-            )
-          ) {
+          if (!attemptStorageFallback({ id: activeVideoId, url: activeVideoUrl })) {
             reportMediaError({ id: activeVideoId, url: activeVideoUrl }, attempt);
           }
         }
@@ -1624,10 +1594,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         ) {
           return;
         }
-        scheduleAutomaticPlaybackRetry(
-          activeSourceRef.current,
-          playbackAttemptRef.current,
-        );
+        scheduleAutomaticPlaybackRetry(activeSourceRef.current, playbackAttemptRef.current);
       }, HLS_STALL_RECOVERY_MS);
     };
 
@@ -1705,119 +1672,121 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     }
   }, [loopVideo]);
 
-  const selectQuality = useCallback(async (nextQuality: QualityId) => {
-    const requestId = ++qualitySwitchRequestRef.current;
-    setPendingQualitySwitch(null);
-    const video = videoRef.current;
-    if (!video || !activeVideo) return;
-    const previousQuality = quality;
-    const hls = hlsRef.current;
-    if (hls) {
-      if (nextQuality === "auto") {
-        switchPlaybackQuality(hls, -1);
-      } else {
-        // hls.levels is the source of truth at tap time; React's snapshot can
-        // lag behind manifest updates or a portrait/landscape video switch.
-        const nextLevel = levelForQuality(hls.levels, nextQuality);
-        if (nextLevel < 0) {
-          toast.error(`${nextQuality} quality is not available for this video.`);
+  const selectQuality = useCallback(
+    async (nextQuality: QualityId) => {
+      const requestId = ++qualitySwitchRequestRef.current;
+      setPendingQualitySwitch(null);
+      const video = videoRef.current;
+      if (!video || !activeVideo) return;
+      const previousQuality = quality;
+      const hls = hlsRef.current;
+      if (hls) {
+        if (nextQuality === "auto") {
+          switchPlaybackQuality(hls, -1);
+        } else {
+          // hls.levels is the source of truth at tap time; React's snapshot can
+          // lag behind manifest updates or a portrait/landscape video switch.
+          const nextLevel = levelForQuality(hls.levels, nextQuality);
+          if (nextLevel < 0) {
+            toast.error(`${nextQuality} quality is not available for this video.`);
+            return;
+          }
+          // Replace future fragments ASAP, keeping the playing fragment intact.
+          // currentLevel flushes even that fragment and forces a visible rebuffer.
+          switchPlaybackQuality(hls, nextLevel);
+        }
+        setQuality(nextQuality);
+        setSettingsMenu("closed");
+        markControlsActivity();
+        return;
+      }
+
+      let nextUrl =
+        nextQuality === "auto" ? activeVideoUrl : activeVideo.qualityUrls?.[nextQuality];
+      if (!nextUrl && nextQuality !== "auto" && activeVideo.resolvePlaybackQuality) {
+        setPendingQualitySwitch(nextQuality);
+        setQuality(nextQuality);
+        setSettingsMenu("closed");
+        markControlsActivity();
+        try {
+          nextUrl = await activeVideo.resolvePlaybackQuality(nextQuality);
+        } catch (error) {
+          if (
+            requestId === qualitySwitchRequestRef.current &&
+            activeVideoRef.current?.id === activeVideo.id
+          ) {
+            setQuality(previousQuality);
+            toast.error(
+              error instanceof Error ? error.message : `Could not prepare ${nextQuality} playback.`,
+            );
+          }
+          return;
+        } finally {
+          if (requestId === qualitySwitchRequestRef.current) {
+            setPendingQualitySwitch(null);
+          }
+        }
+        if (
+          requestId !== qualitySwitchRequestRef.current ||
+          activeVideoRef.current?.id !== activeVideo.id
+        ) {
           return;
         }
-        // Replace future fragments ASAP, keeping the playing fragment intact.
-        // currentLevel flushes even that fragment and forces a visible rebuffer.
-        switchPlaybackQuality(hls, nextLevel);
       }
-      setQuality(nextQuality);
-      setSettingsMenu("closed");
-      markControlsActivity();
-      return;
-    }
-
-    let nextUrl =
-      nextQuality === "auto"
-        ? activeVideoUrl
-        : activeVideo.qualityUrls?.[nextQuality];
-    if (
-      !nextUrl &&
-      nextQuality !== "auto" &&
-      activeVideo.resolvePlaybackQuality
-    ) {
-      setPendingQualitySwitch(nextQuality);
-      setQuality(nextQuality);
-      setSettingsMenu("closed");
-      markControlsActivity();
-      try {
-        nextUrl = await activeVideo.resolvePlaybackQuality(nextQuality);
-      } catch (error) {
-        if (
-          requestId === qualitySwitchRequestRef.current &&
-          activeVideoRef.current?.id === activeVideo.id
-        ) {
-          setQuality(previousQuality);
-          toast.error(
-            error instanceof Error
-              ? error.message
-              : `Could not prepare ${nextQuality} playback.`,
-          );
-        }
-        return;
-      } finally {
+      if (!nextUrl) {
         if (requestId === qualitySwitchRequestRef.current) {
-          setPendingQualitySwitch(null);
+          setQuality(previousQuality);
         }
-      }
-      if (
-        requestId !== qualitySwitchRequestRef.current ||
-        activeVideoRef.current?.id !== activeVideo.id
-      ) {
+        toast.error(
+          nextQuality === "auto"
+            ? "Automatic quality is not available for this video."
+            : `${nextQuality} quality is not available for this video.`,
+        );
         return;
       }
-    }
-    if (!nextUrl) {
-      if (requestId === qualitySwitchRequestRef.current) {
-        setQuality(previousQuality);
+      if (nextUrl === activeSourceRef.current?.url) {
+        setQuality(nextQuality);
+        setSettingsMenu("closed");
+        markControlsActivity();
+        return;
       }
-      toast.error(
-        nextQuality === "auto"
-          ? "Automatic quality is not available for this video."
-          : `${nextQuality} quality is not available for this video.`,
-      );
-      return;
-    }
-    if (nextUrl === activeSourceRef.current?.url) {
+
+      const pending = qualitySourceSwitchRef.current;
+      const previousTime =
+        pending?.id === activeVideo.id
+          ? pending.time
+          : Number.isFinite(video.currentTime)
+            ? video.currentTime
+            : 0;
+      const shouldPlay = pending?.id === activeVideo.id ? pending.shouldPlay : !video.paused;
+      pending?.cleanup();
+      const source = { id: activeVideo.id, url: nextUrl };
+      const onMetadata = () => {
+        if (activeSourceRef.current !== source) return;
+        qualitySourceSwitchRef.current = null;
+        if (Number.isFinite(video.duration))
+          video.currentTime = Math.min(previousTime, video.duration);
+        if (shouldPlay) {
+          requestPlayback(source, playbackAttemptRef.current, true);
+        }
+      };
+      qualitySourceSwitchRef.current = {
+        id: activeVideo.id,
+        time: previousTime,
+        shouldPlay,
+        cleanup: () => video.removeEventListener("loadedmetadata", onMetadata),
+      };
+      video.pause();
+      video.addEventListener("loadedmetadata", onMetadata, { once: true });
+      activeSourceRef.current = source;
+      video.src = nextUrl;
+      video.load();
       setQuality(nextQuality);
       setSettingsMenu("closed");
       markControlsActivity();
-      return;
-    }
-
-    const pending = qualitySourceSwitchRef.current;
-    const previousTime = pending?.id === activeVideo.id
-      ? pending.time : Number.isFinite(video.currentTime) ? video.currentTime : 0;
-    const shouldPlay = pending?.id === activeVideo.id ? pending.shouldPlay : !video.paused;
-    pending?.cleanup();
-    const source = { id: activeVideo.id, url: nextUrl };
-    const onMetadata = () => {
-      if (activeSourceRef.current !== source) return;
-      qualitySourceSwitchRef.current = null;
-      if (Number.isFinite(video.duration)) video.currentTime = Math.min(previousTime, video.duration);
-      if (shouldPlay) {
-        requestPlayback(source, playbackAttemptRef.current, true);
-      }
-    };
-    qualitySourceSwitchRef.current = {
-      id: activeVideo.id, time: previousTime, shouldPlay,
-      cleanup: () => video.removeEventListener("loadedmetadata", onMetadata),
-    };
-    video.pause();
-    video.addEventListener("loadedmetadata", onMetadata, { once: true });
-    activeSourceRef.current = source;
-    video.src = nextUrl;
-    video.load();
-    setQuality(nextQuality);
-    setSettingsMenu("closed");
-    markControlsActivity();
-  }, [activeVideo, activeVideoUrl, hlsLevels, markControlsActivity, quality, requestPlayback]);
+    },
+    [activeVideo, activeVideoUrl, hlsLevels, markControlsActivity, quality, requestPlayback],
+  );
 
   const togglePictureInPicture = useCallback(() => {
     const video = videoRef.current;
@@ -1864,94 +1833,86 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     enterAppPictureInPicture();
   }, [isFullscreen, markControlsActivity, syncNativePipState, teardownFullscreen]);
 
-  const startFloatingDrag = useCallback((
-    event: ReactPointerEvent<HTMLElement>,
-    mode: FloatingDrag["mode"] = "move",
-  ) => {
-    if (!pictureInPicture || (event.pointerType === "mouse" && event.button !== 0)) return;
-    if (
-      mode === "move" &&
-      event.target instanceof Element &&
-      event.target.closest("button")
-    ) return;
-    const player = containerRef.current;
-    if (!player) return;
-    const rect = player.getBoundingClientRect();
-    event.preventDefault();
-    event.stopPropagation();
-    floatingDragRef.current = {
-      mode,
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      startLeft: rect.left,
-      startTop: rect.top,
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      height: rect.height,
-      moved: false,
-    };
-    setFloatingPosition({ left: rect.left, top: rect.top });
-    setFloatingDragging(true);
-    try {
-      player.setPointerCapture(event.pointerId);
-    } catch {
-      // Pointer capture is unavailable in a few embedded browser surfaces.
-    }
-  }, [pictureInPicture]);
+  const startFloatingDrag = useCallback(
+    (event: ReactPointerEvent<HTMLElement>, mode: FloatingDrag["mode"] = "move") => {
+      if (!pictureInPicture || (event.pointerType === "mouse" && event.button !== 0)) return;
+      if (mode === "move" && event.target instanceof Element && event.target.closest("button"))
+        return;
+      const player = containerRef.current;
+      if (!player) return;
+      const rect = player.getBoundingClientRect();
+      event.preventDefault();
+      event.stopPropagation();
+      floatingDragRef.current = {
+        mode,
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        startLeft: rect.left,
+        startTop: rect.top,
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        moved: false,
+      };
+      setFloatingPosition({ left: rect.left, top: rect.top });
+      setFloatingDragging(true);
+      try {
+        player.setPointerCapture(event.pointerId);
+      } catch {
+        // Pointer capture is unavailable in a few embedded browser surfaces.
+      }
+    },
+    [pictureInPicture],
+  );
 
-  const moveFloatingPlayer = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = floatingDragRef.current;
-    if (!pictureInPicture || !drag || drag.pointerId !== event.pointerId) return;
-    const deltaX = event.clientX - drag.startX;
-    const deltaY = event.clientY - drag.startY;
-    if (!drag.moved && Math.hypot(deltaX, deltaY) < 4) return;
-    drag.moved = true;
-    event.preventDefault();
-    const edge = 10;
-    if (drag.mode === "resize") {
-      const maxWidth = Math.max(
-        120,
-        Math.min(
-          window.innerWidth - edge * 2,
-          (window.innerHeight - edge * 2) * (drag.width / drag.height),
-        ),
-      );
-      const nextWidth = clamp(
-        drag.width + (deltaX + deltaY) / 2,
-        Math.min(160, maxWidth),
-        maxWidth,
-      );
-      const nextHeight = drag.height * (nextWidth / drag.width);
+  const moveFloatingPlayer = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = floatingDragRef.current;
+      if (!pictureInPicture || !drag || drag.pointerId !== event.pointerId) return;
+      const deltaX = event.clientX - drag.startX;
+      const deltaY = event.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(deltaX, deltaY) < 4) return;
+      drag.moved = true;
+      event.preventDefault();
+      const edge = 10;
+      if (drag.mode === "resize") {
+        const maxWidth = Math.max(
+          120,
+          Math.min(
+            window.innerWidth - edge * 2,
+            (window.innerHeight - edge * 2) * (drag.width / drag.height),
+          ),
+        );
+        const nextWidth = clamp(
+          drag.width + (deltaX + deltaY) / 2,
+          Math.min(160, maxWidth),
+          maxWidth,
+        );
+        const nextHeight = drag.height * (nextWidth / drag.width);
+        const position = {
+          left: clamp(drag.startLeft, edge, Math.max(edge, window.innerWidth - nextWidth - edge)),
+          top: clamp(drag.startTop, edge, Math.max(edge, window.innerHeight - nextHeight - edge)),
+        };
+        drag.left = position.left;
+        drag.top = position.top;
+        setFloatingWidth(nextWidth);
+        setFloatingPosition(position);
+        return;
+      }
+      const maxLeft = Math.max(edge, window.innerWidth - drag.width - edge);
+      const maxTop = Math.max(edge, window.innerHeight - drag.height - edge);
       const position = {
-        left: clamp(
-          drag.startLeft,
-          edge,
-          Math.max(edge, window.innerWidth - nextWidth - edge),
-        ),
-        top: clamp(
-          drag.startTop,
-          edge,
-          Math.max(edge, window.innerHeight - nextHeight - edge),
-        ),
+        left: clamp(drag.startLeft + deltaX, edge, maxLeft),
+        top: clamp(drag.startTop + deltaY, edge, maxTop),
       };
       drag.left = position.left;
       drag.top = position.top;
-      setFloatingWidth(nextWidth);
       setFloatingPosition(position);
-      return;
-    }
-    const maxLeft = Math.max(edge, window.innerWidth - drag.width - edge);
-    const maxTop = Math.max(edge, window.innerHeight - drag.height - edge);
-    const position = {
-      left: clamp(drag.startLeft + deltaX, edge, maxLeft),
-      top: clamp(drag.startTop + deltaY, edge, maxTop),
-    };
-    drag.left = position.left;
-    drag.top = position.top;
-    setFloatingPosition(position);
-  }, [pictureInPicture]);
+    },
+    [pictureInPicture],
+  );
 
   const finishFloatingDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = floatingDragRef.current;
@@ -1983,12 +1944,15 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const setRate = useCallback((rate: number) => {
-    setPlaybackRate(rate);
-    if (videoRef.current) videoRef.current.playbackRate = rate;
-    setSettingsMenu("closed");
-    markControlsActivity();
-  }, [markControlsActivity]);
+  const setRate = useCallback(
+    (rate: number) => {
+      setPlaybackRate(rate);
+      if (videoRef.current) videoRef.current.playbackRate = rate;
+      setSettingsMenu("closed");
+      markControlsActivity();
+    },
+    [markControlsActivity],
+  );
 
   const showGestureFeedback = useCallback(
     (kind: GestureFeedback["kind"], value: number, label: string) => {
@@ -2072,14 +2036,17 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     markControlsActivity();
   }, [markControlsActivity]);
 
-  const handleSeek = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
-    const video = videoRef.current;
-    const nextTime = Number(event.currentTarget.value);
-    if (!video || !Number.isFinite(nextTime)) return;
-    video.currentTime = nextTime;
-    setCurrentTime(nextTime);
-    markControlsActivity();
-  }, [markControlsActivity, setCurrentTime]);
+  const handleSeek = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const video = videoRef.current;
+      const nextTime = Number(event.currentTarget.value);
+      if (!video || !Number.isFinite(nextTime)) return;
+      video.currentTime = nextTime;
+      setCurrentTime(nextTime);
+      markControlsActivity();
+    },
+    [markControlsActivity, setCurrentTime],
+  );
 
   const toggleFullscreen = useCallback(() => {
     const fullscreenElement = getPlayerFullscreenElement();
@@ -2094,8 +2061,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       if (!primaryTarget) return;
       const requestId = fullscreenRequestIdRef.current + 1;
       fullscreenRequestIdRef.current = requestId;
-      fullscreenScrollYRef.current =
-        getAppScrollContainer()?.scrollTop ?? window.scrollY;
+      fullscreenScrollYRef.current = getAppScrollContainer()?.scrollTop ?? window.scrollY;
       const fallbackTarget = container && video ? video : null;
       void requestPlayerFullscreen(primaryTarget)
         .then((enteredFullscreen) =>
@@ -2125,10 +2091,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
             await setNativeFullscreenImmersive(true);
             try {
               const level = await systemVideoPip.getMediaVolume();
-              if (
-                requestId === fullscreenRequestIdRef.current &&
-                getPlayerFullscreenElement()
-              ) {
+              if (requestId === fullscreenRequestIdRef.current && getPlayerFullscreenElement()) {
                 setMediaVolume(clamp(level.value, 0, 1));
               }
             } catch (error) {
@@ -2146,12 +2109,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         });
     }
     markControlsActivity();
-  }, [
-    isAndroidApp,
-    markControlsActivity,
-    setNativeFullscreenImmersive,
-    teardownFullscreen,
-  ]);
+  }, [isAndroidApp, markControlsActivity, setNativeFullscreenImmersive, teardownFullscreen]);
 
   const clearControlsHideTimer = useCallback(() => {
     if (controlsHideTimerRef.current !== null) {
@@ -2178,7 +2136,13 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     clearControlsHideTimer();
-    if (!isDetailPlayer || !isPlaying || !controlsVisible || settingsMenu !== "closed" || screenLocked) {
+    if (
+      !isDetailPlayer ||
+      !isPlaying ||
+      !controlsVisible ||
+      settingsMenu !== "closed" ||
+      screenLocked
+    ) {
       return;
     }
     controlsHideTimerRef.current = window.setTimeout(() => {
@@ -2301,12 +2265,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       if (playerIsFullscreen) void exitPlayerFullscreen();
       void lockPlayerOrientation("portrait").finally(restoreFullscreenScroll);
     },
-    [
-      clearLockedUnlockTimer,
-      isAndroidApp,
-      restoreFullscreenScroll,
-      setNativeFullscreenImmersive,
-    ],
+    [clearLockedUnlockTimer, isAndroidApp, restoreFullscreenScroll, setNativeFullscreenImmersive],
   );
 
   useEffect(() => {
@@ -2414,10 +2373,9 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       const target = event.target;
       if (
         target instanceof Element &&
-        target.closest(
-          "button:not([data-player-surface]), input, [role='menu'], [role='alert']",
-        )
-      ) return;
+        target.closest("button:not([data-player-surface]), input, [role='menu'], [role='alert']")
+      )
+        return;
       if (screenLocked) {
         revealLockedUnlock();
         return;
@@ -2459,9 +2417,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       const target = event.target;
       if (
         target instanceof Element &&
-        target.closest(
-          "button:not([data-player-surface]), input, [role='menu'], [role='alert']",
-        )
+        target.closest("button:not([data-player-surface]), input, [role='menu'], [role='alert']")
       ) {
         touchGestureRef.current = null;
         return;
@@ -2495,16 +2451,14 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
           zone: "multi",
           swipeAxis: null,
           adjustmentKind: null,
-          initialVolume: isAndroidApp ? mediaVolume : videoRef.current?.volume ?? 1,
+          initialVolume: isAndroidApp ? mediaVolume : (videoRef.current?.volume ?? 1),
           initialBrightness: gestureBrightnessRef.current,
           initialDistance: touchDistance(event.touches),
           initialZoom: zoom,
         };
         return;
       }
-      const zone = isFullscreen
-        ? getFullscreenGestureZone(startX, rect.width)
-        : "navigation";
+      const zone = isFullscreen ? getFullscreenGestureZone(startX, rect.width) : "navigation";
       touchGestureRef.current = {
         startX,
         originX: firstTouch.clientX,
@@ -2515,7 +2469,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         zone,
         swipeAxis: null,
         adjustmentKind: null,
-        initialVolume: isAndroidApp ? mediaVolume : videoRef.current?.volume ?? 1,
+        initialVolume: isAndroidApp ? mediaVolume : (videoRef.current?.volume ?? 1),
         initialBrightness: gestureBrightnessRef.current,
         initialDistance: null,
         initialZoom: zoom,
@@ -2553,11 +2507,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         gesture.swipeAxis = null;
         const distance = touchDistance(event.touches);
         if (!distance) return;
-        const nextZoom = clamp(
-          gesture.initialZoom * (distance / gesture.initialDistance),
-          1,
-          4,
-        );
+        const nextZoom = clamp(gesture.initialZoom * (distance / gesture.initialDistance), 1, 4);
         gesture.moved = true;
         setZoom(nextZoom);
         setDisplayMode(nextZoom > 1.05 ? "fill" : "fit");
@@ -2586,11 +2536,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
           const nextBrightness = clamp(gesture.initialBrightness - deltaY / 280, 0.02, 1);
           gesture.adjustmentKind = "brightness";
           applyGestureBrightness(nextBrightness);
-          showGestureFeedback(
-            "brightness",
-            nextBrightness,
-            `${Math.round(nextBrightness * 100)}%`,
-          );
+          showGestureFeedback("brightness", nextBrightness, `${Math.round(nextBrightness * 100)}%`);
         } else {
           const nextVolume = clamp(gesture.initialVolume - deltaY / 280, 0, 1);
           gesture.adjustmentKind = "volume";
@@ -2618,7 +2564,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         const container = containerRef.current;
         const rect = container?.getBoundingClientRect();
         const maxOffset =
-          Math.max(1, swipeAxis === "x" ? rect?.width ?? 0 : rect?.height ?? 0) * 0.85;
+          Math.max(1, swipeAxis === "x" ? (rect?.width ?? 0) : (rect?.height ?? 0)) * 0.85;
         const offset = clamp(primaryDelta, -maxOffset, maxOffset);
         writePlayerTransform(
           container,
@@ -2648,9 +2594,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       const target = event.target;
       if (
         target instanceof Element &&
-        target.closest(
-          "button:not([data-player-surface]), input, [role='menu'], [role='alert']",
-        )
+        target.closest("button:not([data-player-surface]), input, [role='menu'], [role='alert']")
       ) {
         touchGestureRef.current = null;
         return;
@@ -2684,7 +2628,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         const rect = container?.getBoundingClientRect();
         const axisLength = Math.max(
           1,
-          gesture.swipeAxis === "x" ? rect?.width ?? 0 : rect?.height ?? 0,
+          gesture.swipeAxis === "x" ? (rect?.width ?? 0) : (rect?.height ?? 0),
         );
         const commitDistance = clamp(axisLength * 0.14, 42, 76);
         const isFastSwipe = distance >= 18 && distance / elapsed >= 0.55;
@@ -2744,22 +2688,23 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     if (wasSwiping) settlePlayerSwipe();
   }, [settlePlayerSwipe]);
 
-  const handleTimeUpdate = useCallback((event: React.SyntheticEvent<HTMLVideoElement>) => {
-    const video = event.currentTarget;
-    const wasSeeking = video.seeking || seekActivityRef.current;
-    seekActivityRef.current = false;
-    progressStore.setProgress(
-      video.currentTime,
-      Number.isFinite(video.duration)
-        ? video.duration
-        : progressStore.getSnapshot().duration,
-    );
-    timeUpdateHandlerRef.current?.(
-      video.currentTime,
-      Number.isFinite(video.duration) ? video.duration : 0,
-      wasSeeking,
-    );
-  }, [progressStore]);
+  const handleTimeUpdate = useCallback(
+    (event: React.SyntheticEvent<HTMLVideoElement>) => {
+      const video = event.currentTarget;
+      const wasSeeking = video.seeking || seekActivityRef.current;
+      seekActivityRef.current = false;
+      progressStore.setProgress(
+        video.currentTime,
+        Number.isFinite(video.duration) ? video.duration : progressStore.getSnapshot().duration,
+      );
+      timeUpdateHandlerRef.current?.(
+        video.currentTime,
+        Number.isFinite(video.duration) ? video.duration : 0,
+        wasSeeking,
+      );
+    },
+    [progressStore],
+  );
 
   const handleVideoSeeking = useCallback(() => {
     seekActivityRef.current = true;
@@ -2769,22 +2714,23 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     seekActivityRef.current = true;
   }, []);
 
-  const handleLoadedMetadata = useCallback((event: React.SyntheticEvent<HTMLVideoElement>) => {
-    const video = event.currentTarget;
-    const isVertical = video.videoHeight > video.videoWidth;
-    setIsVerticalVideo(isVertical);
-    progressStore.setProgress(
-      Number.isFinite(video.currentTime) ? video.currentTime : 0,
-      Number.isFinite(video.duration)
-        ? video.duration
-        : progressStore.getSnapshot().duration,
-    );
-    setIsMuted(video.muted);
-    const fullscreenElement = getPlayerFullscreenElement();
-    if (fullscreenElement === containerRef.current || fullscreenElement === videoRef.current) {
-      void lockPlayerOrientation(isVertical ? "portrait" : "landscape");
-    }
-  }, [progressStore]);
+  const handleLoadedMetadata = useCallback(
+    (event: React.SyntheticEvent<HTMLVideoElement>) => {
+      const video = event.currentTarget;
+      const isVertical = video.videoHeight > video.videoWidth;
+      setIsVerticalVideo(isVertical);
+      progressStore.setProgress(
+        Number.isFinite(video.currentTime) ? video.currentTime : 0,
+        Number.isFinite(video.duration) ? video.duration : progressStore.getSnapshot().duration,
+      );
+      setIsMuted(video.muted);
+      const fullscreenElement = getPlayerFullscreenElement();
+      if (fullscreenElement === containerRef.current || fullscreenElement === videoRef.current) {
+        void lockPlayerOrientation(isVertical ? "portrait" : "landscape");
+      }
+    },
+    [progressStore],
+  );
 
   const handleVolumeChange = useCallback((event: React.SyntheticEvent<HTMLVideoElement>) => {
     const video = event.currentTarget;
@@ -2855,921 +2801,950 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                 : "relative min-h-screen"
           }
         >
-        <div
-          className={
-            systemPictureInPicture
-              ? "hidden"
-              : isPlayerRoute
-                ? "yw-video-detail-scroll order-2 min-h-0 flex-1 overflow-y-auto overscroll-contain"
-                : "relative min-h-screen"
-          }
-        >
-          {children}
-        </div>
-        {activeVideo ? (
-          <div
-          ref={containerRef}
-          className={
-            systemPictureInPicture
-              ? "fixed inset-0 z-[100] h-full w-full overflow-hidden bg-black"
-              : pictureInPicture
-                ? `fixed z-[100] ${
-                    isVerticalVideo ? "w-[min(54vw,15rem)]" : "w-[min(76vw,20rem)]"
-                  } max-h-[calc(100dvh-1.5rem)] overflow-hidden rounded-2xl border border-white/15 bg-black shadow-2xl ${
-                    floatingPosition ? "" : "bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-3"
-                  } ${
-                    floatingDragging
-                      ? "cursor-grabbing transition-none"
-                      : "cursor-grab transition-[left,top] duration-200 ease-out"
-                  }`
-                : isDetailPlayer
-                  ? isFullscreen
-                    ? `fixed inset-0 z-50 max-w-none bg-black ${
-                        needsAndroidPortraitSafeArea ? "yw-android-video-safe-area" : ""
-                      }`
-                    : `yw-detail-video-player sticky top-0 z-50 order-1 mx-auto block ${
-                        isLongVideoWatchRoute
-                          ? "aspect-video max-w-none"
-                          : `${
-                              isVerticalVideo
-                                ? "aspect-video"
-                                : "yw-horizontal-video-detail-player"
-                            } max-w-lg`
-                      } w-full shrink-0 overflow-hidden bg-black ${
-                        needsAndroidPortraitSafeArea && !isLongVideoWatchRoute
-                          ? "yw-android-video-safe-area"
-                          : ""
-                      }`
-                  : isPlayerRoute
-                    ? "pointer-events-none fixed left-[-9999px] top-[-9999px] z-[-1] h-px w-px opacity-0"
-                    : "fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-3 z-[70] w-[min(68vw,280px)] overflow-hidden rounded-xl border border-white/15 bg-zinc-950 shadow-2xl"
-          }
-          onPointerDown={
-            pictureInPicture && !systemPictureInPicture
-              ? (event) => startFloatingDrag(event)
-              : undefined
-          }
-          onPointerMove={
-            pictureInPicture && !systemPictureInPicture ? moveFloatingPlayer : undefined
-          }
-          onPointerUp={
-            pictureInPicture && !systemPictureInPicture ? finishFloatingDrag : undefined
-          }
-          onPointerCancel={
-            pictureInPicture && !systemPictureInPicture ? finishFloatingDrag : undefined
-          }
-          style={
-            systemPictureInPicture
-              ? { touchAction: "none", width: "100%", height: "100%" }
-              : pictureInPicture
-              ? {
-                  touchAction: "none",
-                  ...(floatingPosition
-                    ? {
-                        left: floatingPosition.left,
-                        top: floatingPosition.top,
-                        right: "auto",
-                        bottom: "auto",
-                      }
-                    : {}),
-                  ...(floatingWidth !== null ? { width: floatingWidth } : {}),
-                }
-              : showDetailChrome
-                ? {
-                    touchAction: isFullscreen ? "none" : "manipulation",
-                    ...(isLongVideoWatchRoute && !isFullscreen
-                      ? { aspectRatio: "16 / 9", width: "100%" }
-                      : {}),
-                  }
-                : undefined
-          }
-        >
-          <VideoPlayerErrorBoundary
-            key={`${activeVideo.id}:${activeVideo.url}`}
-            onRetry={retryPlayback}
-            onBack={showDetailChrome ? goBackFromPlayerError : undefined}
-          >
           <div
             className={
               systemPictureInPicture
-                ? "relative h-full w-full bg-black"
-                : showDetailChrome
-                  ? `relative w-full bg-black ${
-                      isFullscreen
-                        ? `h-screen w-screen ${
-                            needsAndroidPortraitSafeArea
-                              ? "yw-android-video-safe-area-fullscreen"
+                ? "hidden"
+                : isPlayerRoute
+                  ? "yw-video-detail-scroll order-2 min-h-0 flex-1 overflow-y-auto overscroll-contain"
+                  : "relative min-h-screen"
+            }
+          >
+            {children}
+          </div>
+          {activeVideo ? (
+            <div
+              ref={containerRef}
+              className={
+                systemPictureInPicture
+                  ? "fixed inset-0 z-[100] h-full w-full overflow-hidden bg-black"
+                  : pictureInPicture
+                    ? `fixed z-[100] ${
+                        isVerticalVideo ? "w-[min(54vw,15rem)]" : "w-[min(76vw,20rem)]"
+                      } max-h-[calc(100dvh-1.5rem)] overflow-hidden rounded-2xl border border-white/15 bg-black shadow-2xl ${
+                        floatingPosition
+                          ? ""
+                          : "bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-3"
+                      } ${
+                        floatingDragging
+                          ? "cursor-grabbing transition-none"
+                          : "cursor-grab transition-[left,top] duration-200 ease-out"
+                      }`
+                    : isDetailPlayer
+                      ? isFullscreen
+                        ? `fixed inset-0 z-50 max-w-none bg-black ${
+                            needsAndroidPortraitSafeArea ? "yw-android-video-safe-area" : ""
+                          }`
+                        : `yw-detail-video-player sticky top-0 z-50 order-1 mx-auto block ${
+                            isLongVideoWatchRoute
+                              ? "aspect-video max-w-none"
+                              : `${
+                                  isVerticalVideo
+                                    ? "aspect-video"
+                                    : "yw-horizontal-video-detail-player"
+                                } max-w-lg`
+                          } w-full shrink-0 overflow-hidden bg-black ${
+                            needsAndroidPortraitSafeArea && !isLongVideoWatchRoute
+                              ? "yw-android-video-safe-area"
                               : ""
                           }`
-                        : "h-full"
-                    }`
-                  : `relative ${
-                      isVerticalVideo ? "aspect-[9/16]" : "aspect-video"
-                    } w-full bg-black`
-            }
-            onClick={
-              pictureInPicture
-                ? openFromFloatingPlayer
-                : showDetailChrome
-                  ? handlePlayerSurfaceClick
+                      : isPlayerRoute
+                        ? "pointer-events-none fixed left-[-9999px] top-[-9999px] z-[-1] h-px w-px opacity-0"
+                        : "fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-3 z-[70] w-[min(68vw,280px)] overflow-hidden rounded-xl border border-white/15 bg-zinc-950 shadow-2xl"
+              }
+              onPointerDown={
+                pictureInPicture && !systemPictureInPicture
+                  ? (event) => startFloatingDrag(event)
                   : undefined
-            }
-            onTouchStart={
-              showDetailChrome && !pictureInPicture ? handleTouchStart : undefined
-            }
-            onTouchMove={
-              showDetailChrome && !pictureInPicture ? handleTouchMove : undefined
-            }
-            onTouchEnd={
-              showDetailChrome && !pictureInPicture ? handleTouchEnd : undefined
-            }
-            onTouchCancel={
-              showDetailChrome && !pictureInPicture ? handleTouchCancel : undefined
-            }
-            style={{
-              ...(showDetailChrome && isFullscreen
-                ? { width: "100vw", height: "100dvh" }
-                : {}),
-              ...(showDetailChrome
-                ? { touchAction: isFullscreen ? "none" : "manipulation" }
-                : {}),
-            }}
-          >
-            <video
-              ref={videoRef}
-              poster={activeResolvedPoster ?? activeVideo.thumbnailUrl ?? VIDEO_POSTER_FALLBACK}
-              controls={false}
-              loop={loopVideo}
-              muted={isMuted}
-              playsInline
-              preload="auto"
-              onLoadedMetadata={handleLoadedMetadata}
-              onLoadedData={(event) => {
-                const source = activeSourceRef.current;
-                if (source) {
-                  const retryState = automaticPlaybackRetryRef.current;
-                  if (retryState.sourceKey === `${source.id}\u0000${source.url}`) {
-                    if (retryState.timer !== null) {
-                      window.clearTimeout(retryState.timer);
-                      retryState.timer = null;
-                    }
-                    retryState.retries = 0;
-                  }
-                }
-                setHasVideoFrame(true);
-                if (activeVideoUrl) {
-                  cacheVideoPoster(event.currentTarget, activeVideoUrl);
-                }
-              }}
-              onEmptied={() => setHasVideoFrame(false)}
-              onError={handleNativeMediaError}
-              onTimeUpdate={handleTimeUpdate}
-              onSeeking={handleVideoSeeking}
-              onSeeked={handleVideoSeeked}
-              onEnded={handleVideoEnded}
-              onVolumeChange={handleVolumeChange}
-              onPlay={handleVideoPlay}
-              onPause={handleVideoPause}
-              onLoadStart={() => {
-                setHasVideoFrame(false);
-                setIsBuffering(true);
-              }}
-              onWaiting={() => setIsBuffering(true)}
-              onStalled={() => setIsBuffering(true)}
-              onCanPlay={() => setIsBuffering(false)}
-              className={`video-player-native-controls h-full w-full ${
-                (showDetailChrome &&
-                  (isFullscreen || isLongVideoWatchRoute)) ||
-                displayMode === "fill"
-                  ? "object-cover"
-                  : "object-contain"
-              }`}
-              style={{
-                transform: `scale(${zoom})`,
-                transformOrigin: "center center",
-                objectFit:
-                  (showDetailChrome &&
-                    (isFullscreen || isLongVideoWatchRoute)) ||
-                  displayMode === "fill"
-                    ? "cover"
-                    : "contain",
-                transition: gestureFeedback?.kind === "zoom" ? "none" : "transform 160ms ease-out",
-                touchAction: showDetailChrome
-                  ? isFullscreen
-                    ? "none"
-                    : "manipulation"
-                  : undefined,
-              }}
+              }
+              onPointerMove={
+                pictureInPicture && !systemPictureInPicture ? moveFloatingPlayer : undefined
+              }
+              onPointerUp={
+                pictureInPicture && !systemPictureInPicture ? finishFloatingDrag : undefined
+              }
+              onPointerCancel={
+                pictureInPicture && !systemPictureInPicture ? finishFloatingDrag : undefined
+              }
+              style={
+                systemPictureInPicture
+                  ? { touchAction: "none", width: "100%", height: "100%" }
+                  : pictureInPicture
+                    ? {
+                        touchAction: "none",
+                        ...(floatingPosition
+                          ? {
+                              left: floatingPosition.left,
+                              top: floatingPosition.top,
+                              right: "auto",
+                              bottom: "auto",
+                            }
+                          : {}),
+                        ...(floatingWidth !== null ? { width: floatingWidth } : {}),
+                      }
+                    : showDetailChrome
+                      ? {
+                          touchAction: isFullscreen ? "none" : "manipulation",
+                          ...(isLongVideoWatchRoute && !isFullscreen
+                            ? { aspectRatio: "16 / 9", width: "100%" }
+                            : {}),
+                        }
+                      : undefined
+              }
             >
-              {isLongVideoWatchRoute &&
-              captionTrack?.videoId === activeVideo.id ? (
-                <track
-                  key={`${captionTrack.videoId}:${captionTrack.language}`}
-                  data-long-video-captions="true"
-                  kind="captions"
-                  src={captionTrack.url}
-                  srcLang={captionTrack.language === "auto" ? "und" : captionTrack.language}
-                  label={longVideoCaptionLanguageLabel(captionTrack.language)}
-                  onLoad={(event) => {
-                    event.currentTarget.track.mode = "hidden";
+              <VideoPlayerErrorBoundary
+                key={`${activeVideo.id}:${activeVideo.url}`}
+                onRetry={retryPlayback}
+                onBack={showDetailChrome ? goBackFromPlayerError : undefined}
+              >
+                <div
+                  className={
+                    systemPictureInPicture
+                      ? "relative h-full w-full bg-black"
+                      : showDetailChrome
+                        ? `relative w-full bg-black ${
+                            isFullscreen
+                              ? `h-screen w-screen ${
+                                  needsAndroidPortraitSafeArea
+                                    ? "yw-android-video-safe-area-fullscreen"
+                                    : ""
+                                }`
+                              : "h-full"
+                          }`
+                        : `relative ${
+                            isVerticalVideo ? "aspect-[9/16]" : "aspect-video"
+                          } w-full bg-black`
+                  }
+                  onClick={
+                    pictureInPicture
+                      ? openFromFloatingPlayer
+                      : showDetailChrome
+                        ? handlePlayerSurfaceClick
+                        : undefined
+                  }
+                  onTouchStart={
+                    showDetailChrome && !pictureInPicture ? handleTouchStart : undefined
+                  }
+                  onTouchMove={showDetailChrome && !pictureInPicture ? handleTouchMove : undefined}
+                  onTouchEnd={showDetailChrome && !pictureInPicture ? handleTouchEnd : undefined}
+                  onTouchCancel={
+                    showDetailChrome && !pictureInPicture ? handleTouchCancel : undefined
+                  }
+                  style={{
+                    ...(showDetailChrome && isFullscreen
+                      ? { width: "100vw", height: "100dvh" }
+                      : {}),
+                    ...(showDetailChrome
+                      ? { touchAction: isFullscreen ? "none" : "manipulation" }
+                      : {}),
                   }}
-                />
-              ) : null}
-            </video>
-            {isLongVideoWatchRoute &&
-            captionTrack?.videoId === activeVideo.id &&
-            visibleCaptionText ? (
-              <div
-                aria-live="polite"
-                aria-atomic="true"
-                className="pointer-events-none absolute inset-x-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-[40] mx-auto line-clamp-2 max-w-[min(88%,42rem)] whitespace-pre-line rounded-md bg-black/65 px-2.5 py-1.5 text-center text-xs font-medium leading-snug text-white shadow-md sm:text-sm"
-                data-testid="long-video-caption-cue"
-              >
-                {visibleCaptionText}
-              </div>
-            ) : null}
+                >
+                  <video
+                    ref={videoRef}
+                    poster={
+                      activeResolvedPoster ?? activeVideo.thumbnailUrl ?? VIDEO_POSTER_FALLBACK
+                    }
+                    controls={false}
+                    loop={loopVideo}
+                    muted={isMuted}
+                    playsInline
+                    preload="auto"
+                    onLoadedMetadata={handleLoadedMetadata}
+                    onLoadedData={(event) => {
+                      const source = activeSourceRef.current;
+                      if (source) {
+                        const retryState = automaticPlaybackRetryRef.current;
+                        if (retryState.sourceKey === `${source.id}\u0000${source.url}`) {
+                          if (retryState.timer !== null) {
+                            window.clearTimeout(retryState.timer);
+                            retryState.timer = null;
+                          }
+                          retryState.retries = 0;
+                        }
+                      }
+                      setHasVideoFrame(true);
+                      if (activeVideoUrl) {
+                        cacheVideoPoster(event.currentTarget, activeVideoUrl);
+                      }
+                    }}
+                    onEmptied={() => setHasVideoFrame(false)}
+                    onError={handleNativeMediaError}
+                    onTimeUpdate={handleTimeUpdate}
+                    onSeeking={handleVideoSeeking}
+                    onSeeked={handleVideoSeeked}
+                    onEnded={handleVideoEnded}
+                    onVolumeChange={handleVolumeChange}
+                    onPlay={handleVideoPlay}
+                    onPause={handleVideoPause}
+                    onLoadStart={() => {
+                      setHasVideoFrame(false);
+                      setIsBuffering(true);
+                    }}
+                    onWaiting={() => setIsBuffering(true)}
+                    onStalled={() => setIsBuffering(true)}
+                    onCanPlay={() => setIsBuffering(false)}
+                    className={`video-player-native-controls h-full w-full ${
+                      (showDetailChrome && (isFullscreen || isLongVideoWatchRoute)) ||
+                      displayMode === "fill"
+                        ? "object-cover"
+                        : "object-contain"
+                    }`}
+                    style={{
+                      transform: `scale(${zoom})`,
+                      transformOrigin: "center center",
+                      objectFit:
+                        (showDetailChrome && (isFullscreen || isLongVideoWatchRoute)) ||
+                        displayMode === "fill"
+                          ? "cover"
+                          : "contain",
+                      transition:
+                        gestureFeedback?.kind === "zoom" ? "none" : "transform 160ms ease-out",
+                      touchAction: showDetailChrome
+                        ? isFullscreen
+                          ? "none"
+                          : "manipulation"
+                        : undefined,
+                    }}
+                  ></video>
+                  {isLongVideoWatchRoute &&
+                  captionLanguage !== null &&
+                  captionTrack?.videoId === activeVideo.id &&
+                  captionTrack.language === captionLanguage &&
+                  visibleCaptionText ? (
+                    <div
+                      aria-live="polite"
+                      aria-atomic="true"
+                      className="pointer-events-none absolute inset-x-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] z-[95] mx-auto line-clamp-2 max-w-[min(88%,42rem)] whitespace-pre-line rounded-md bg-black/70 px-2.5 py-1.5 text-center text-xs font-medium leading-snug text-white shadow-md sm:text-sm"
+                      data-testid="long-video-caption-cue"
+                    >
+                      {visibleCaptionText}
+                    </div>
+                  ) : null}
 
-            {showDetailChrome &&
-            isFullscreen &&
-            !isAndroidApp &&
-            Math.abs(gestureBrightness - 0.5) > 0.005 ? (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 z-[25]"
-                style={{
-                  backgroundColor:
-                    gestureBrightness < 0.5
-                      ? `rgba(0,0,0,${(0.5 - gestureBrightness) * 1.2})`
-                      : `rgba(255,255,255,${(gestureBrightness - 0.5) * 0.9})`,
-                }}
-              />
-            ) : null}
+                  {showDetailChrome &&
+                  isFullscreen &&
+                  !isAndroidApp &&
+                  Math.abs(gestureBrightness - 0.5) > 0.005 ? (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-[25]"
+                      style={{
+                        backgroundColor:
+                          gestureBrightness < 0.5
+                            ? `rgba(0,0,0,${(0.5 - gestureBrightness) * 1.2})`
+                            : `rgba(255,255,255,${(gestureBrightness - 0.5) * 0.9})`,
+                      }}
+                    />
+                  ) : null}
 
-            {showDetailChrome && (!activeVideo.url || !hasVideoFrame) ? (
-              <div
-                role="status"
-                aria-label="Loading video preview"
-                data-testid="status-video-player-poster"
-                className="pointer-events-none absolute inset-0 z-[20] grid place-items-center overflow-hidden bg-zinc-950"
-              >
-                {placeholderPosterUrl ? (
-                  <img
-                    src={placeholderPosterUrl}
-                    alt=""
-                    loading="eager"
-                    decoding="async"
-                    className="absolute inset-0 h-full w-full object-contain"
-                  />
-                ) : (
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 animate-pulse bg-gradient-to-br from-zinc-800 via-zinc-950 to-zinc-900"
-                  />
-                )}
-                <span className="relative rounded-full bg-black/55 px-3 py-1.5 text-xs text-white/80">
-                  Preparing video…
-                </span>
-              </div>
-            ) : null}
+                  {showDetailChrome && (!activeVideo.url || !hasVideoFrame) ? (
+                    <div
+                      role="status"
+                      aria-label="Loading video preview"
+                      data-testid="status-video-player-poster"
+                      className="pointer-events-none absolute inset-0 z-[20] grid place-items-center overflow-hidden bg-zinc-950"
+                    >
+                      {placeholderPosterUrl ? (
+                        <img
+                          src={placeholderPosterUrl}
+                          alt=""
+                          loading="eager"
+                          decoding="async"
+                          className="absolute inset-0 h-full w-full object-contain"
+                        />
+                      ) : (
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 animate-pulse bg-gradient-to-br from-zinc-800 via-zinc-950 to-zinc-900"
+                        />
+                      )}
+                      <span className="relative rounded-full bg-black/55 px-3 py-1.5 text-xs text-white/80">
+                        Preparing video…
+                      </span>
+                    </div>
+                  ) : null}
 
-            {showDetailChrome ? (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute left-0 right-0 top-0 z-[29] h-[45px]"
-                style={{
-                  background:
-                    "linear-gradient(to bottom, rgba(0, 0, 0, 0.65), transparent)",
-                }}
-              />
-            ) : null}
+                  {showDetailChrome ? (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute left-0 right-0 top-0 z-[29] h-[45px]"
+                      style={{
+                        background: "linear-gradient(to bottom, rgba(0, 0, 0, 0.65), transparent)",
+                      }}
+                    />
+                  ) : null}
 
-            {showDetailChrome && !pictureInPicture ? (
-              <button
-                type="button"
-                data-player-surface
-                data-testid="video-playback-surface"
-                aria-label={controlsVisible ? "Hide player controls" : "Show player controls"}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  handlePlayerSurfaceClick(event);
-                }}
-                className="pointer-events-auto absolute inset-0 z-[30] block w-full cursor-pointer bg-transparent p-0 focus-visible:outline-none"
-              />
-            ) : null}
-
-            {showDetailChrome &&
-            isBuffering &&
-            !(mediaError?.id === activeVideo.id && mediaError.url === activeVideoUrl) ? (
-              <div
-                className="pointer-events-none absolute inset-0 z-[35] grid place-items-center"
-                role="status"
-                aria-label="Buffering video"
-              >
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none h-6 w-6 animate-spin rounded-full border-2 border-white/25 border-t-white/90"
-                />
-              </div>
-            ) : null}
-
-            {mediaError?.id === activeVideo.id && mediaError.url === activeVideoUrl ? (
-              <div
-                className="absolute inset-0 z-[85] grid place-items-center bg-black/95 px-5 text-center text-white"
-                role="alert"
-              >
-                <div className="flex max-w-xs flex-col items-center gap-3">
-                  <p className="text-sm font-semibold">This video could not be played.</p>
-                  <p className="text-xs text-white/65">
-                    Check your connection, then try again.
-                  </p>
-                  <div className="flex items-center gap-2">
+                  {showDetailChrome && !pictureInPicture ? (
                     <button
                       type="button"
-                      onClick={retryPlayback}
-                      className="rounded-full bg-pink-600 px-4 py-2 text-xs font-semibold text-white hover:bg-pink-700"
+                      data-player-surface
+                      data-testid="video-playback-surface"
+                      aria-label={controlsVisible ? "Hide player controls" : "Show player controls"}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handlePlayerSurfaceClick(event);
+                      }}
+                      className="pointer-events-auto absolute inset-0 z-[30] block w-full cursor-pointer bg-transparent p-0 focus-visible:outline-none"
+                    />
+                  ) : null}
+
+                  {showDetailChrome &&
+                  isBuffering &&
+                  !(mediaError?.id === activeVideo.id && mediaError.url === activeVideoUrl) ? (
+                    <div
+                      className="pointer-events-none absolute inset-0 z-[35] grid place-items-center"
+                      role="status"
+                      aria-label="Buffering video"
                     >
-                      Retry video
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none h-6 w-6 animate-spin rounded-full border-2 border-white/25 border-t-white/90"
+                      />
+                    </div>
+                  ) : null}
+
+                  {mediaError?.id === activeVideo.id && mediaError.url === activeVideoUrl ? (
+                    <div
+                      className="absolute inset-0 z-[85] grid place-items-center bg-black/95 px-5 text-center text-white"
+                      role="alert"
+                    >
+                      <div className="flex max-w-xs flex-col items-center gap-3">
+                        <p className="text-sm font-semibold">This video could not be played.</p>
+                        <p className="text-xs text-white/65">
+                          Check your connection, then try again.
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={retryPlayback}
+                            className="rounded-full bg-pink-600 px-4 py-2 text-xs font-semibold text-white hover:bg-pink-700"
+                          >
+                            Retry video
+                          </button>
+                          {showDetailChrome ? (
+                            <button
+                              type="button"
+                              onClick={goBackFromPlayerError}
+                              className="rounded-full border border-white/20 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10"
+                            >
+                              Back
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {showDetailChrome && controlsVisible && !screenLocked ? (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        togglePlayPause();
+                        markControlsActivity();
+                      }}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      className="absolute left-1/2 top-1/2 z-[60] grid h-14 w-14 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/25 bg-black/55 text-white shadow-xl backdrop-blur-sm transition hover:scale-105 hover:bg-black/75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+                      aria-label={isPlaying ? "Pause video" : "Play video"}
+                    >
+                      {isPlaying ? (
+                        <Pause className="h-6 w-6 fill-current" />
+                      ) : (
+                        <Play className="ml-0.5 h-6 w-6 fill-current" />
+                      )}
                     </button>
-                    {showDetailChrome ? (
+                  ) : null}
+
+                  {pictureInPicture ? (
+                    <>
                       <button
                         type="button"
-                        onClick={goBackFromPlayerError}
-                        className="rounded-full border border-white/20 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          togglePlayPause();
+                        }}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        className="absolute left-1/2 top-1/2 z-[80] grid h-12 w-12 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/65 text-white shadow-xl backdrop-blur-md transition hover:bg-black/85"
+                        aria-label={isPlaying ? "Pause video" : "Play video"}
                       >
-                        Back
+                        {isPlaying ? (
+                          <Pause className="h-6 w-6 fill-current" />
+                        ) : (
+                          <Play className="ml-0.5 h-6 w-6 fill-current" />
+                        )}
                       </button>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
-            ) : null}
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          closeVideo();
+                        }}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        className="absolute right-2 top-2 z-[80] grid h-8 w-8 place-items-center rounded-full bg-black/75 text-white shadow-lg backdrop-blur-sm transition hover:bg-black"
+                        aria-label="Close picture-in-picture"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                      {!systemPictureInPicture ? (
+                        <button
+                          type="button"
+                          onPointerDown={(event) => startFloatingDrag(event, "resize")}
+                          onClick={(event) => event.stopPropagation()}
+                          className="absolute bottom-1 right-1 z-[90] grid h-8 w-8 touch-none place-items-center rounded-full bg-black/55 text-white/90 shadow-md backdrop-blur-sm"
+                          aria-label="Resize picture-in-picture player"
+                          title="Drag to resize"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="h-3 w-3 border-b-2 border-r-2 border-white/85"
+                          />
+                        </button>
+                      ) : null}
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[70] px-2.5 pb-2 pt-2 text-[11px] font-semibold text-white drop-shadow-lg">
+                        <span className="block truncate">{activeVideo.title || "Now playing"}</span>
+                      </div>
+                    </>
+                  ) : null}
 
-            {showDetailChrome && controlsVisible && !screenLocked ? (
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  togglePlayPause();
-                  markControlsActivity();
-                }}
-                onPointerDown={(event) => event.stopPropagation()}
-                className="absolute left-1/2 top-1/2 z-[60] grid h-14 w-14 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-white/25 bg-black/55 text-white shadow-xl backdrop-blur-sm transition hover:scale-105 hover:bg-black/75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
-                aria-label={isPlaying ? "Pause video" : "Play video"}
-              >
-                {isPlaying ? (
-                  <Pause className="h-6 w-6 fill-current" />
-                ) : (
-                  <Play className="ml-0.5 h-6 w-6 fill-current" />
-                )}
-              </button>
-            ) : null}
+                  <PlaybackTimeline
+                    showDetailChrome={showDetailChrome}
+                    screenLocked={screenLocked}
+                    controlsVisible={controlsVisible}
+                    isMuted={isMuted}
+                    isFullscreen={isFullscreen}
+                    onToggleMute={toggleMute}
+                    onToggleFullscreen={toggleFullscreen}
+                    onSeek={handleSeek}
+                  />
 
-            {pictureInPicture ? (
-              <>
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    togglePlayPause();
-                  }}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  className="absolute left-1/2 top-1/2 z-[80] grid h-12 w-12 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-black/65 text-white shadow-xl backdrop-blur-md transition hover:bg-black/85"
-                  aria-label={isPlaying ? "Pause video" : "Play video"}
-                >
-                  {isPlaying ? (
-                    <Pause className="h-6 w-6 fill-current" />
-                  ) : (
-                    <Play className="ml-0.5 h-6 w-6 fill-current" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    closeVideo();
-                  }}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  className="absolute right-2 top-2 z-[80] grid h-8 w-8 place-items-center rounded-full bg-black/75 text-white shadow-lg backdrop-blur-sm transition hover:bg-black"
-                  aria-label="Close picture-in-picture"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-                {!systemPictureInPicture ? (
-                  <button
-                    type="button"
-                    onPointerDown={(event) => startFloatingDrag(event, "resize")}
-                    onClick={(event) => event.stopPropagation()}
-                    className="absolute bottom-1 right-1 z-[90] grid h-8 w-8 touch-none place-items-center rounded-full bg-black/55 text-white/90 shadow-md backdrop-blur-sm"
-                    aria-label="Resize picture-in-picture player"
-                    title="Drag to resize"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="h-3 w-3 border-b-2 border-r-2 border-white/85"
-                    />
-                  </button>
-                ) : null}
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[70] px-2.5 pb-2 pt-2 text-[11px] font-semibold text-white drop-shadow-lg">
-                  <span className="block truncate">{activeVideo.title || "Now playing"}</span>
-                </div>
-              </>
-            ) : null}
-
-            <PlaybackTimeline
-              showDetailChrome={showDetailChrome}
-              screenLocked={screenLocked}
-              controlsVisible={controlsVisible}
-              isMuted={isMuted}
-              isFullscreen={isFullscreen}
-              onToggleMute={toggleMute}
-              onToggleFullscreen={toggleFullscreen}
-              onSeek={handleSeek}
-            />
-
-            {showDetailChrome && !screenLocked && gestureFeedback?.kind === "seek" ? (
-              <div className="pointer-events-none absolute inset-0 z-50">
-                <div
-                  key={gestureFeedback.id}
-                  className={`absolute inset-y-0 flex w-2/5 items-center justify-center ${
-                    gestureFeedback.value > 0 ? "right-0" : "left-0"
-                  }`}
-                  role="status"
-                  aria-live="polite"
-                >
-                  <span className="relative grid h-20 w-20 place-items-center">
-                    <span
-                      aria-hidden="true"
-                      className="yw-video-seek-ripple absolute inset-0 rounded-full border border-white/30"
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="yw-video-seek-ripple absolute inset-2 rounded-full border border-white/20"
-                      style={{ animationDelay: "80ms" }}
-                    />
-                    {gestureFeedback.value > 0 ? (
-                      <ChevronsRight
-                        aria-hidden="true"
-                        className="yw-video-seek-arrow relative h-7 w-7 text-white/90 drop-shadow"
-                      />
-                    ) : (
-                      <ChevronsLeft
-                        aria-hidden="true"
-                        className="yw-video-seek-arrow relative h-7 w-7 text-white/90 drop-shadow"
-                      />
-                    )}
-                    <span className="sr-only">
-                      Skipped {Math.abs(gestureFeedback.value)} seconds{" "}
-                      {gestureFeedback.value > 0 ? "forward" : "backward"}
-                    </span>
-                  </span>
-                </div>
-              </div>
-            ) : null}
-
-            {showDetailChrome && isFullscreen && !screenLocked ? (
-              <div className="pointer-events-none absolute inset-0 z-50">
-                {gestureFeedback?.kind === "volume" ? (
-                  <div className="pointer-events-none absolute right-5 top-1/2 flex -translate-y-1/2 flex-col items-center gap-2 rounded-full bg-black/60 px-2.5 py-3 text-white backdrop-blur-sm">
-                    <Volume2 className="h-4 w-4" />
-                    <div className="flex h-24 w-1.5 items-end overflow-hidden rounded-full bg-white/25">
+                  {showDetailChrome && !screenLocked && gestureFeedback?.kind === "seek" ? (
+                    <div className="pointer-events-none absolute inset-0 z-50">
                       <div
-                        className="w-full rounded-full bg-white transition-[height]"
-                        style={{ height: `${gestureFeedback.value * 100}%` }}
-                      />
+                        key={gestureFeedback.id}
+                        className={`absolute inset-y-0 flex w-2/5 items-center justify-center ${
+                          gestureFeedback.value > 0 ? "right-0" : "left-0"
+                        }`}
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <span className="relative grid h-20 w-20 place-items-center">
+                          <span
+                            aria-hidden="true"
+                            className="yw-video-seek-ripple absolute inset-0 rounded-full border border-white/30"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="yw-video-seek-ripple absolute inset-2 rounded-full border border-white/20"
+                            style={{ animationDelay: "80ms" }}
+                          />
+                          {gestureFeedback.value > 0 ? (
+                            <ChevronsRight
+                              aria-hidden="true"
+                              className="yw-video-seek-arrow relative h-7 w-7 text-white/90 drop-shadow"
+                            />
+                          ) : (
+                            <ChevronsLeft
+                              aria-hidden="true"
+                              className="yw-video-seek-arrow relative h-7 w-7 text-white/90 drop-shadow"
+                            />
+                          )}
+                          <span className="sr-only">
+                            Skipped {Math.abs(gestureFeedback.value)} seconds{" "}
+                            {gestureFeedback.value > 0 ? "forward" : "backward"}
+                          </span>
+                        </span>
+                      </div>
                     </div>
-                    <span className="text-[10px] font-semibold">{gestureFeedback.label}</span>
-                  </div>
-                ) : null}
+                  ) : null}
 
-                {gestureFeedback?.kind === "brightness" ? (
-                  <div
-                    aria-label={`Brightness ${gestureFeedback.label}`}
-                    className="pointer-events-none absolute left-5 top-1/2 flex -translate-y-1/2 flex-col items-center gap-2 rounded-full bg-black/60 px-2.5 py-3 text-white backdrop-blur-sm"
-                    role="status"
-                    aria-live="polite"
-                  >
-                    <Sun className="h-4 w-4" />
-                    <div className="flex h-24 w-1.5 items-end overflow-hidden rounded-full bg-white/25">
-                      <div
-                        className="w-full rounded-full bg-white transition-[height]"
-                        style={{ height: `${gestureFeedback.value * 100}%` }}
-                      />
+                  {showDetailChrome && isFullscreen && !screenLocked ? (
+                    <div className="pointer-events-none absolute inset-0 z-50">
+                      {gestureFeedback?.kind === "volume" ? (
+                        <div className="pointer-events-none absolute right-5 top-1/2 flex -translate-y-1/2 flex-col items-center gap-2 rounded-full bg-black/60 px-2.5 py-3 text-white backdrop-blur-sm">
+                          <Volume2 className="h-4 w-4" />
+                          <div className="flex h-24 w-1.5 items-end overflow-hidden rounded-full bg-white/25">
+                            <div
+                              className="w-full rounded-full bg-white transition-[height]"
+                              style={{ height: `${gestureFeedback.value * 100}%` }}
+                            />
+                          </div>
+                          <span className="text-[10px] font-semibold">{gestureFeedback.label}</span>
+                        </div>
+                      ) : null}
+
+                      {gestureFeedback?.kind === "brightness" ? (
+                        <div
+                          aria-label={`Brightness ${gestureFeedback.label}`}
+                          className="pointer-events-none absolute left-5 top-1/2 flex -translate-y-1/2 flex-col items-center gap-2 rounded-full bg-black/60 px-2.5 py-3 text-white backdrop-blur-sm"
+                          role="status"
+                          aria-live="polite"
+                        >
+                          <Sun className="h-4 w-4" />
+                          <div className="flex h-24 w-1.5 items-end overflow-hidden rounded-full bg-white/25">
+                            <div
+                              className="w-full rounded-full bg-white transition-[height]"
+                              style={{ height: `${gestureFeedback.value * 100}%` }}
+                            />
+                          </div>
+                          <span className="text-[10px] font-semibold">{gestureFeedback.label}</span>
+                        </div>
+                      ) : null}
+
+                      {gestureFeedback?.kind === "zoom" ? (
+                        <div className="pointer-events-none absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-full bg-black/65 px-4 py-2 text-sm font-semibold text-white backdrop-blur-sm">
+                          <ZoomIn className="h-4 w-4" />
+                          {gestureFeedback.label}
+                        </div>
+                      ) : null}
                     </div>
-                    <span className="text-[10px] font-semibold">
-                      {gestureFeedback.label}
-                    </span>
-                  </div>
-                ) : null}
+                  ) : null}
 
-                {gestureFeedback?.kind === "zoom" ? (
-                  <div className="pointer-events-none absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-full bg-black/65 px-4 py-2 text-sm font-semibold text-white backdrop-blur-sm">
-                    <ZoomIn className="h-4 w-4" />
-                    {gestureFeedback.label}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-
-            {showDetailChrome && isFullscreen && screenLocked ? (
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  toggleScreenLock();
-                }}
-                className={`absolute right-3 top-[max(env(safe-area-inset-top,0px),40px)] z-[60] rounded-full bg-black/45 p-1.5 text-white/80 shadow-lg backdrop-blur-sm transition-opacity duration-300 hover:bg-black/70 hover:text-white ${
-                  lockedUnlockVisible ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
-                }`}
-                aria-label="Unlock player controls"
-              >
-                <Lock className="h-4 w-4" />
-              </button>
-            ) : null}
-
-            {showDetailChrome && !screenLocked ? (
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  if (isFullscreen) {
-                    toggleFullscreen();
-                    return;
-                  }
-                  if (activeVideo.backTo) {
-                    closeVideo();
-                    void navigate({ to: activeVideo.backTo as never });
-                  } else if (window.history.length > 1) {
-                    window.history.back();
-                  } else {
-                    void navigate({ to: "/" });
-                  }
-                }}
-                onPointerDown={(event) => event.stopPropagation()}
-                className={`absolute left-3 top-[max(env(safe-area-inset-top,0px),44px)] z-[110] rounded-full bg-black/60 p-1.5 text-white transition-opacity duration-200 hover:bg-black/80 ${
-                  controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"
-                }`}
-                aria-label={isFullscreen ? "Exit fullscreen" : "Go back"}
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </button>
-            ) : null}
-
-            {showDetailChrome && isFullscreen && !screenLocked ? (
-              <button
-                type="button"
-                onClick={toggleScreenLock}
-                className={`absolute right-14 top-[max(env(safe-area-inset-top,0px),40px)] z-[110] rounded-full bg-black/60 p-2 text-white transition-opacity duration-200 hover:bg-black/80 ${
-                  controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"
-                }`}
-                aria-label="Lock player controls"
-              >
-                <Lock className="h-5 w-5" />
-              </button>
-            ) : null}
-
-            {!isDetailPlayer && !isPlayerRoute && !pictureInPicture ? (
-              <>
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    closeVideo();
-                  }}
-                  className="absolute right-1.5 top-1.5 z-10 grid h-7 w-7 place-items-center rounded-full bg-black/75 text-white backdrop-blur-sm transition hover:bg-black"
-                  aria-label="Close mini-player"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={openDetail}
-                  className="absolute inset-0 z-[1] cursor-pointer"
-                  aria-label={`Open ${activeVideo.title}`}
-                />
-              </>
-            ) : null}
-
-            {showDetailChrome && !screenLocked ? (
-              <>
-                {isLongVideoWatchRoute ? (
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      toggleCaptions();
-                      markControlsActivity();
-                    }}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    className={`absolute right-11 top-[max(env(safe-area-inset-top,0px),44px)] z-[110] inline-flex h-7 min-w-9 items-center justify-center gap-1 rounded-full border px-2 text-[10px] font-extrabold tracking-wide text-white transition-opacity duration-200 ${
-                      captionLanguage
-                        ? "border-violet-300/70 bg-violet-600/80"
-                        : "border-white/25 bg-black/60"
-                    } ${
-                      controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"
-                    }`}
-                    aria-label={captionLanguage ? "Turn captions off" : "Turn captions on"}
-                    aria-pressed={captionLanguage !== null}
-                    data-testid="long-video-caption-button"
-                  >
-                    CC
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  ref={settingsMenuButtonRef}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    setSettingsMenu((current) => (current === "closed" ? "root" : "closed"));
-                    markControlsActivity();
-                  }}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  className={`absolute right-3 top-[max(env(safe-area-inset-top,0px),44px)] z-[110] rounded-full bg-black/60 p-1.5 text-white transition-opacity duration-200 hover:bg-black/90 ${
-                    controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"
-                  }`}
-                  aria-label="Player settings"
-                  aria-expanded={settingsMenu !== "closed"}
-                  data-testid="video-player-settings"
-                >
-                  <MoreVertical className="h-4 w-4" />
-                </button>
-
-                {settingsMenu !== "closed" ? (
-                  isLongVideoWatchRoute ? (
+                  {showDetailChrome && isFullscreen && screenLocked ? (
                     <button
                       type="button"
-                      className="fixed inset-0 z-[115] cursor-default bg-transparent"
-                      aria-label="Close player settings"
-                      data-testid="video-player-settings-backdrop"
-                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        toggleScreenLock();
+                      }}
+                      className={`absolute right-3 top-[max(env(safe-area-inset-top,0px),40px)] z-[60] rounded-full bg-black/45 p-1.5 text-white/80 shadow-lg backdrop-blur-sm transition-opacity duration-300 hover:bg-black/70 hover:text-white ${
+                        lockedUnlockVisible
+                          ? "pointer-events-auto opacity-100"
+                          : "pointer-events-none opacity-0"
+                      }`}
+                      aria-label="Unlock player controls"
+                    >
+                      <Lock className="h-4 w-4" />
+                    </button>
+                  ) : null}
+
+                  {showDetailChrome && !screenLocked ? (
+                    <button
+                      type="button"
                       onClick={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
-                        setSettingsMenu("closed");
-                        markControlsActivity();
+                        if (isFullscreen) {
+                          toggleFullscreen();
+                          return;
+                        }
+                        if (activeVideo.backTo) {
+                          closeVideo();
+                          void navigate({ to: activeVideo.backTo as never });
+                        } else if (window.history.length > 1) {
+                          window.history.back();
+                        } else {
+                          void navigate({ to: "/" });
+                        }
                       }}
-                    />
-                  ) : null
-                ) : null}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      className={`absolute left-3 top-[max(env(safe-area-inset-top,0px),44px)] z-[110] rounded-full bg-black/60 p-1.5 text-white transition-opacity duration-200 hover:bg-black/80 ${
+                        controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"
+                      }`}
+                      aria-label={isFullscreen ? "Exit fullscreen" : "Go back"}
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                    </button>
+                  ) : null}
 
-                {settingsMenu !== "closed" ? (
-                  <div
-                    role="menu"
-                    ref={settingsMenuRef}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => event.stopPropagation()}
-                    className={`${
-                      isLongVideoWatchRoute
-                        ? "fixed z-[120] w-52 max-h-[80dvh] overflow-y-auto overscroll-contain"
-                        : `absolute right-3 z-[120] max-h-[70vh] overflow-y-auto overscroll-contain ${
-                            isFullscreen ? "top-14" : "bottom-20"
-                          }`
-                    } rounded-xl border border-white/15 bg-black/90 p-1.5 text-white shadow-2xl backdrop-blur-xl`}
-                    style={
-                      isLongVideoWatchRoute
-                        ? {
-                            left: settingsMenuPlacement?.left ?? 12,
-                            top: settingsMenuPlacement?.top ?? 12,
-                            maxHeight: settingsMenuPlacement?.maxHeight ?? "calc(100dvh - 24px)",
-                            visibility: settingsMenuPlacement ? "visible" : "hidden",
-                          }
-                        : undefined
-                    }
-                    data-testid="video-player-settings-menu"
-                  >
-                    {settingsMenu === "root" ? (
-                      <>
-                        <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/45">
-                          Video Tools
-                        </p>
+                  {showDetailChrome && isFullscreen && !screenLocked ? (
+                    <button
+                      type="button"
+                      onClick={toggleScreenLock}
+                      className={`absolute right-14 top-[max(env(safe-area-inset-top,0px),40px)] z-[110] rounded-full bg-black/60 p-2 text-white transition-opacity duration-200 hover:bg-black/80 ${
+                        controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"
+                      }`}
+                      aria-label="Lock player controls"
+                    >
+                      <Lock className="h-5 w-5" />
+                    </button>
+                  ) : null}
+
+                  {!isDetailPlayer && !isPlayerRoute && !pictureInPicture ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          closeVideo();
+                        }}
+                        className="absolute right-1.5 top-1.5 z-10 grid h-7 w-7 place-items-center rounded-full bg-black/75 text-white backdrop-blur-sm transition hover:bg-black"
+                        aria-label="Close mini-player"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openDetail}
+                        className="absolute inset-0 z-[1] cursor-pointer"
+                        aria-label={`Open ${activeVideo.title}`}
+                      />
+                    </>
+                  ) : null}
+
+                  {showDetailChrome && !screenLocked ? (
+                    <>
+                      {isLongVideoWatchRoute ? (
                         <button
                           type="button"
-                          role="menuitem"
-                          onClick={() => setSettingsMenu("quality")}
-                          className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            if (Date.now() < captionLongPressTriggeredUntilRef.current) {
+                              captionLongPressTriggeredUntilRef.current = 0;
+                              return;
+                            }
+                            toggleCaptions();
+                            markControlsActivity();
+                          }}
+                          onPointerDown={(event) => {
+                            event.stopPropagation();
+                            captionLongPressTriggeredUntilRef.current = 0;
+                            if (captionLongPressTimerRef.current !== null) {
+                              window.clearTimeout(captionLongPressTimerRef.current);
+                            }
+                            captionLongPressTimerRef.current = window.setTimeout(() => {
+                              captionLongPressTimerRef.current = null;
+                              captionLongPressTriggeredUntilRef.current = Date.now() + 1_200;
+                              openCaptionSelection();
+                              markControlsActivity();
+                            }, 450);
+                          }}
+                          onPointerUp={(event) => {
+                            event.stopPropagation();
+                            if (captionLongPressTimerRef.current !== null) {
+                              window.clearTimeout(captionLongPressTimerRef.current);
+                              captionLongPressTimerRef.current = null;
+                            }
+                          }}
+                          onPointerCancel={(event) => {
+                            event.stopPropagation();
+                            if (captionLongPressTimerRef.current !== null) {
+                              window.clearTimeout(captionLongPressTimerRef.current);
+                              captionLongPressTimerRef.current = null;
+                            }
+                            captionLongPressTriggeredUntilRef.current = 0;
+                          }}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            if (captionLongPressTimerRef.current !== null) {
+                              window.clearTimeout(captionLongPressTimerRef.current);
+                              captionLongPressTimerRef.current = null;
+                            }
+                            captionLongPressTriggeredUntilRef.current = Date.now() + 1_200;
+                            openCaptionSelection();
+                          }}
+                          className={`absolute right-11 top-[max(env(safe-area-inset-top,0px),44px)] z-[110] inline-flex h-7 min-w-9 items-center justify-center gap-1 rounded-full border px-2 text-[10px] font-extrabold tracking-wide text-white transition-opacity duration-200 ${
+                            captionLanguage
+                              ? "border-violet-300/70 bg-violet-600/80"
+                              : "border-white/25 bg-black/60"
+                          } ${controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"}`}
+                          aria-label={captionLanguage ? "Turn captions off" : "Turn captions on"}
+                          aria-pressed={captionLanguage !== null}
+                          data-testid="long-video-caption-button"
                         >
-                          <span className="flex items-center gap-2">
-                            <Settings2 className="h-4 w-4 text-white/70" />
-                            Quality
-                          </span>
-                          <span className="max-w-[84px] truncate text-[11px] text-white/60">
-                            {qualityLabel(quality, quality === "auto" ? activeHlsHeight : null)}
-                          </span>
+                          CC
                         </button>
-                        {isLongVideoWatchRoute ? (
+                      ) : null}
+                      <button
+                        type="button"
+                        ref={settingsMenuButtonRef}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setSettingsMenu((current) => (current === "closed" ? "root" : "closed"));
+                          markControlsActivity();
+                        }}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        className={`absolute right-3 top-[max(env(safe-area-inset-top,0px),44px)] z-[110] rounded-full bg-black/60 p-1.5 text-white transition-opacity duration-200 hover:bg-black/90 ${
+                          controlsVisible ? "opacity-100" : "pointer-events-none opacity-0"
+                        }`}
+                        aria-label="Player settings"
+                        aria-expanded={settingsMenu !== "closed"}
+                        data-testid="video-player-settings"
+                      >
+                        <MoreVertical className="h-4 w-4" />
+                      </button>
+
+                      {settingsMenu !== "closed" ? (
+                        isLongVideoWatchRoute ? (
                           <button
                             type="button"
-                            role="menuitem"
-                            onClick={openCaptionSelection}
-                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
-                            data-testid="video-tools-captions"
-                          >
-                            <span className="flex items-center gap-2">
-                              <span className="rounded border border-white/50 px-1 py-0.5 text-[9px] font-extrabold">
-                                CC
-                              </span>
-                              Captions
-                            </span>
-                            <span className="max-w-[92px] truncate text-[11px] text-white/60">
-                              {captionLoadingVideoId === activeVideo.id
-                                ? "Generating…"
-                                : captionLanguage
-                                  ? longVideoCaptionLanguageLabel(captionLanguage)
-                                  : "Off"}
-                            </span>
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => setSettingsMenu("speed")}
-                          className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
-                        >
-                          <span>Playback speed</span>
-                          <span className="text-[11px] text-white/60">
-                            {playbackRate === 1 ? "Normal" : `${playbackRate}×`}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={togglePictureInPicture}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
-                        >
-                          <PictureInPicture className="h-4 w-4 text-white/70" />
-                          Picture-in-picture
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          aria-pressed={loopVideo}
-                          onClick={() => {
-                            const nextLoopState = !loopVideo;
-                            if (videoRef.current) videoRef.current.loop = nextLoopState;
-                            setLoopVideo(nextLoopState);
-                            setSettingsMenu("closed");
-                          }}
-                          className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
-                        >
-                          <span className="flex items-center gap-2">
-                            <Repeat className="h-4 w-4 text-white/70" />
-                            Loop video
-                          </span>
-                          <span
-                            aria-hidden="true"
-                            className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${
-                              loopVideo ? "bg-violet-500" : "bg-white/25"
-                            }`}
-                          >
-                            <span
-                              className={`absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white transition-transform ${
-                                loopVideo ? "translate-x-3" : ""
-                              }`}
-                            />
-                          </span>
-                        </button>
-                      </>
-                    ) : settingsMenu === "speed" ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setSettingsMenu("root")}
-                          className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold text-white/60 transition hover:bg-white/10"
-                        >
-                          <ArrowLeft className="h-4 w-4" />
-                          Playback speed
-                        </button>
-                        {[0.5, 1, 1.25, 1.5, 2].map((rate) => (
-                          <button
-                            key={rate}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => setRate(rate)}
-                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
-                          >
-                            {rate === 1 ? "Normal" : `${rate}×`}
-                            {playbackRate === rate ? <Check className="h-4 w-4" /> : null}
-                          </button>
-                        ))}
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => setSettingsMenu("root")}
-                          className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold text-white/60 transition hover:bg-white/10"
-                        >
-                          <ArrowLeft className="h-4 w-4" />
-                          Quality
-                        </button>
-                        {qualityOptions.map((option) => (
-                          <button
-                            key={option.id}
-                            type="button"
-                            role="menuitem"
-                            onClick={() => selectQuality(option.id)}
-                            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70 disabled:cursor-wait disabled:opacity-60"
-                          >
-                            <span>
-                              {option.label}
-                              {pendingQualitySwitch === option.id ? (
-                                <span className="ml-1 text-[11px] text-white/50">Preparing…</span>
-                              ) : null}
-                              {option.description ? (
-                                <span className="ml-1 text-[11px] text-white/50">({option.description})</span>
-                              ) : null}
-                            </span>
-                            {pendingQualitySwitch === option.id ? (
-                              <span className="h-3.5 w-3.5 animate-spin rounded-full border border-white/30 border-t-white" />
-                            ) : quality === option.id ? (
-                              <Check className="h-4 w-4" />
-                            ) : null}
-                          </button>
-                        ))}
-                      </>
-                    )}
-                    {settingsMenu === "root" && longVideoPlayerMenuActions ? (
-                      <>
-                        <div
-                          aria-hidden="true"
-                          role="separator"
-                          className="my-1.5 border-t border-white/15"
-                        />
-                        <p className="px-2.5 pb-1 pt-1 text-[10px] font-bold uppercase tracking-[0.12em] text-white/45">
-                          Feedback &amp; Safety
-                        </p>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setSettingsMenu("closed");
-                            longVideoPlayerMenuActions.onNotInterested();
-                          }}
-                          className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
-                        >
-                          Not Interested
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setSettingsMenu("closed");
-                            longVideoPlayerMenuActions.onDontRecommendCreator();
-                          }}
-                          className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
-                        >
-                          Don&apos;t Recommend Creator
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            setSettingsMenu("closed");
-                            longVideoPlayerMenuActions.onReport();
-                          }}
-                          className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
-                        >
-                          Report
-                        </button>
-                        {longVideoPlayerMenuActions.onDelete ? (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
+                            className="fixed inset-0 z-[115] cursor-default bg-transparent"
+                            aria-label="Close player settings"
+                            data-testid="video-player-settings-backdrop"
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
                               setSettingsMenu("closed");
-                              longVideoPlayerMenuActions.onDelete?.();
+                              markControlsActivity();
                             }}
-                            className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-red-300 transition hover:bg-white/10"
-                          >
-                            Delete Video
-                          </button>
-                        ) : null}
-                      </>
-                    ) : null}
-                  </div>
+                          />
+                        ) : null
+                      ) : null}
+
+                      {settingsMenu !== "closed" ? (
+                        <div
+                          role="menu"
+                          ref={settingsMenuRef}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onClick={(event) => event.stopPropagation()}
+                          className={`${
+                            isLongVideoWatchRoute
+                              ? "fixed z-[120] w-52 max-h-[80dvh] overflow-y-auto overscroll-contain"
+                              : `absolute right-3 z-[120] max-h-[70vh] overflow-y-auto overscroll-contain ${
+                                  isFullscreen ? "top-14" : "bottom-20"
+                                }`
+                          } rounded-xl border border-white/15 bg-black/90 p-1.5 text-white shadow-2xl backdrop-blur-xl`}
+                          style={
+                            isLongVideoWatchRoute
+                              ? {
+                                  left: settingsMenuPlacement?.left ?? 12,
+                                  top: settingsMenuPlacement?.top ?? 12,
+                                  maxHeight:
+                                    settingsMenuPlacement?.maxHeight ?? "calc(100dvh - 24px)",
+                                  visibility: settingsMenuPlacement ? "visible" : "hidden",
+                                }
+                              : undefined
+                          }
+                          data-testid="video-player-settings-menu"
+                        >
+                          {settingsMenu === "root" ? (
+                            <>
+                              <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/45">
+                                Video Tools
+                              </p>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => setSettingsMenu("quality")}
+                                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                              >
+                                <span className="flex items-center gap-2">
+                                  <Settings2 className="h-4 w-4 text-white/70" />
+                                  Quality
+                                </span>
+                                <span className="max-w-[84px] truncate text-[11px] text-white/60">
+                                  {qualityLabel(
+                                    quality,
+                                    quality === "auto" ? activeHlsHeight : null,
+                                  )}
+                                </span>
+                              </button>
+                              {isLongVideoWatchRoute ? (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={openCaptionSelection}
+                                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                                  data-testid="video-tools-captions"
+                                >
+                                  <span className="flex items-center gap-2">
+                                    <span className="rounded border border-white/50 px-1 py-0.5 text-[9px] font-extrabold">
+                                      CC
+                                    </span>
+                                    Captions
+                                  </span>
+                                  <span className="max-w-[92px] truncate text-[11px] text-white/60">
+                                    {captionLoadingVideoId === activeVideo.id
+                                      ? "Generating…"
+                                      : captionLanguage
+                                        ? longVideoCaptionLanguageLabel(captionLanguage)
+                                        : "Off"}
+                                  </span>
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => setSettingsMenu("speed")}
+                                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                              >
+                                <span>Playback speed</span>
+                                <span className="text-[11px] text-white/60">
+                                  {playbackRate === 1 ? "Normal" : `${playbackRate}×`}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={togglePictureInPicture}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                              >
+                                <PictureInPicture className="h-4 w-4 text-white/70" />
+                                Picture-in-picture
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                aria-pressed={loopVideo}
+                                onClick={() => {
+                                  const nextLoopState = !loopVideo;
+                                  if (videoRef.current) videoRef.current.loop = nextLoopState;
+                                  setLoopVideo(nextLoopState);
+                                  setSettingsMenu("closed");
+                                }}
+                                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                              >
+                                <span className="flex items-center gap-2">
+                                  <Repeat className="h-4 w-4 text-white/70" />
+                                  Loop video
+                                </span>
+                                <span
+                                  aria-hidden="true"
+                                  className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${
+                                    loopVideo ? "bg-violet-500" : "bg-white/25"
+                                  }`}
+                                >
+                                  <span
+                                    className={`absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white transition-transform ${
+                                      loopVideo ? "translate-x-3" : ""
+                                    }`}
+                                  />
+                                </span>
+                              </button>
+                            </>
+                          ) : settingsMenu === "speed" ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setSettingsMenu("root")}
+                                className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold text-white/60 transition hover:bg-white/10"
+                              >
+                                <ArrowLeft className="h-4 w-4" />
+                                Playback speed
+                              </button>
+                              {[0.5, 1, 1.25, 1.5, 2].map((rate) => (
+                                <button
+                                  key={rate}
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => setRate(rate)}
+                                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                                >
+                                  {rate === 1 ? "Normal" : `${rate}×`}
+                                  {playbackRate === rate ? <Check className="h-4 w-4" /> : null}
+                                </button>
+                              ))}
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setSettingsMenu("root")}
+                                className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold text-white/60 transition hover:bg-white/10"
+                              >
+                                <ArrowLeft className="h-4 w-4" />
+                                Quality
+                              </button>
+                              {qualityOptions.map((option) => (
+                                <button
+                                  key={option.id}
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => selectQuality(option.id)}
+                                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/70 disabled:cursor-wait disabled:opacity-60"
+                                >
+                                  <span>
+                                    {option.label}
+                                    {pendingQualitySwitch === option.id ? (
+                                      <span className="ml-1 text-[11px] text-white/50">
+                                        Preparing…
+                                      </span>
+                                    ) : null}
+                                    {option.description ? (
+                                      <span className="ml-1 text-[11px] text-white/50">
+                                        ({option.description})
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  {pendingQualitySwitch === option.id ? (
+                                    <span className="h-3.5 w-3.5 animate-spin rounded-full border border-white/30 border-t-white" />
+                                  ) : quality === option.id ? (
+                                    <Check className="h-4 w-4" />
+                                  ) : null}
+                                </button>
+                              ))}
+                            </>
+                          )}
+                          {settingsMenu === "root" && longVideoPlayerMenuActions ? (
+                            <>
+                              <div
+                                aria-hidden="true"
+                                role="separator"
+                                className="my-1.5 border-t border-white/15"
+                              />
+                              <p className="px-2.5 pb-1 pt-1 text-[10px] font-bold uppercase tracking-[0.12em] text-white/45">
+                                Feedback &amp; Safety
+                              </p>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setSettingsMenu("closed");
+                                  longVideoPlayerMenuActions.onNotInterested();
+                                }}
+                                className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                              >
+                                Not Interested
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setSettingsMenu("closed");
+                                  longVideoPlayerMenuActions.onDontRecommendCreator();
+                                }}
+                                className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                              >
+                                Don&apos;t Recommend Creator
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setSettingsMenu("closed");
+                                  longVideoPlayerMenuActions.onReport();
+                                }}
+                                className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
+                              >
+                                Report
+                              </button>
+                              {longVideoPlayerMenuActions.onDelete ? (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setSettingsMenu("closed");
+                                    longVideoPlayerMenuActions.onDelete?.();
+                                  }}
+                                  className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-red-300 transition hover:bg-white/10"
+                                >
+                                  Delete Video
+                                </button>
+                              ) : null}
+                            </>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </>
+                  ) : null}
+                </div>
+                {!isDetailPlayer && !isPlayerRoute && !pictureInPicture ? (
+                  <button
+                    type="button"
+                    onClick={openDetail}
+                    className="block w-full truncate bg-zinc-950 px-2.5 py-2 text-left text-[11px] font-semibold text-white"
+                  >
+                    {activeVideo.title || "Now playing"}
+                  </button>
                 ) : null}
-              </>
-            ) : null}
-          </div>
-          {!isDetailPlayer && !isPlayerRoute && !pictureInPicture ? (
-            <button
-              type="button"
-              onClick={openDetail}
-              className="block w-full truncate bg-zinc-950 px-2.5 py-2 text-left text-[11px] font-semibold text-white"
-            >
-              {activeVideo.title || "Now playing"}
-            </button>
+              </VideoPlayerErrorBoundary>
+            </div>
           ) : null}
-          </VideoPlayerErrorBoundary>
-          </div>
-        ) : null}
         </div>
-        <Sheet
-          open={captionSheetOpen && isLongVideoWatchRoute}
-          onOpenChange={setCaptionSheetOpen}
-        >
+        <Sheet open={captionSheetOpen && isLongVideoWatchRoute} onOpenChange={setCaptionSheetOpen}>
           <SheetContent
             side="bottom"
             className="z-[130] mx-auto max-h-[78dvh] max-w-2xl overflow-y-auto rounded-t-3xl border-white/10 bg-zinc-950 px-4 pb-[max(env(safe-area-inset-bottom),1rem)] text-white"
@@ -3778,8 +3753,8 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
             <SheetHeader className="pr-9 text-left">
               <SheetTitle className="text-left text-white">Captions &amp; subtitles</SheetTitle>
               <SheetDescription className="text-left text-zinc-400">
-                Choose the spoken language or an auto-translated subtitle track.
-                Captions are generated the first time and saved for this video.
+                Choose the spoken language or an auto-translated subtitle track. Captions are
+                generated the first time and saved for this video.
               </SheetDescription>
             </SheetHeader>
             <div className="mt-3 space-y-1" role="radiogroup" aria-label="Caption language">
