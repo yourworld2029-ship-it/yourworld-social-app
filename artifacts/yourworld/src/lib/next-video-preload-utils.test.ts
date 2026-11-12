@@ -16,10 +16,10 @@ function ranges(values: Array<[number, number]>): BufferedRanges {
   };
 }
 
-test("next-video prebuffer targets only the first 1.5 seconds", () => {
-  assert.equal(NEXT_VIDEO_PRELOAD_SECONDS, 1.5);
-  assert.equal(hasNextVideoPrebuffer(ranges([[0, 1.49]]), 30), false);
-  assert.equal(hasNextVideoPrebuffer(ranges([[0, 1.5]]), 30), true);
+test("next-video prebuffer targets only the first 3 seconds", () => {
+  assert.equal(NEXT_VIDEO_PRELOAD_SECONDS, 3);
+  assert.equal(hasNextVideoPrebuffer(ranges([[0, 2.99]]), 30), false);
+  assert.equal(hasNextVideoPrebuffer(ranges([[0, 3]]), 30), true);
   assert.equal(hasNextVideoPrebuffer(ranges([[0.5, 3]]), 30), false);
 });
 

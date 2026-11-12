@@ -7,8 +7,50 @@ import Hls, {
 } from "hls.js";
 
 export const VIDEO_HLS_SEGMENT_CACHE = "yourworld-video-hls-prefixes-v1";
+export const HLS_SEGMENT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const HLS_SEGMENT_CACHE_MAX_ENTRIES = 48;
+export const HLS_SEGMENT_CACHE_MAX_BYTES = 24 * 1024 * 1024;
 const HLS_CACHE_EXPIRES_HEADER = "X-YW-Hls-Prefetch-Expires";
 const HLS_CACHE_LOAD_MS_HEADER = "X-YW-Hls-Prefetch-Load-Ms";
+
+export function isCacheablePublicCloudflareHlsSegment(value: string) {
+  try {
+    const url = new URL(value);
+    const trustedHost =
+      url.hostname === "videodelivery.net" ||
+      url.hostname.endsWith(".cloudflarestream.com");
+    const pathMatches =
+      /^\/[a-f0-9]{32}\/manifest\/.+\.(?:m4s|mp4|ts)$/i.test(url.pathname);
+    return url.protocol === "https:" &&
+      trustedHost &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      !/\/token\//i.test(url.pathname) &&
+      pathMatches;
+  } catch {
+    return false;
+  }
+}
+
+export function isCacheablePublicCloudflareHlsManifest(value: string) {
+  try {
+    const url = new URL(value);
+    const trustedHost =
+      url.hostname === "videodelivery.net" ||
+      url.hostname.endsWith(".cloudflarestream.com");
+    return url.protocol === "https:" &&
+      trustedHost &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+       /^\/[a-f0-9]{32}\/manifest\/video\.m3u8$/i.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
 
 function isCloudflareStreamUrl(url: string) {
   try {
@@ -50,6 +92,10 @@ export class HlsPrefetchCacheLoader extends DefaultHlsLoader {
       context.type !== LoaderContextType.MEDIA_FRAGMENT ||
       context.rangeStart != null ||
       context.rangeEnd != null ||
+      Object.keys(context.headers ?? {}).some((name) =>
+        name.toLowerCase() === "authorization" || name.toLowerCase() === "cookie"
+      ) ||
+      !isCacheablePublicCloudflareHlsSegment(context.url) ||
       !isCloudflareStreamUrl(context.url) ||
       typeof caches === "undefined"
     ) {

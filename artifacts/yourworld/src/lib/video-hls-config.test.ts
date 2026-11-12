@@ -12,6 +12,7 @@ import {
   isHlsRequestTimeout,
   lowerHlsToLowestAvailableLevel,
   selectHlsLevelIndex,
+  selectHlsVariantAtOrBelow,
 } from "./video-hls-config";
 
 test("HLS quality caps fall to 240p below 650 kbps and 360p below 1 Mbps", () => {
@@ -46,6 +47,31 @@ test("measured fragment speed overrides optimistic 4G estimates for rendition ca
       delete (globalThis as { navigator?: Navigator }).navigator;
     }
   }
+});
+
+test("mobile playback is capped at 720p and Data Saver at 480p", () => {
+  assert.equal(
+    getHlsNetworkHeightCap(8_000_000, { mobilePlayback: true, dataSaverEnabled: false }),
+    720,
+  );
+  assert.equal(
+    getHlsNetworkHeightCap(8_000_000, { mobilePlayback: true, dataSaverEnabled: true }),
+    480,
+  );
+  assert.equal(
+    getHlsNetworkHeightCap(500_000, { mobilePlayback: true, dataSaverEnabled: false }),
+    240,
+  );
+});
+
+test("next-video HLS prefetch never selects above its cap", () => {
+  const variants = [
+    { url: "240.m3u8", height: 240, bandwidth: 300_000 },
+    { url: "480.m3u8", height: 480, bandwidth: 700_000 },
+    { url: "1080.m3u8", height: 1080, bandwidth: 2_500_000 },
+  ];
+  assert.equal(selectHlsVariantAtOrBelow(variants, 480)?.url, "480.m3u8");
+  assert.equal(selectHlsVariantAtOrBelow([variants[2]!], 480), null);
 });
 
 test("a stalled automatic player can request the lowest published rendition", () => {

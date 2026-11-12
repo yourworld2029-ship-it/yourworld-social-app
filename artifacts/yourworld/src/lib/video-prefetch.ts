@@ -1,8 +1,16 @@
 import {
   getHlsNetworkHeightCap,
   HLS_REQUEST_TIMEOUT_MS,
+  selectHlsVariantAtOrBelow,
 } from "@/lib/video-hls-config";
-import { VIDEO_HLS_SEGMENT_CACHE } from "@/lib/hls-prefetch-cache";
+import {
+  HLS_SEGMENT_CACHE_MAX_BYTES,
+  HLS_SEGMENT_CACHE_MAX_ENTRIES,
+  HLS_SEGMENT_CACHE_TTL_MS,
+  isCacheablePublicCloudflareHlsManifest,
+  isCacheablePublicCloudflareHlsSegment,
+  VIDEO_HLS_SEGMENT_CACHE,
+} from "@/lib/hls-prefetch-cache";
 
 // Prefetch is limited to the next video's initial window and a strict byte cap.
 const PREFETCH_TARGET_SECONDS = 3;
@@ -16,9 +24,9 @@ const VIDEO_PREFIX_CACHE = "yourworld-video-prefixes-v1";
 const PREFIX_TTL_MS = 10 * 60 * 1000;
 const MAX_PREFIX_ENTRIES = 4;
 const MAX_PREFIX_CACHE_BYTES = 6 * 1024 * 1024;
-const MAX_HLS_SEGMENT_ENTRIES = 8;
-const MAX_HLS_SEGMENT_BYTES = 2 * 1024 * 1024;
-const MAX_HLS_SEGMENT_CACHE_BYTES = 6 * 1024 * 1024;
+const MAX_HLS_SEGMENT_ENTRIES = HLS_SEGMENT_CACHE_MAX_ENTRIES;
+const MAX_HLS_SEGMENT_BYTES = 8 * 1024 * 1024;
+const MAX_HLS_SEGMENT_CACHE_BYTES = HLS_SEGMENT_CACHE_MAX_BYTES;
 const VIDEO_POSTER_READY_EVENT = "yourworld:video-poster-ready";
 
 type PrefetchJob = {
@@ -195,8 +203,6 @@ export async function canPrefetchVideo() {
   }
 }
 
-type HlsVariant = { url: string; height: number; bandwidth: number };
-
 function cloudflareStreamUrl(url: string) {
   try {
     const host = new URL(url).hostname;
@@ -208,7 +214,7 @@ function cloudflareStreamUrl(url: string) {
 
 function findHlsVariant(manifest: string, baseUrl: string, heightCap: number) {
   const lines = manifest.split(/\r?\n/).map((line) => line.trim());
-  const variants: HlsVariant[] = [];
+  const variants: Array<{ url: string; height: number; bandwidth: number }> = [];
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
     if (!line?.startsWith("#EXT-X-STREAM-INF:")) continue;
@@ -227,17 +233,7 @@ function findHlsVariant(manifest: string, baseUrl: string, heightCap: number) {
     }
   }
   if (!variants.length) return null;
-  const withinCap = variants.filter((variant) => variant.height > 0 && variant.height <= heightCap);
-  const candidates = withinCap.length
-    ? withinCap
-    : variants.filter((variant) => variant.height > 0);
-  const sorted = [...(candidates.length ? candidates : variants)].sort((left, right) => {
-    if (left.height && right.height && left.height !== right.height) {
-      return right.height - left.height;
-    }
-    return right.bandwidth - left.bandwidth;
-  });
-  return sorted[0] ?? null;
+  return selectHlsVariantAtOrBelow(variants, heightCap);
 }
 
 async function readBoundedBlob(response: Response, maxBytes: number) {
@@ -282,7 +278,11 @@ async function cacheHlsSegment(
   blob: Blob,
   loadDurationMs: number,
 ) {
-  if (typeof caches === "undefined" || response.type === "opaque") return;
+  if (
+    typeof caches === "undefined" ||
+    response.type === "opaque" ||
+    !isCacheablePublicCloudflareHlsSegment(url)
+  ) return;
   const cache = await caches.open(VIDEO_HLS_SEGMENT_CACHE);
   const now = Date.now();
   if (!(await makeCacheRoom(
@@ -299,16 +299,17 @@ async function cacheHlsSegment(
   headers.delete("Content-Range");
   headers.delete("Accept-Ranges");
   headers.set("X-YW-Hls-Prefetch-Created", String(now));
-  headers.set("X-YW-Hls-Prefetch-Expires", String(now + PREFIX_TTL_MS));
+  headers.set("X-YW-Hls-Prefetch-Expires", String(now + HLS_SEGMENT_CACHE_TTL_MS));
   headers.set("X-YW-Hls-Prefetch-Load-Ms", String(Math.max(50, loadDurationMs)));
   headers.set("Content-Length", String(blob.size));
-  headers.set("Cache-Control", "private, max-age=600, no-transform");
+  headers.set("Cache-Control", "private, max-age=604800, no-transform");
   await cache.put(url, new Response(blob, { status: 200, headers }));
 }
 
 async function prefetchHlsStart(url: string, controller: AbortController) {
   if (
     !cloudflareStreamUrl(url) ||
+    !isCacheablePublicCloudflareHlsManifest(url) ||
     typeof caches === "undefined"
   ) return;
   const manifestResponse = await fetch(url, {

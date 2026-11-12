@@ -1,6 +1,10 @@
 import Hls from "hls.js";
 import { getAdaptivePerformanceSnapshot } from "@/lib/adaptive-performance";
 import { HlsPrefetchCacheLoader } from "@/lib/hls-prefetch-cache";
+import {
+  getActiveDataSaverPreference,
+  USER_PREFERENCES_CHANGE_EVENT,
+} from "@/lib/user-preferences";
 
 type NetworkConnection = EventTarget & {
   downlink?: number;
@@ -14,11 +18,26 @@ export type HlsQualityLevel = {
   bitrate?: number | null;
 };
 
+export type HlsVariant = { url: string; height: number; bandwidth: number };
+
 export const HLS_REQUEST_TIMEOUT_MS = 8_000;
 export const HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS = 12_000;
 export const HLS_STALL_RECOVERY_MS = 8_000;
 export const HLS_FATAL_NETWORK_RETRY_DELAYS_MS = [750, 1_500, 3_000, 6_000] as const;
 export const HLS_UNVERIFIED_HEIGHT_CAP = 240;
+export const HLS_MOBILE_HEIGHT_CAP = 720;
+export const HLS_DATA_SAVER_HEIGHT_CAP = 480;
+
+function isMobilePlaybackDevice() {
+  if (typeof navigator === "undefined") return false;
+  const connection = getNetworkConnection();
+  if (connection && "type" in connection) {
+    const type = String((connection as NetworkConnection & { type?: string }).type).toLowerCase();
+    if (type === "cellular") return true;
+    if (type === "wifi" || type === "ethernet") return false;
+  }
+  return /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || "");
+}
 
 export function getHlsFatalNetworkRetryDelayMs(retriesUsed: number) {
   if (!Number.isInteger(retriesUsed) || retriesUsed < 0) return null;
@@ -67,61 +86,86 @@ export function selectHlsLevelAtOrBelow(
     )[0]?.index ?? -1;
 }
 
+export function selectHlsVariantAtOrBelow(
+  variants: readonly HlsVariant[],
+  resolutionCap: number,
+) {
+  const valid = variants.filter(
+    (variant) =>
+      Number.isFinite(variant.height) &&
+      variant.height > 0 &&
+      Number.isFinite(variant.bandwidth) &&
+      variant.bandwidth >= 0,
+  );
+  const withinCap = valid.filter((variant) => variant.height <= resolutionCap);
+  if (!withinCap.length) return null;
+  return [...withinCap].sort(
+    (left, right) => right.height - left.height || right.bandwidth - left.bandwidth,
+  )[0] ?? null;
+}
+
 function getNetworkConnection() {
   if (typeof navigator === "undefined") return null;
   return (navigator as Navigator & { connection?: NetworkConnection }).connection ?? null;
 }
 
-export function getHlsNetworkHeightCap(measuredBandwidthBps?: number | null) {
+export function getHlsNetworkHeightCap(
+  measuredBandwidthBps?: number | null,
+  policy?: { dataSaverEnabled?: boolean; mobilePlayback?: boolean },
+) {
   const connection = getNetworkConnection();
   const networkQuality = getAdaptivePerformanceSnapshot().networkQuality;
   const effectiveType = connection?.effectiveType?.toLowerCase();
   const downlink = connection?.downlink;
 
-  if (connection?.saveData) return 360;
+  if (
+    connection?.saveData ||
+    (policy?.dataSaverEnabled ?? getActiveDataSaverPreference())
+  ) {
+    return HLS_DATA_SAVER_HEIGHT_CAP;
+  }
 
   // Once a fragment has transferred, its measured throughput is more useful
   // than the carrier/browser estimate. Signal labels can overstate what a
   // one-bar connection can actually sustain.
+  let cap: number;
   if (
     typeof measuredBandwidthBps === "number" &&
     Number.isFinite(measuredBandwidthBps) &&
     measuredBandwidthBps > 0
   ) {
-    if (measuredBandwidthBps < 650_000) return 240;
-    if (measuredBandwidthBps < 1_000_000) return 360;
-    if (measuredBandwidthBps < 1_750_000) return 480;
-    if (measuredBandwidthBps < 3_500_000) return 720;
-    return 1080;
-  }
-
-  if (
+    if (measuredBandwidthBps < 650_000) cap = 240;
+    else if (measuredBandwidthBps < 1_000_000) cap = 360;
+    else if (measuredBandwidthBps < 1_750_000) cap = 480;
+    else if (measuredBandwidthBps < 3_500_000) cap = 720;
+    else cap = 1080;
+  } else if (
     effectiveType === "slow-2g" ||
     effectiveType === "2g" ||
     (typeof downlink === "number" && downlink > 0 && downlink < 0.65)
   ) {
-    return 240;
-  }
-
-  if (
-    connection?.saveData ||
+    cap = 240;
+  } else if (
     effectiveType === "3g" ||
     networkQuality === "weak" ||
     networkQuality === "offline" ||
     (typeof downlink === "number" && downlink < 1)
   ) {
-    return 360;
-  }
-  if (typeof downlink === "number" && downlink < 1.5) {
-    return 480;
-  }
-  if (
+    cap = 360;
+  } else if (typeof downlink === "number" && downlink < 1.5) {
+    cap = 480;
+  } else if (
     networkQuality === "normal" ||
     (typeof downlink === "number" && downlink < 3)
   ) {
-    return 720;
+    cap = 720;
+  } else {
+    cap = 1080;
   }
-  return 1080;
+
+  return (policy?.mobilePlayback ?? isMobilePlaybackDevice())
+    ? Math.min(cap, HLS_MOBILE_HEIGHT_CAP)
+    : cap;
 }
 
 export function selectHlsLevelIndex(
@@ -246,10 +290,10 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
     // currentTime remain intact while HLS.js moves down to a smaller rendition.
     if (
       capIndex >= 0 &&
-      hls.autoLevelEnabled &&
       currentResolution > cappedResolution
     ) {
-      hls.nextAutoLevel = capIndex;
+      if (hls.autoLevelEnabled) hls.nextAutoLevel = capIndex;
+      else hls.nextLevel = capIndex;
     }
   };
   const updateFromBandwidthEstimate = () => {
@@ -275,6 +319,9 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
     if (disposed) return;
     disposed = true;
     connection?.removeEventListener("change", resetEstimateForNetworkChange);
+    if (typeof window !== "undefined") {
+      window.removeEventListener(USER_PREFERENCES_CHANGE_EVENT, update);
+    }
     hls.off(Hls.Events.FRAG_LOADED, updateFromBandwidthEstimate);
     hls.off(Hls.Events.MANIFEST_PARSED, update);
     hls.off(Hls.Events.LEVELS_UPDATED, update);
@@ -282,10 +329,13 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
   };
 
   connection?.addEventListener("change", resetEstimateForNetworkChange);
+  if (typeof window !== "undefined") {
+    window.addEventListener(USER_PREFERENCES_CHANGE_EVENT, update);
+  }
   hls.on(Hls.Events.FRAG_LOADED, updateFromBandwidthEstimate);
   hls.on(Hls.Events.MANIFEST_PARSED, update);
   hls.on(Hls.Events.LEVELS_UPDATED, update);
   hls.on(Hls.Events.DESTROYING, dispose);
   update();
-  return dispose;
+  return Object.assign(dispose, { refresh: update });
 }

@@ -4,6 +4,10 @@ const VIDEO_PREFIX_CACHE = "yourworld-video-prefixes-v1";
 const PREFIX_TTL_MS = 10 * 60 * 1000;
 const VIDEO_RANGE_CACHE = "yourworld-video-ranges-v1";
 const VIDEO_HLS_SEGMENT_CACHE = "yourworld-video-hls-prefixes-v1";
+const HLS_SEGMENT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const HLS_SEGMENT_CACHE_MAX_BYTES = 24 * 1024 * 1024;
+const HLS_SEGMENT_CACHE_MAX_ENTRIES = 48;
+const HLS_SEGMENT_CACHE_MAX_ITEM_BYTES = 8 * 1024 * 1024;
 const MAX_CACHED_RANGE_BYTES = 2 * 1024 * 1024;
 const MAX_CACHED_RANGE_ENTRIES = 128;
 const inFlightRanges = new Map();
@@ -180,7 +184,12 @@ function isCloudflareStreamUrl(url) {
   }
 }
 
-async function serveCachedHlsSegment(request) {
+async function serveCachedHlsSegment(request, event) {
+  if (
+    request.headers.has("authorization") ||
+    request.headers.has("cookie") ||
+    !isPublicCloudflareHlsSegment(request.url)
+  ) return fetch(request);
   try {
     const cache = await caches.open(VIDEO_HLS_SEGMENT_CACHE);
     const cached = await cache.match(request.url);
@@ -192,7 +201,85 @@ async function serveCachedHlsSegment(request) {
   } catch {
     // Cache failures must never interrupt the Cloudflare playback path.
   }
-  return fetch(request);
+  const startedAt = Date.now();
+  const response = await fetch(request);
+  if (response.ok && response.status === 200 && response.type !== "opaque") {
+    event.waitUntil(
+      cachePublicCloudflareHlsSegment(request.url, response.clone(), startedAt),
+    );
+  }
+  return response;
+}
+
+function isPublicCloudflareHlsSegment(value) {
+  try {
+    const url = new URL(value);
+    const host = url.hostname === "videodelivery.net" || url.hostname.endsWith(".cloudflarestream.com");
+    return url.protocol === "https:" &&
+      host &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      !/\/token\//i.test(url.pathname) &&
+      /^\/[a-f0-9]{32}\/manifest\/.+\.(?:m4s|mp4|ts)$/i.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+async function cachePublicCloudflareHlsSegment(url, response, startedAt) {
+  try {
+    const declaredSize = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declaredSize) && declaredSize > HLS_SEGMENT_CACHE_MAX_ITEM_BYTES) return;
+    const blob = await response.blob();
+    if (blob.size < 1 || blob.size > HLS_SEGMENT_CACHE_MAX_ITEM_BYTES) return;
+    const cache = await caches.open(VIDEO_HLS_SEGMENT_CACHE);
+    const keys = await cache.keys();
+    const now = Date.now();
+    const entries = [];
+    for (const key of keys) {
+      const existing = await cache.match(key);
+      const expires = Number(existing?.headers.get("X-YW-Hls-Prefetch-Expires") || 0);
+      if (!existing || !Number.isSafeInteger(expires) || expires <= now) {
+        await cache.delete(key);
+        continue;
+      }
+      if (key.url === url) continue;
+      const sizeHeader = Number(existing.headers.get("Content-Length"));
+      const size = Number.isSafeInteger(sizeHeader) && sizeHeader > 0
+        ? sizeHeader
+        : (await existing.clone().blob()).size;
+      entries.push({
+        key,
+        size,
+        created: Number(existing.headers.get("X-YW-Hls-Prefetch-Created") || 0),
+      });
+    }
+    entries.sort((left, right) => left.created - right.created);
+    let bytes = entries.reduce((total, entry) => total + entry.size, 0);
+    while (
+      entries.length + 1 > HLS_SEGMENT_CACHE_MAX_ENTRIES ||
+      bytes + blob.size > HLS_SEGMENT_CACHE_MAX_BYTES
+    ) {
+      const oldest = entries.shift();
+      if (!oldest) return;
+      await cache.delete(oldest.key);
+      bytes -= oldest.size;
+    }
+    const headers = new Headers(response.headers);
+    headers.delete("Content-Encoding");
+    headers.delete("Content-Range");
+    headers.delete("Accept-Ranges");
+    headers.set("Content-Length", String(blob.size));
+    headers.set("X-YW-Hls-Prefetch-Created", String(now));
+    headers.set("X-YW-Hls-Prefetch-Expires", String(now + HLS_SEGMENT_CACHE_TTL_MS));
+    headers.set("X-YW-Hls-Prefetch-Load-Ms", String(Math.max(50, now - startedAt)));
+    headers.set("Cache-Control", "private, max-age=604800, no-transform");
+    await cache.put(url, new Response(blob, { status: 200, headers }));
+  } catch {
+    // Cache quota and storage errors must never affect active playback.
+  }
 }
 
 self.addEventListener("fetch", (event) => {
@@ -201,7 +288,7 @@ self.addEventListener("fetch", (event) => {
     request.method === "GET" &&
     isCloudflareStreamUrl(request.url)
   ) {
-    event.respondWith(serveCachedHlsSegment(request));
+    event.respondWith(serveCachedHlsSegment(request, event));
     return;
   }
   // Downloads use destination "", and all non-video requests remain untouched.

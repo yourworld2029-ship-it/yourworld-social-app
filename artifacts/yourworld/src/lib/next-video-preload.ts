@@ -1,5 +1,9 @@
 import Hls from "hls.js";
-import { HLS_REQUEST_TIMEOUT_MS } from "./video-hls-config";
+import {
+  bindHlsNetworkAwareLevelCap,
+  createVideoHlsConfig,
+  HLS_REQUEST_TIMEOUT_MS,
+} from "./video-hls-config";
 import { getAdaptivePerformanceSnapshot } from "./adaptive-performance";
 import { auxiliaryVideoSlot } from "./auxiliary-video";
 import { releaseListVideo } from "./media-release";
@@ -11,7 +15,7 @@ import {
   NEXT_VIDEO_PRELOAD_SECONDS,
 } from "./next-video-preload-utils";
 
-/** One auxiliary decoder preloads 1.5s only after the active video has headroom. */
+/** One auxiliary decoder preloads at most 3s after the active video has headroom. */
 export function preloadNextVideo(
   url: string,
   posterKey = url,
@@ -117,6 +121,7 @@ export function preloadNextVideo(
     if (isHlsMediaUrl(url) && !supportsNativeHls(video)) {
       if (!Hls.isSupported()) { clear(); return; }
       hls = new Hls({
+        ...createVideoHlsConfig(),
         maxBufferLength: NEXT_VIDEO_PRELOAD_SECONDS,
         maxMaxBufferLength: NEXT_VIDEO_PRELOAD_SECONDS,
         maxBufferSize: 2 * 1024 * 1024,
@@ -127,6 +132,7 @@ export function preloadNextVideo(
         fragLoadingTimeOut: HLS_REQUEST_TIMEOUT_MS,
         fragLoadingMaxRetry: 0,
       });
+      bindHlsNetworkAwareLevelCap(hls);
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (data.fatal) {
           failed = true;

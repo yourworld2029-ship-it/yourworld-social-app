@@ -67,13 +67,17 @@ import {
   ZoomIn,
 } from "lucide-react";
 import Hls from "hls.js";
+import { useAuth } from "@/lib/auth-store";
+import { setActivePreferenceUserId } from "@/lib/user-preferences";
 import {
   bindHlsNetworkAwareLevelCap,
   createVideoHlsConfig,
+  getHlsNetworkHeightCap,
   HLS_STALL_RECOVERY_MS,
   isHlsRequestTimeout,
   selectHlsLevelAtOrBelow,
 } from "@/lib/video-hls-config";
+import { USER_PREFERENCES_CHANGE_EVENT } from "@/lib/user-preferences";
 import { toast } from "sonner";
 
 const QUALITY_OPTIONS = [
@@ -410,6 +414,10 @@ function lockPlayerOrientation(requestedOrientation: "portrait" | "landscape") {
 export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  useEffect(() => {
+    setActivePreferenceUserId(user?.id);
+  }, [user?.id]);
   const progressStoreRef = useRef<VideoPlaybackProgressStore | null>(null);
   if (!progressStoreRef.current) {
     progressStoreRef.current = createVideoPlaybackProgressStore();
@@ -1510,6 +1518,12 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     setPendingQualitySwitch(null);
     const video = videoRef.current;
     if (!video || !activeVideo) return;
+    const requestedResolution =
+      QUALITY_OPTIONS.find((option) => option.id === nextQuality)?.shortSide ?? null;
+    if (requestedResolution && requestedResolution > getHlsNetworkHeightCap()) {
+      toast.info(`Playback is limited to ${getHlsNetworkHeightCap()}p by your network settings.`);
+      return;
+    }
     const previousQuality = quality;
     const hls = hlsRef.current;
     if (hls) {
@@ -1996,7 +2010,29 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     settingsMenu,
   ]);
 
-  const qualityOptions = QUALITY_OPTIONS;
+  const maxPlaybackResolution = getHlsNetworkHeightCap();
+  const qualityOptions = QUALITY_OPTIONS.filter(
+    (option) => option.id === "auto" || !option.shortSide || option.shortSide <= maxPlaybackResolution,
+  );
+
+  useEffect(() => {
+    const enforcePlaybackCap = () => {
+      const requestedResolution =
+        QUALITY_OPTIONS.find((option) => option.id === quality)?.shortSide ?? null;
+      if (!requestedResolution || requestedResolution <= getHlsNetworkHeightCap()) return;
+      void selectQuality("auto");
+    };
+    const connection = (
+      navigator as Navigator & { connection?: EventTarget }
+    ).connection;
+    window.addEventListener(USER_PREFERENCES_CHANGE_EVENT, enforcePlaybackCap);
+    connection?.addEventListener("change", enforcePlaybackCap);
+    enforcePlaybackCap();
+    return () => {
+      window.removeEventListener(USER_PREFERENCES_CHANGE_EVENT, enforcePlaybackCap);
+      connection?.removeEventListener("change", enforcePlaybackCap);
+    };
+  }, [quality, selectQuality]);
 
   useEffect(() => {
     if (quality === "auto" || hlsLevels.length === 0) return;

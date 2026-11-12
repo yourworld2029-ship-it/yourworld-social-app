@@ -51,11 +51,13 @@ test("notification preferences normalize every supported category independently"
   });
 });
 
-test("data saver activates only on cellular, system-saver, or slow connections", () => {
+test("Data Saver stays active on every network when selected", () => {
   assert.equal(shouldUseDataSaverOnNetwork(true, { type: "cellular" }), true);
   assert.equal(shouldUseDataSaverOnNetwork(true, { effectiveType: "3g" }), true);
-  assert.equal(shouldUseDataSaverOnNetwork(true, { type: "wifi" }), false);
-  assert.equal(shouldUseDataSaverOnNetwork(false, { type: "cellular" }), false);
+  assert.equal(shouldUseDataSaverOnNetwork(true, { type: "wifi" }), true);
+  assert.equal(shouldUseDataSaverOnNetwork(false, { type: "cellular" }), true);
+  assert.equal(shouldUseDataSaverOnNetwork(false, { type: "wifi" }), false);
+  assert.equal(shouldUseDataSaverOnNetwork(false, { saveData: true }), true);
 });
 
 test("comment filters match whole words and phrases without substring false positives", () => {

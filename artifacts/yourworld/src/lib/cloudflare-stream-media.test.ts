@@ -7,6 +7,10 @@ import {
   selectHlsLevelAtOrBelow,
   selectHlsLevelIndex,
 } from "./video-hls-config";
+import {
+  isCacheablePublicCloudflareHlsManifest,
+  isCacheablePublicCloudflareHlsSegment,
+} from "./hls-prefetch-cache";
 
 test("HLS playback starts on automatic quality with an 8-second low-bandwidth buffer", () => {
   const config = createVideoHlsConfig();
@@ -78,5 +82,32 @@ test("Cloudflare Stream poster rejects unrelated or malformed manifests", () => 
   assert.equal(
     cloudflareStreamPosterUrl("https://videodelivery.net/short/manifest/video.m3u8"),
     null,
+  );
+});
+
+test("persistent HLS cache accepts only unsigned Cloudflare Stream media", () => {
+  assert.equal(
+    isCacheablePublicCloudflareHlsManifest(
+      "https://videodelivery.net/0123456789abcdef0123456789abcdef/manifest/video.m3u8",
+    ),
+    true,
+  );
+  assert.equal(
+    isCacheablePublicCloudflareHlsSegment(
+      "https://videodelivery.net/0123456789abcdef0123456789abcdef/manifest/video/seg_1.m4s",
+    ),
+    true,
+  );
+  assert.equal(
+    isCacheablePublicCloudflareHlsSegment(
+      "https://videodelivery.net/token/0123456789abcdef0123456789abcdef/manifest/video/seg_1.m4s",
+    ),
+    false,
+  );
+  assert.equal(
+    isCacheablePublicCloudflareHlsManifest(
+      "https://videodelivery.net/0123456789abcdef0123456789abcdef/manifest/video.m3u8?token=private",
+    ),
+    false,
   );
 });

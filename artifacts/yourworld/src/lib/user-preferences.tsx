@@ -46,7 +46,9 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
 };
 
 const STORAGE_PREFIX = "yw:user-preferences:v1:";
-const CHANGE_EVENT = "yw:user-preferences-changed";
+export const USER_PREFERENCES_CHANGE_EVENT = "yw:user-preferences-changed";
+const CHANGE_EVENT = USER_PREFERENCES_CHANGE_EVENT;
+let activePreferenceUserId: string | null = null;
 
 type PreferenceChangeEvent = CustomEvent<{
   userId: string;
@@ -183,6 +185,19 @@ export function getUserPreferences(userId?: string | null): UserPreferences {
     console.warn("[settings] Could not read saved preferences", error);
     return { ...DEFAULT_USER_PREFERENCES };
   }
+}
+
+export function setActivePreferenceUserId(userId?: string | null) {
+  const nextUserId = userId || null;
+  if (activePreferenceUserId === nextUserId) return;
+  activePreferenceUserId = nextUserId;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(USER_PREFERENCES_CHANGE_EVENT));
+  }
+}
+
+export function getActiveDataSaverPreference() {
+  return getUserPreferences(activePreferenceUserId).dataSaver;
 }
 
 export function setUserPreference<K extends UserPreferenceKey>(
@@ -385,12 +400,12 @@ export function shouldUseDataSaverOnNetwork(
   enabled: boolean,
   network: NetworkHints | null | undefined,
 ) {
-  if (!enabled || !network) return false;
+  if (enabled || network?.saveData === true) return true;
+  if (!network) return false;
   const type = network.type?.toLowerCase();
   const effectiveType = network.effectiveType?.toLowerCase();
   return (
     type === "cellular" ||
-    network.saveData === true ||
     effectiveType === "slow-2g" ||
     effectiveType === "2g" ||
     effectiveType === "3g"
