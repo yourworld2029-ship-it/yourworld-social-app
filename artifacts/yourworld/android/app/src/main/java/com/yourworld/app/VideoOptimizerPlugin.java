@@ -34,16 +34,17 @@ import androidx.media3.effect.Presentation;
 import androidx.media3.muxer.Mp4Muxer;
 import androidx.media3.muxer.Muxer;
 import androidx.media3.muxer.MuxerException;
+import androidx.media3.transformer.AudioEncoderSettings;
+import androidx.media3.transformer.Composition;
 import androidx.media3.transformer.DefaultEncoderFactory;
 import androidx.media3.transformer.DefaultMuxer;
 import androidx.media3.transformer.EditedMediaItem;
 import androidx.media3.transformer.Effects;
+import androidx.media3.transformer.ExportException;
+import androidx.media3.transformer.ExportResult;
 import androidx.media3.transformer.ProgressHolder;
 import androidx.media3.transformer.Transformer;
 import androidx.media3.transformer.VideoEncoderSettings;
-import androidx.media3.transformer.ExportResult;
-import androidx.media3.transformer.Composition;
-import androidx.media3.transformer.ExportException;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -86,6 +87,7 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final long COMPRESSION_TRIGGER_BYTES = 250_000_000L;
     private static final int AUDIO_BITRATE = 128_000;
     private static final int MIN_VIDEO_BITRATE = 150_000;
+    private static final int MIN_LONG_VIDEO_TRACK_BITRATE = 16_000;
     private static final int MAX_LONG_VIDEO_BITRATE = 2_500_000;
     private static final int COMPACT_AUDIO_BITRATE = 128_000;
     private static final int MIN_COMPACT_VIDEO_BITRATE = 300_000;
@@ -482,9 +484,14 @@ public class VideoOptimizerPlugin extends Plugin {
         final int sourceWidth = width;
         final int sourceHeight = height;
         int maxShortSide = activeMaxShortSide();
-        int audioBitrate = activeAudioBitrate();
-        int minimumVideoBitrate = activeMinimumVideoBitrate();
         int maxVideoBitrate = activeMaxVideoBitrate(Math.min(width, height));
+        long targetOutputBytes = targetOutputBytes(inputSize);
+        int audioBitrate = activeAudioBitrate(durationMs, targetOutputBytes);
+        int minimumVideoBitrate = activeMinimumVideoBitrate(
+                durationMs,
+                targetOutputBytes,
+                audioBitrate
+        );
         if (profileMayReuseCompliantSource() && inputSize > 0 &&
                 inputSize <= maxEncodedOutputBytes() &&
                 Math.min(width, height) <= maxShortSide &&
@@ -493,13 +500,13 @@ public class VideoOptimizerPlugin extends Plugin {
             return;
         }
         long minimumOutputBytes =
-                (durationMs * ((long) minimumVideoBitrate + audioBitrate) / 8_000L)
-                        + activeMetadataReserveBytes();
+                estimateMinimumLongVideoOutputBytes(
+                        durationMs,
+                        minimumVideoBitrate + audioBitrate,
+                        activeMetadataReserveBytes()
+                );
         if (
-                minimumOutputBytes >= maxEncodedOutputBytes() ||
-                        (activeLongVideoFlow &&
-                                inputSize > 0 &&
-                                minimumOutputBytes >= inputSize)
+                minimumOutputBytes >= maxEncodedOutputBytes()
         ) {
             throw new IOException(
                     "This video is too long to fit the optimized upload size. Trim it and try again."
@@ -509,7 +516,6 @@ public class VideoOptimizerPlugin extends Plugin {
         double scale = Math.min(1d, (double) maxShortSide / Math.min(width, height));
         int outputWidth = even((int) Math.floor(width * scale));
         int outputHeight = even((int) Math.floor(height * scale));
-        long targetOutputBytes = targetOutputBytes(inputSize);
         int targetBitrate = targetVideoBitrate(
                 durationMs,
                 targetOutputBytes,
@@ -533,8 +539,12 @@ public class VideoOptimizerPlugin extends Plugin {
                 .setBitrate(targetBitrate)
                 .setiFrameIntervalSeconds(2f)
                 .build();
+        AudioEncoderSettings audioSettings = new AudioEncoderSettings.Builder()
+                .setBitrate(audioBitrate)
+                .build();
         DefaultEncoderFactory encoderFactory = new DefaultEncoderFactory.Builder(getContext())
                 .setRequestedVideoEncoderSettings(videoSettings)
+                .setRequestedAudioEncoderSettings(audioSettings)
                 .setEnableFallback(true)
                 .build();
 
@@ -1029,12 +1039,22 @@ public class VideoOptimizerPlugin extends Plugin {
         return "chat".equals(activeProfile) ? CHAT_MAX_SHORT_SIDE : MAX_SHORT_SIDE;
     }
 
-    private int activeAudioBitrate() {
-        return activeLongVideoFlow ? AUDIO_BITRATE : COMPACT_AUDIO_BITRATE;
+    private int activeAudioBitrate(long durationMs, long targetOutputBytes) {
+        if (!activeLongVideoFlow) return COMPACT_AUDIO_BITRATE;
+        return longVideoAudioBitrate(durationMs, targetOutputBytes);
     }
 
-    private int activeMinimumVideoBitrate() {
-        return activeLongVideoFlow ? MIN_VIDEO_BITRATE : MIN_COMPACT_VIDEO_BITRATE;
+    private int activeMinimumVideoBitrate(
+            long durationMs,
+            long targetOutputBytes,
+            int audioBitrate
+    ) {
+        if (!activeLongVideoFlow) return MIN_COMPACT_VIDEO_BITRATE;
+        return longVideoMinimumVideoBitrate(
+                durationMs,
+                targetOutputBytes,
+                audioBitrate
+        );
     }
 
     private int activeMaxVideoBitrate(int shortSide) {
@@ -1070,7 +1090,7 @@ public class VideoOptimizerPlugin extends Plugin {
         }
         long averageBitrate = sourceSizeBytes * 8_000L / durationMs;
         return averageBitrate <= activeMaxVideoBitrate(Math.min(width, height)) +
-                activeAudioBitrate();
+                activeAudioBitrate(durationMs, maxEncodedOutputBytes());
     }
 
     private static String normalizedProfile(String profile) {
@@ -1110,6 +1130,59 @@ public class VideoOptimizerPlugin extends Plugin {
                 minimumBitrate,
                 Math.min((long) qualityCeiling, videoBitrateBudget)
         );
+    }
+
+    static int longVideoAudioBitrate(long durationMs, long targetOutputBytes) {
+        long totalBitrateBudget = outputBitrateBudget(
+                durationMs,
+                targetOutputBytes,
+                MP4_FRONT_METADATA_RESERVE_BYTES
+        );
+        if (totalBitrateBudget >= 350_000L) return AUDIO_BITRATE;
+        if (totalBitrateBudget >= 220_000L) return 64_000;
+        if (totalBitrateBudget >= 140_000L) return 48_000;
+        if (totalBitrateBudget >= 80_000L) return 32_000;
+        return MIN_LONG_VIDEO_TRACK_BITRATE;
+    }
+
+    static int longVideoMinimumVideoBitrate(long durationMs, long targetOutputBytes) {
+        int audioBitrate = longVideoAudioBitrate(durationMs, targetOutputBytes);
+        return longVideoMinimumVideoBitrate(durationMs, targetOutputBytes, audioBitrate);
+    }
+
+    private static int longVideoMinimumVideoBitrate(
+            long durationMs,
+            long targetOutputBytes,
+            int audioBitrate
+    ) {
+        long totalBitrateBudget = outputBitrateBudget(
+                durationMs,
+                targetOutputBytes,
+                MP4_FRONT_METADATA_RESERVE_BYTES
+        );
+        return (int) Math.max(
+                MIN_LONG_VIDEO_TRACK_BITRATE,
+                Math.min((long) MIN_VIDEO_BITRATE, totalBitrateBudget - audioBitrate)
+        );
+    }
+
+    static long estimateMinimumLongVideoOutputBytes(
+            long durationMs,
+            int combinedTrackBitrate,
+            long metadataReserve
+    ) {
+        long estimatedMediaBytes = durationMs * (long) combinedTrackBitrate / 8_000L;
+        return estimatedMediaBytes * 115L / 100L + metadataReserve;
+    }
+
+    private static long outputBitrateBudget(
+            long durationMs,
+            long targetOutputBytes,
+            long metadataReserve
+    ) {
+        if (durationMs <= 0 || targetOutputBytes <= metadataReserve) return 0L;
+        long mediaBytes = targetOutputBytes - metadataReserve;
+        return (mediaBytes * 8_000L * 100L) / (durationMs * 115L);
     }
 
     private static int parseMetadata(MediaMetadataRetriever retriever, int key) {

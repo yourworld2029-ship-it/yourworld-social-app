@@ -26,3 +26,9 @@ For Long Videos already destined for Cloudflare Stream, bypass synchronous API-s
 **Why:** Production telemetry on 2026-10-24 showed the API process was killed during long-video playback preparation, after source upload; the logs did not establish whether memory pressure or another cause killed it.
 
 **How to apply:** Restrict this bypass to the `videos` bucket when Cloudflare Stream is enabled. Do not broaden it to Reels, Moments, storage limits, or user-facing upload flows.
+
+For native Long Video compression, derive AAC audio and minimum video bitrates from the selected output budget instead of enforcing a fixed 128 kbps audio plus 150 kbps video floor. Keep the 300 MB output cap, fast-start MP4, and existing free-space check unchanged.
+
+**Why:** the fixed bitrate floor rejected videos longer than roughly 2 hours 20 minutes before encoding, although the upload screen allows videos lasting several hours.
+
+**How to apply:** reduce track bitrates only as the duration/output budget requires, keep the existing 2.5 Mbps video ceiling for shorter sources, and reject only when the computed minimum output truly cannot fit the cap.
