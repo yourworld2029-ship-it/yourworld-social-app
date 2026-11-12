@@ -221,7 +221,11 @@ function getInitialBandwidthEstimate() {
   return 350_000;
 }
 
-export function createVideoHlsConfig(startPosition = -1) {
+export function createVideoHlsConfig(
+  startPosition = -1,
+  policy: { longVideo?: boolean } = {},
+) {
+  const longVideo = policy.longVideo === true;
   // Treat 4G and unmeasured Wi-Fi as weak until real fragment throughput proves
   // otherwise. This gives the first manifest/segments enough time to arrive.
   const lowBandwidth =
@@ -252,9 +256,9 @@ export function createVideoHlsConfig(startPosition = -1) {
     fragLoadingMaxRetry: maxRetries,
     fragLoadingRetryDelay: 750,
     fragLoadingMaxRetryTimeout: requestTimeoutMs,
-    maxBufferLength: 8,
-    maxMaxBufferLength: lowBandwidth ? 16 : 12,
-    maxBufferSize: (lowBandwidth ? 6 : 8) * 1024 * 1024,
+    maxBufferLength: longVideo ? 6 : 8,
+    maxMaxBufferLength: longVideo ? 8 : lowBandwidth ? 16 : 12,
+    maxBufferSize: longVideo ? 4 * 1024 * 1024 : (lowBandwidth ? 6 : 8) * 1024 * 1024,
     backBufferLength: 0,
     capLevelToPlayerSize: true,
     abrBandWidthFactor: 0.7,
@@ -263,7 +267,11 @@ export function createVideoHlsConfig(startPosition = -1) {
   };
 }
 
-export function bindHlsNetworkAwareLevelCap(hls: Hls) {
+export function bindHlsNetworkAwareLevelCap(
+  hls: Hls,
+  policy: { longVideo?: boolean } = {},
+) {
+  const longVideo = policy.longVideo === true;
   const connection = getNetworkConnection();
   let disposed = false;
   let measuredBandwidthBps: number | null = null;
@@ -276,9 +284,11 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
       : Math.min(observedCap, HLS_UNVERIFIED_HEIGHT_CAP);
     const capIndex = selectHlsLevelIndex(hls.levels, cap);
     hls.autoLevelCapping = capIndex;
-    hls.config.maxBufferLength = 8;
-    hls.config.maxMaxBufferLength = cap <= 480 ? 16 : 12;
-    hls.config.maxBufferSize = (cap <= 480 ? 6 : 8) * 1024 * 1024;
+    hls.config.maxBufferLength = longVideo ? 6 : 8;
+    hls.config.maxMaxBufferLength = longVideo ? 8 : cap <= 480 ? 16 : 12;
+    hls.config.maxBufferSize = longVideo
+      ? 4 * 1024 * 1024
+      : (cap <= 480 ? 6 : 8) * 1024 * 1024;
     const currentResolution = hls.currentLevel < 0
       ? Number.POSITIVE_INFINITY
       : hlsLevelResolution(hls.levels[hls.currentLevel] ?? {});

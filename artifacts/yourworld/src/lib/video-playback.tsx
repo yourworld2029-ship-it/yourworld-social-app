@@ -577,6 +577,10 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     timer: number | null;
   }>({ sourceKey: "", retries: 0, timer: null });
   const hlsRef = useRef<Hls | null>(null);
+  const longVideoBackgroundPausedRef = useRef(false);
+  const longVideoHlsStoppedRef = useRef(false);
+  const longVideoDirectSourceReloadRef = useRef(false);
+  const longVideoResumeTimeRef = useRef<{ id: string; time: number } | null>(null);
   activeVideoRef.current = activeVideo;
   const activeVideoId = activeVideo?.id;
   const activeVideoUrl =
@@ -938,6 +942,87 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
 
   const detailVideoId = getDetailVideoId(location.pathname);
   const isLongVideoWatchRoute = detailVideoId !== null;
+  useEffect(() => {
+    if (!isLongVideoWatchRoute) return;
+
+    const stopLongVideoStreaming = (pipActive = false) => {
+      if (
+        pipActive ||
+        systemPictureInPicture ||
+        document.pictureInPictureElement ||
+        longVideoBackgroundPausedRef.current
+      ) {
+        return;
+      }
+      const video = videoRef.current;
+      if (!video) return;
+
+      longVideoBackgroundPausedRef.current = true;
+      const backgroundVideoId = activeVideoRef.current?.id;
+      longVideoResumeTimeRef.current = backgroundVideoId
+        ? {
+            id: backgroundVideoId,
+            time: Number.isFinite(video.currentTime) ? video.currentTime : 0,
+          }
+        : null;
+      video.pause();
+
+      const retry = automaticPlaybackRetryRef.current;
+      if (retry.timer !== null) window.clearTimeout(retry.timer);
+      retry.timer = null;
+      retry.retries = 0;
+      clearPendingPlaybackReady();
+
+      const hls = hlsRef.current;
+      if (hls) {
+        hls.stopLoad();
+        longVideoHlsStoppedRef.current = true;
+      } else if (video.currentSrc || video.src) {
+        // Removing the direct MP4 source and calling load() aborts its active
+        // range request. The same URL and position are restored on foreground.
+        longVideoDirectSourceReloadRef.current = true;
+        forcePlaybackReloadRef.current = true;
+        video.removeAttribute("src");
+        video.load();
+      }
+    };
+
+    const resumeLongVideoSource = () => {
+      if (!longVideoBackgroundPausedRef.current) return;
+      longVideoBackgroundPausedRef.current = false;
+      if (!longVideoDirectSourceReloadRef.current) return;
+      longVideoDirectSourceReloadRef.current = false;
+      forcePlaybackReloadRef.current = true;
+      setPlaybackRetryKey((key) => key + 1);
+    };
+
+    const handleNativeBackground = (event: Event) => {
+      const detail = (event as CustomEvent<{ pipActive?: boolean }>).detail;
+      stopLongVideoStreaming(detail?.pipActive === true);
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        stopLongVideoStreaming(Boolean(document.pictureInPictureElement));
+      } else {
+        resumeLongVideoSource();
+      }
+    };
+
+    window.addEventListener("yw-app-background", handleNativeBackground);
+    window.addEventListener("yw-app-resume", resumeLongVideoSource);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.removeEventListener("yw-app-background", handleNativeBackground);
+      window.removeEventListener("yw-app-resume", resumeLongVideoSource);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [
+    clearPendingPlaybackReady,
+    isLongVideoWatchRoute,
+    setPlaybackRetryKey,
+    systemPictureInPicture,
+  ]);
+
   useEffect(() => {
     if (!isAndroidApp || !isLongVideoWatchRoute) return;
 
@@ -1349,7 +1434,13 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     setMediaError(null);
     const isSameVideo = source?.id === activeVideoId;
     const previousTime = isSameVideo && Number.isFinite(video.currentTime) ? video.currentTime : 0;
-    const requestedStartTime = isSameVideo ? previousTime : activeVideoInitialTime ?? 0;
+    const backgroundResume = longVideoResumeTimeRef.current;
+    const requestedStartTime =
+      backgroundResume?.id === activeVideoId
+        ? backgroundResume.time
+        : isSameVideo
+          ? previousTime
+          : activeVideoInitialTime ?? 0;
     const shouldPlay = !isSameVideo || !video.paused;
     const restorePlayback = () => {
       try {
@@ -1366,6 +1457,9 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         console.error("[video-playback] unable to restore video time", cause);
         reportMediaError({ id: activeVideoId, url: activeVideoUrl }, attempt);
       }
+      if (backgroundResume?.id === activeVideoId) {
+        longVideoResumeTimeRef.current = null;
+      }
       if (shouldPlay) {
         requestPlayback({ id: activeVideoId, url: activeVideoUrl }, attempt, true);
       }
@@ -1374,6 +1468,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     video.pause();
     hlsRef.current?.destroy();
     hlsRef.current = null;
+    longVideoHlsStoppedRef.current = false;
     setCurrentTime(isSameVideo ? previousTime : 0);
     setDuration(0);
     setIsVerticalVideo(false);
@@ -1398,10 +1493,13 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
               Number.isFinite(activeVideoInitialTime) && activeVideoInitialTime! > 0
                 ? activeVideoInitialTime
                 : -1,
+              { longVideo: isLongVideoWatchRoute },
             ),
           );
           hlsRef.current = hls;
-          bindHlsNetworkAwareLevelCap(hls);
+          bindHlsNetworkAwareLevelCap(hls, {
+            longVideo: isLongVideoWatchRoute,
+          });
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
             setHlsLevels([...hls.levels]);
             setActiveHlsHeight(
@@ -1414,6 +1512,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
             setActiveHlsHeight(hls.levels[data.level]?.height ?? null);
           });
           hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (isLongVideoWatchRoute && longVideoBackgroundPausedRef.current) return;
             if (!data.fatal) return;
             if (typeof navigator !== "undefined" && !navigator.onLine) {
               hls.stopLoad();

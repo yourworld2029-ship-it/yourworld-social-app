@@ -108,6 +108,17 @@ test("HLS retries transient slow-network requests with a bounded timeout", () =>
   assert.equal(config.maxMaxBufferLength, 16);
 });
 
+test("Long Video playback uses a smaller forward buffer without changing shared players", () => {
+  const longVideoConfig = createVideoHlsConfig(-1, { longVideo: true });
+  const sharedVideoConfig = createVideoHlsConfig();
+  assert.equal(longVideoConfig.maxBufferLength, 6);
+  assert.equal(longVideoConfig.maxMaxBufferLength, 8);
+  assert.equal(longVideoConfig.maxBufferSize, 4 * 1024 * 1024);
+  assert.equal(sharedVideoConfig.maxBufferLength, 8);
+  assert.equal(sharedVideoConfig.maxMaxBufferLength, 16);
+  assert.equal(sharedVideoConfig.maxBufferSize, 6 * 1024 * 1024);
+});
+
 test("HLS starts conservatively on 4G until fragment bandwidth is verified", () => {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   Object.defineProperty(globalThis, "navigator", {

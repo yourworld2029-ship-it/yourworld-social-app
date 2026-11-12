@@ -89,7 +89,9 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final int AUDIO_BITRATE = 128_000;
     private static final int MIN_VIDEO_BITRATE = 150_000;
     private static final int MIN_REEL_VIDEO_BITRATE = 150_000;
-    private static final int MIN_LONG_VIDEO_TRACK_BITRATE = 16_000;
+    private static final int MIN_LONG_VIDEO_TRACK_BITRATE = 64_000;
+    private static final int MIN_LONG_VIDEO_720P_BITRATE = 1_200_000;
+    private static final int MIN_LONG_VIDEO_1080P_BITRATE = 1_800_000;
     private static final int MAX_LONG_VIDEO_BITRATE = 2_500_000;
     private static final int COMPACT_AUDIO_BITRATE = 128_000;
     private static final int REEL_AUDIO_BITRATE = 96_000;
@@ -448,12 +450,6 @@ public class VideoOptimizerPlugin extends Plugin {
         if (activeLongVideoFlow && cacheDir.getUsableSpace() < MIN_FREE_STORAGE_BYTES) {
             throw new IOException(LOW_STORAGE_MESSAGE);
         }
-        if (activeLongVideoFlow && inputSize > 0 &&
-                inputSize <= COMPRESSION_TRIGGER_BYTES) {
-            copyOriginalToCache(call, input, inputSize);
-            return;
-        }
-
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         int width;
         int height;
@@ -478,15 +474,20 @@ public class VideoOptimizerPlugin extends Plugin {
         }
         final int sourceWidth = width;
         final int sourceHeight = height;
-        int maxShortSide = activeMaxShortSide();
+        int sourceShortSide = Math.min(width, height);
+        int maxShortSide = activeLongVideoFlow
+                ? longVideoTargetShortSide(sourceShortSide, durationMs)
+                : activeMaxShortSide();
         int maxVideoBitrate = activeMaxVideoBitrate(Math.min(width, height));
-        long targetOutputBytes = targetOutputBytes(inputSize);
-        int audioBitrate = activeAudioBitrate(durationMs, targetOutputBytes);
+        long desiredOutputBytes = targetOutputBytes(inputSize);
+        int audioBitrate = activeAudioBitrate(durationMs, desiredOutputBytes);
         int minimumVideoBitrate = activeMinimumVideoBitrate(
                 durationMs,
-                targetOutputBytes,
-                audioBitrate
+                desiredOutputBytes,
+                audioBitrate,
+                Math.min(sourceShortSide, maxShortSide)
         );
+        long targetOutputBytes = desiredOutputBytes;
         if (profileMayReuseCompliantSource() && inputSize > 0 &&
                 inputSize <= maxEncodedOutputBytes() &&
                 Math.min(width, height) <= maxShortSide &&
@@ -500,9 +501,34 @@ public class VideoOptimizerPlugin extends Plugin {
                         minimumVideoBitrate + audioBitrate,
                         activeMetadataReserveBytes()
                 );
-        if (
-                minimumOutputBytes >= maxEncodedOutputBytes()
-        ) {
+        if (activeLongVideoFlow) {
+            if (minimumOutputBytes > maxEncodedOutputBytes() &&
+                    sourceShortSide >= 1_080 && maxShortSide > 720) {
+                maxShortSide = 720;
+                minimumVideoBitrate = activeMinimumVideoBitrate(
+                        durationMs,
+                        desiredOutputBytes,
+                        audioBitrate,
+                        Math.min(sourceShortSide, maxShortSide)
+                );
+                minimumOutputBytes = estimateMinimumLongVideoOutputBytes(
+                        durationMs,
+                        minimumVideoBitrate + audioBitrate,
+                        activeMetadataReserveBytes()
+                );
+            }
+            if (minimumOutputBytes > maxEncodedOutputBytes()) {
+                throw new IOException(
+                        "This video is too long to fit within 300 MB while preserving HD quality."
+                );
+            }
+            targetOutputBytes = Math.max(desiredOutputBytes, minimumOutputBytes);
+            if (targetOutputBytes >= inputSize && inputSize <= maxEncodedOutputBytes()) {
+                copyOriginalToCache(call, input, inputSize);
+                return;
+            }
+        }
+        if (minimumOutputBytes > maxEncodedOutputBytes()) {
             throw new IOException(
                     "This video is too long to fit the optimized upload size. Trim it and try again."
             );
@@ -971,6 +997,9 @@ public class VideoOptimizerPlugin extends Plugin {
     private long targetOutputBytes(long inputSize) {
         long maxTargetBytes = activeOutputTargetBytes();
         if (inputSize <= 0L) return maxTargetBytes;
+        if (activeLongVideoFlow) {
+            return Math.min(maxTargetBytes, Math.max(1_000_000L, inputSize / 5L));
+        }
         if ("reel".equals(activeProfile)) {
             return Math.min(
                     maxTargetBytes,
@@ -1011,7 +1040,8 @@ public class VideoOptimizerPlugin extends Plugin {
     private int activeMinimumVideoBitrate(
             long durationMs,
             long targetOutputBytes,
-            int audioBitrate
+            int audioBitrate,
+            int outputShortSide
     ) {
         if (!activeLongVideoFlow) {
             return "reel".equals(activeProfile)
@@ -1021,8 +1051,19 @@ public class VideoOptimizerPlugin extends Plugin {
         return longVideoMinimumVideoBitrate(
                 durationMs,
                 targetOutputBytes,
-                audioBitrate
+                audioBitrate,
+                outputShortSide
         );
+    }
+
+    private int longVideoTargetShortSide(int sourceShortSide, long durationMs) {
+        if (sourceShortSide < 1_080) return MAX_SHORT_SIDE;
+        long minimumAt1080 = estimateMinimumLongVideoOutputBytes(
+                durationMs,
+                MIN_LONG_VIDEO_1080P_BITRATE + MIN_LONG_VIDEO_TRACK_BITRATE,
+                MP4_FRONT_METADATA_RESERVE_BYTES
+        );
+        return minimumAt1080 > MAX_LARGE_OUTPUT_BYTES ? 720 : MAX_SHORT_SIDE;
     }
 
     private int activeMaxVideoBitrate(int shortSide) {
@@ -1108,32 +1149,30 @@ public class VideoOptimizerPlugin extends Plugin {
                 targetOutputBytes,
                 MP4_FRONT_METADATA_RESERVE_BYTES
         );
-        if (totalBitrateBudget >= 350_000L) return AUDIO_BITRATE;
-        if (totalBitrateBudget >= 220_000L) return 64_000;
-        if (totalBitrateBudget >= 140_000L) return 48_000;
-        if (totalBitrateBudget >= 80_000L) return 32_000;
-        return MIN_LONG_VIDEO_TRACK_BITRATE;
+        return totalBitrateBudget >= MIN_LONG_VIDEO_1080P_BITRATE + 96_000L
+                ? 96_000
+                : MIN_LONG_VIDEO_TRACK_BITRATE;
     }
 
     static int longVideoMinimumVideoBitrate(long durationMs, long targetOutputBytes) {
         int audioBitrate = longVideoAudioBitrate(durationMs, targetOutputBytes);
-        return longVideoMinimumVideoBitrate(durationMs, targetOutputBytes, audioBitrate);
+        return longVideoMinimumVideoBitrate(
+                durationMs,
+                targetOutputBytes,
+                audioBitrate,
+                720
+        );
     }
 
     private static int longVideoMinimumVideoBitrate(
             long durationMs,
             long targetOutputBytes,
-            int audioBitrate
+            int audioBitrate,
+            int outputShortSide
     ) {
-        long totalBitrateBudget = outputBitrateBudget(
-                durationMs,
-                targetOutputBytes,
-                MP4_FRONT_METADATA_RESERVE_BYTES
-        );
-        return (int) Math.max(
-                MIN_LONG_VIDEO_TRACK_BITRATE,
-                Math.min((long) MIN_VIDEO_BITRATE, totalBitrateBudget - audioBitrate)
-        );
+        return outputShortSide >= 1_080
+                ? MIN_LONG_VIDEO_1080P_BITRATE
+                : MIN_LONG_VIDEO_720P_BITRATE;
     }
 
     static long estimateMinimumLongVideoOutputBytes(
