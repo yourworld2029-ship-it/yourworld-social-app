@@ -18,6 +18,7 @@ import {
   HLS_FATAL_NETWORK_RETRY_DELAYS_MS,
   HLS_STALL_RECOVERY_MS,
   isHlsRequestTimeout,
+  lowerHlsToLowestAvailableLevel,
 } from "@/lib/video-hls-config";
 import type { LongVideo } from "@/lib/video-data";
 import {
@@ -263,6 +264,7 @@ export function FeedVideoAutoplayProvider({
       };
       retryNetworkPlayback = () => {
         if (!isCurrent() || retryTimer !== null) return;
+        if (activeHls) lowerHlsToLowestAvailableLevel(activeHls);
         const delay = getHlsFatalNetworkRetryDelayMs(retryCount) ??
           HLS_FATAL_NETWORK_RETRY_DELAYS_MS.at(-1)!;
         if (retryCount < HLS_FATAL_NETWORK_RETRY_DELAYS_MS.length) retryCount += 1;
@@ -293,6 +295,7 @@ export function FeedVideoAutoplayProvider({
       };
       const onWaiting = () => {
         if (!isCurrent() || player.paused || player.ended || stallTimer !== null) return;
+        if (activeHls) lowerHlsToLowestAvailableLevel(activeHls);
         const stalledAt = player.currentTime;
         stallTimer = window.setTimeout(() => {
           stallTimer = null;

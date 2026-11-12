@@ -10,6 +10,7 @@ import {
   HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS,
   HLS_REQUEST_TIMEOUT_MS,
   isHlsRequestTimeout,
+  lowerHlsToLowestAvailableLevel,
   selectHlsLevelIndex,
 } from "./video-hls-config";
 
@@ -45,6 +46,25 @@ test("measured fragment speed overrides optimistic 4G estimates for rendition ca
       delete (globalThis as { navigator?: Navigator }).navigator;
     }
   }
+});
+
+test("a stalled automatic player can request the lowest published rendition", () => {
+  const hls = {
+    levels: [
+      { height: 1080 },
+      { height: 720 },
+      { height: 480 },
+      { height: 360 },
+    ],
+    autoLevelEnabled: true,
+    autoLevelCapping: -1,
+    currentLevel: 0,
+    nextAutoLevel: -1,
+  } as unknown as Hls;
+
+  assert.equal(lowerHlsToLowestAvailableLevel(hls), true);
+  assert.equal(hls.autoLevelCapping, 3);
+  assert.equal(hls.nextAutoLevel, 3);
 });
 
 test("HLS retries transient slow-network requests with a bounded timeout", () => {

@@ -152,6 +152,20 @@ export function selectHlsLevelIndex(
   }).index;
 }
 
+export function lowerHlsToLowestAvailableLevel(hls: Hls) {
+  const lowestIndex = selectHlsLevelIndex(hls.levels, HLS_UNVERIFIED_HEIGHT_CAP);
+  if (lowestIndex < 0) return false;
+  hls.autoLevelCapping = lowestIndex;
+  const currentResolution = hls.currentLevel < 0
+    ? Number.POSITIVE_INFINITY
+    : hlsLevelResolution(hls.levels[hls.currentLevel] ?? {});
+  const lowestResolution = hlsLevelResolution(hls.levels[lowestIndex] ?? {});
+  if (hls.autoLevelEnabled && currentResolution > lowestResolution) {
+    hls.nextAutoLevel = lowestIndex;
+  }
+  return true;
+}
+
 function getInitialBandwidthEstimate() {
   const downlink = getNetworkConnection()?.downlink;
   if (typeof downlink === "number" && Number.isFinite(downlink) && downlink > 0) {
@@ -221,14 +235,19 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
     hls.config.maxBufferLength = 8;
     hls.config.maxMaxBufferLength = cap <= 480 ? 16 : 12;
     hls.config.maxBufferSize = (cap <= 480 ? 6 : 8) * 1024 * 1024;
+    const currentResolution = hls.currentLevel < 0
+      ? Number.POSITIVE_INFINITY
+      : hlsLevelResolution(hls.levels[hls.currentLevel] ?? {});
+    const cappedResolution = capIndex >= 0
+      ? hlsLevelResolution(hls.levels[capIndex] ?? {})
+      : 0;
 
     // Set only the next automatic fragment. Existing buffered media and the
     // currentTime remain intact while HLS.js moves down to a smaller rendition.
     if (
-      cap <= 360 &&
       capIndex >= 0 &&
       hls.autoLevelEnabled &&
-      hls.currentLevel > capIndex
+      currentResolution > cappedResolution
     ) {
       hls.nextAutoLevel = capIndex;
     }
@@ -246,17 +265,23 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
     }
     update();
   };
+  const resetEstimateForNetworkChange = () => {
+    measuredBandwidthBps = null;
+    healthyFragments = 0;
+    bandwidthVerified = false;
+    update();
+  };
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    connection?.removeEventListener("change", update);
+    connection?.removeEventListener("change", resetEstimateForNetworkChange);
     hls.off(Hls.Events.FRAG_LOADED, updateFromBandwidthEstimate);
     hls.off(Hls.Events.MANIFEST_PARSED, update);
     hls.off(Hls.Events.LEVELS_UPDATED, update);
     hls.off(Hls.Events.DESTROYING, dispose);
   };
 
-  connection?.addEventListener("change", update);
+  connection?.addEventListener("change", resetEstimateForNetworkChange);
   hls.on(Hls.Events.FRAG_LOADED, updateFromBandwidthEstimate);
   hls.on(Hls.Events.MANIFEST_PARSED, update);
   hls.on(Hls.Events.LEVELS_UPDATED, update);
