@@ -644,8 +644,8 @@ export const MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES = 300_000_000;
 export const LONG_VIDEO_MIN_OUTPUT_BITRATE = 1_200_000;
 export const LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE = 1_800_000;
 export const LONG_VIDEO_MAX_OUTPUT_BITRATE = 2_500_000;
-const LONG_VIDEO_BYTES_PER_MB = 1_000_000;
 const LONG_VIDEO_METADATA_RESERVE_BYTES = 8_000_000;
+const LONG_VIDEO_ENCODER_OVERHEAD_FACTOR = 1.15;
 const LONG_VIDEO_MP4_RECORDER_MIME_CANDIDATES = [
   'video/mp4;codecs="avc1.640028"',
   'video/mp4;codecs="avc1.4D401F"',
@@ -717,7 +717,10 @@ export function getLongVideoCompressionPlan(
       : LONG_VIDEO_MIN_OUTPUT_BITRATE;
   const minimumOutputBytesForQuality = (quality: VideoQualityTier) =>
     Math.ceil(
-      ((minBitrateForQuality(quality) + LONG_VIDEO_AUDIO_BITRATE) * durationSeconds) / 8,
+      ((minBitrateForQuality(quality) + LONG_VIDEO_AUDIO_BITRATE) *
+        durationSeconds *
+        LONG_VIDEO_ENCODER_OVERHEAD_FACTOR) /
+        8,
     ) + LONG_VIDEO_METADATA_RESERVE_BYTES;
 
   let minimumVideoBitrate = minBitrateForQuality(qualityTier);
@@ -754,7 +757,14 @@ export function getLongVideoCompressionPlan(
   // MediaRecorder accepts bitrate targets, not CRF. The minimum video bitrate
   // is a hard floor; if the size goal cannot support it, the output target was
   // raised or this plan will preserve a source that already fits the ceiling.
-  const targetTotalBitrate = (targetOutputBytes * 8) / durationSeconds;
+  const targetMediaBytes = Math.max(
+    1,
+    targetOutputBytes - LONG_VIDEO_METADATA_RESERVE_BYTES,
+  );
+  const targetTotalBitrate =
+    (targetMediaBytes * 8) /
+    durationSeconds /
+    LONG_VIDEO_ENCODER_OVERHEAD_FACTOR;
   const videoBitrate = Math.max(
     minimumVideoBitrate,
     Math.min(
@@ -887,13 +897,14 @@ export async function compressLongVideoByTier(
     const encoded = await encodeVideo(
       sourceUrl,
       metadata,
-      qualityTier,
+      plan.qualityTier,
       mimeType,
       1,
       outputSize,
       options.onProgress,
       plan.videoBitrate,
       options.signal,
+      LONG_VIDEO_AUDIO_BITRATE,
     );
     if (options.signal?.aborted) {
       throw new DOMException("Video compression was cancelled.", "AbortError");

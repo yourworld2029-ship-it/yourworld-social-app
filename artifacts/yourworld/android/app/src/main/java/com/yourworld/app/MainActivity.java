@@ -176,6 +176,16 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         appForeground = false;
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView != null) {
+            webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('yw-app-background', "
+                            + "{ detail: { pipActive: "
+                            + isInPictureInPictureMode()
+                            + " } }));",
+                    null
+            );
+        }
         super.onPause();
     }
 

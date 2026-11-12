@@ -7,6 +7,7 @@ import {
   getVideoUploadBudgetBitrate,
   hasFastStartMp4Layout,
   LONG_VIDEO_AUDIO_BITRATE,
+  LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE,
   LONG_VIDEO_MAX_OUTPUT_BITRATE,
   LONG_VIDEO_MIN_OUTPUT_BITRATE,
   MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES,
@@ -139,33 +140,31 @@ test("direct-upload fallback bypasses browser-side video re-encoding", async () 
   assert.equal(await optimizeVideoBlob(original), original);
 });
 
-test("long-video compression stays within a 200–300 MB output budget", () => {
+test("long-video compression targets roughly 80% reduction with HD floors", () => {
   assert.deepEqual(getLongVideoCompressionPlan(500_000_000, 300), {
     tier: "balanced",
-    targetOutputBytes: 250_000_000,
-    videoBitrate: Math.min(
-      LONG_VIDEO_MAX_OUTPUT_BITRATE,
-      Math.floor((250_000_000 * 8) / 300 - LONG_VIDEO_AUDIO_BITRATE),
+    qualityTier: "1080p",
+    targetOutputBytes: 100_000_000,
+    videoBitrate: Math.floor(
+      ((100_000_000 - 8_000_000) * 8) / 300 / 1.15 - LONG_VIDEO_AUDIO_BITRATE,
     ),
+    minimumVideoBitrate: LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE,
+    reuseSource: false,
   });
-  assert.equal(getLongVideoCompressionPlan(1_000_000_000, 300).targetOutputBytes, 300_000_000);
+  assert.equal(getLongVideoCompressionPlan(1_000_000_000, 300).targetOutputBytes, 200_000_000);
   assert.equal(MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES, 300_000_000);
   assert.equal(
     getLongVideoCompressionPlan(1_000_000_000, 600).videoBitrate,
-    LONG_VIDEO_MAX_OUTPUT_BITRATE,
-  );
-  assert.equal(
-    getLongVideoCompressionPlan(1_000_000_000, 1200).videoBitrate,
-    Math.floor((300_000_000 * 8) / 1200 - LONG_VIDEO_AUDIO_BITRATE),
+    Math.floor(((200_000_000 - 8_000_000) * 8) / 600 / 1.15 - LONG_VIDEO_AUDIO_BITRATE),
   );
   assert.deepEqual(
     getLongVideoCompressionPlan(499_999_999, 300).targetOutputBytes,
-    250_000_000,
+    100_000_000,
   );
   assert.equal(getLongVideoCompressionPlan(100_000_000, 300).tier, "light");
   assert.equal(getLongVideoCompressionPlan(99_999_999, 300).tier, "light");
   assert.equal(MAX_LONG_VIDEO_INPUT_BYTES, 2_000_000_000);
-   assert.equal(MAX_LONG_VIDEO_STORAGE_BYTES, 2_000_000_000);
+  assert.equal(MAX_LONG_VIDEO_STORAGE_BYTES, 300_000_000);
   assert.equal(MAX_LONG_VIDEO_REQUIRED_COMPRESSION_BYTES, 250_000_000);
 });
 
@@ -176,31 +175,39 @@ test("long-video planning rejects files over the strict 2 GB input limit", () =>
   );
 });
 
-test("long-video bitrate stays at or below 2.5 Mbps with AAC audio reserved", () => {
+test("long-video bitrate preserves 720p and 1080p quality floors", () => {
   const plan = getLongVideoCompressionPlan(500_000_000, 850);
-  assert.ok(plan.videoBitrate >= LONG_VIDEO_MIN_OUTPUT_BITRATE);
+  assert.ok(plan.videoBitrate >= LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE);
   assert.ok(plan.videoBitrate <= LONG_VIDEO_MAX_OUTPUT_BITRATE);
   assert.ok(plan.targetOutputBytes <= MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES);
+  assert.equal(LONG_VIDEO_AUDIO_BITRATE, 64_000);
+  const plan720p = getLongVideoCompressionPlan(1_000_000_000, 1_300, 1280, 720);
+  assert.equal(plan720p.qualityTier, "720p");
+  assert.ok(plan720p.videoBitrate >= LONG_VIDEO_MIN_OUTPUT_BITRATE);
+  const constrainedLongPlan = getLongVideoCompressionPlan(1_000_000_000, 1_300, 1920, 1080);
+  assert.equal(constrainedLongPlan.qualityTier, "720p");
+  assert.ok(constrainedLongPlan.targetOutputBytes <= MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES);
   assert.throws(
     () => getLongVideoCompressionPlan(500_000_000, 20_000),
-    /too long to encode within the 300 MB compression target/,
+    /too long to fit within 300 MB while preserving HD quality/,
   );
 });
 
-test("videos over 250 MB require compression regardless of local size and duration", () => {
+test("every valid Long Video is sent through compression regardless of source size", () => {
   assert.equal(shouldAttemptLongVideoLocalCompression(100_000_000, 180), true);
   assert.equal(shouldAttemptLongVideoLocalCompression(560_000_000, 900), true);
-  assert.equal(shouldAttemptLongVideoLocalCompression(100_000_000, 301), false);
+  assert.equal(shouldAttemptLongVideoLocalCompression(100_000_000, 301), true);
   assert.equal(shouldAttemptLongVideoLocalCompression(100_000_000, 301, true), true);
   assert.equal(shouldAttemptLongVideoLocalCompression(250_000_001, 900), true);
   assert.equal(shouldAttemptLongVideoLocalCompression(0, 120), false);
 });
 
-test("large Long Videos remain uploadable when browser encoding is unavailable", async () => {
+test("Long Video compression never uploads raw files when browser encoding is unavailable", async () => {
   const original = { size: 560_000_000, type: "video/mp4" } as Blob;
-  const result = await compressLongVideoByTier(original);
-  assert.equal(result.blob, original);
-  assert.equal(result.compressed, false);
+  await assert.rejects(
+    compressLongVideoByTier(original),
+    /cannot optimize the selected long video/,
+  );
 });
 
 test("long-video recorder selection accepts MP4 only", () => {
@@ -238,11 +245,10 @@ test("fast-start MP4 validation requires moov before mdat", async () => {
   assert.equal(await hasFastStartMp4Layout(lateMoov), false);
 });
 
-test("long-video compression silently keeps the original when MP4 encoding is unavailable", async () => {
+test("long-video compression does not silently keep the original when MP4 encoding is unavailable", async () => {
   const original = new Blob(["original"], { type: "video/mp4" });
-  const compressed = await compressLongVideoByTier(original);
-
-  assert.equal(compressed.blob, original);
-  assert.equal(compressed.compressed, false);
-  assert.equal(await optimizeVideoBlob(original), original);
+  await assert.rejects(
+    compressLongVideoByTier(original),
+    /cannot optimize the selected long video/,
+  );
 });

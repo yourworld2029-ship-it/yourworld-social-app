@@ -704,6 +704,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
 
   const handleNativeMediaError = useCallback(
     (event: ReactSyntheticEvent<HTMLVideoElement>) => {
+      if (longVideoBackgroundPausedRef.current) return;
       const source = activeSourceRef.current;
       if (!source) return;
       const currentSource = event.currentTarget.currentSrc;
@@ -740,6 +741,11 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
         }
 
         if (!video.paused && !video.ended) return;
+        if (longVideoBackgroundPausedRef.current) return;
+        if (longVideoHlsStoppedRef.current) {
+          hlsRef.current?.startLoad(Math.max(0, video.currentTime));
+          longVideoHlsStoppedRef.current = false;
+        }
 
       const handleRejectedPlay = (error: unknown, mayRetryMuted: boolean) => {
         if (
@@ -1589,6 +1595,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     activeVideoUrl,
     attemptStorageFallback,
     clearPendingPlaybackReady,
+    isLongVideoWatchRoute,
     playbackRetryKey,
     reportMediaError,
     requestPlayback,
@@ -2163,6 +2170,15 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const handleVideoPlay = useCallback(() => {
+    if (longVideoBackgroundPausedRef.current) {
+      videoRef.current?.pause();
+      return;
+    }
+    if (longVideoHlsStoppedRef.current) {
+      hlsRef.current?.startLoad(Math.max(0, videoRef.current?.currentTime ?? 0));
+      longVideoHlsStoppedRef.current = false;
+    }
+    longVideoResumeTimeRef.current = null;
     setIsPlaying(true);
     setIsBuffering(false);
     setControlsVisible(true);

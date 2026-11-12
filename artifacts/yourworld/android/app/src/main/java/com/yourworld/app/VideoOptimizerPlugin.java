@@ -85,8 +85,6 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final long MOMENT_MAX_OUTPUT_BYTES = 20_000_000L;
     private static final long CHAT_MAX_OUTPUT_BYTES = 20_000_000L;
     private static final long MAX_INPUT_BYTES = 2_000_000_000L;
-    private static final long COMPRESSION_TRIGGER_BYTES = 250_000_000L;
-    private static final int AUDIO_BITRATE = 128_000;
     private static final int MIN_VIDEO_BITRATE = 150_000;
     private static final int MIN_REEL_VIDEO_BITRATE = 150_000;
     private static final int MIN_LONG_VIDEO_TRACK_BITRATE = 64_000;
