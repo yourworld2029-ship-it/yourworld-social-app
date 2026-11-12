@@ -88,7 +88,7 @@
 - [Chat message visibility and reactions](chat-message-visibility-reactions.md) — keep per-user message hides separate from shared, participant-owned reactions; do not hard-delete a message for “delete for me.”
 - [Debug APK build timeout](debug-apk-build-timeout.md) — run long clean Android Debug builds in the background and verify completion before staging any APK.
 - [Coach diploma evidence format](coach-diploma-evidence.md) — combine Coach front/back images into one private multipage PDF so the existing single-file review path stays intact.
-- [Android text-selection toolbar](android-text-selection-toolbar.md) — WebView Cut/Copy popup contrast follows the native post-splash Activity theme, not textarea CSS.
+- [Android text selection and link previews](android-text-selection-toolbar.md) — CSS cannot suppress WebView's native long-press link popup; consume non-editor long clicks natively.
 - [Android WebView select menus](android-webview-select-options.md) — use the app-styled selector for dark-theme dropdowns; native option popups can render unreadable text.
 - [jsPDF Indian rupee glyph](jspdf-rupee-glyph.md) — embed a Unicode font for ₹; Helvetica/WinAnsi maps it to ¹.
 - [Reel canvas resolution](reel-canvas-resolution.md) — size protected Reel canvases in device pixels, with a strict memory cap, to avoid blurry Android playback.

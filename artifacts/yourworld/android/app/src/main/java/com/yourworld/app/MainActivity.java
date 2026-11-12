@@ -101,6 +101,13 @@ public class MainActivity extends BridgeActivity {
             applyWebViewInsets(webView);
             webView.getSettings().setCacheMode(WebSettings.LOAD_DEFAULT);
             webView.getSettings().setDomStorageEnabled(true);
+            // Android WebView shows a native link/text action popup on long
+            // press even when the web page disables CSS text selection.
+            // Keep the native editing menu available only for actual editors.
+            webView.setOnLongClickListener(view -> {
+                WebView.HitTestResult hit = webView.getHitTestResult();
+                return hit == null || hit.getType() != WebView.HitTestResult.EDIT_TEXT_TYPE;
+            });
         }
     }
 

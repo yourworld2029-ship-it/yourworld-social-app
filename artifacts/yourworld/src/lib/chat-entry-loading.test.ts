@@ -70,6 +70,14 @@ test("the actual Android Back script does not mutate router history or exit from
   }), "exit", "Home behavior outside chat remains unchanged");
 });
 
+test("Android WebView consumes native long-press popups outside editable fields", () => {
+  const activity = readFileSync(new URL("../../android/app/src/main/java/com/yourworld/app/MainActivity.java", import.meta.url), "utf8");
+  assert.match(
+    activity,
+    /webView\.setOnLongClickListener\(view -> \{\s*WebView\.HitTestResult hit = webView\.getHitTestResult\(\);\s*return hit == null \|\| hit\.getType\(\) != WebView\.HitTestResult\.EDIT_TEXT_TYPE;\s*\}\);/,
+  );
+});
+
 const readableSnapshot = {
   phase: "plain" as const,
   cacheOwnerId: me,
