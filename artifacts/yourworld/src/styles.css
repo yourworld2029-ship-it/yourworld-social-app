@@ -27,6 +27,21 @@ body,
   transform: translateZ(0);
 }
 
+/* Prevent Android WebView's delayed text-selection/Copy popup on app surfaces. */
+#root,
+#root * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Keep normal editing and intentional text selection inside editable controls. */
+#root :is(input, textarea, [contenteditable]:not([contenteditable="false"])) {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
 .yw-video-detail-scroll {
   padding-bottom: calc(4.5rem + max(env(safe-area-inset-bottom, 0px), 24px)) !important;
   scroll-padding-bottom: calc(4.5rem + max(env(safe-area-inset-bottom, 0px), 24px));
