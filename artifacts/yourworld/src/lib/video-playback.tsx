@@ -68,7 +68,16 @@ import {
 } from "lucide-react";
 import Hls from "hls.js";
 import { useAuth } from "@/lib/auth-store";
-import { setActivePreferenceUserId } from "@/lib/user-preferences";
+import {
+  getActiveDataSaverPreference,
+  getUserPreferences,
+  setActivePreferenceUserId,
+  USER_PREFERENCES_CHANGE_EVENT,
+} from "@/lib/user-preferences";
+import {
+  getAutoPlayNextDefault,
+  getLongVideoEndAction,
+} from "@/lib/long-video-end-behavior";
 import {
   bindHlsNetworkAwareLevelCap,
   createVideoHlsConfig,
@@ -77,7 +86,6 @@ import {
   isHlsRequestTimeout,
   selectHlsLevelAtOrBelow,
 } from "@/lib/video-hls-config";
-import { USER_PREFERENCES_CHANGE_EVENT } from "@/lib/user-preferences";
 import { toast } from "sonner";
 
 const QUALITY_OPTIONS = [
@@ -244,13 +252,26 @@ export type LongVideoPlayerMenuActions = {
   onDelete?: () => void;
 };
 
+type RecommendedLongVideo = {
+  id: string;
+  title: string;
+  onSelect: () => void;
+};
+
+type UpNextCountdown = RecommendedLongVideo & {
+  secondsRemaining: number;
+};
+
 type VideoPlaybackContextValue = {
   activeVideo: PersistentVideo | null;
   isDetailPlayer: boolean;
   isVerticalVideo: boolean;
   isPlaying: boolean;
+  autoPlayNext: boolean;
   videoRef: React.RefObject<HTMLVideoElement | null>;
   activateVideo: (video: PersistentVideo) => void;
+  setAutoPlayNext: (enabled: boolean) => void;
+  setRecommendedNextVideo: (video: RecommendedLongVideo | null) => void;
   setLongVideoPlayerMenuActions: (
     actions: LongVideoPlayerMenuActions | null,
   ) => void;
@@ -418,6 +439,23 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setActivePreferenceUserId(user?.id);
   }, [user?.id]);
+  useEffect(() => {
+    dataSaverPreferenceRef.current = null;
+    const syncAutoPlayDefault = () => {
+      const dataSaverEnabled = getActiveDataSaverPreference();
+      if (dataSaverPreferenceRef.current === dataSaverEnabled) return;
+      dataSaverPreferenceRef.current = dataSaverEnabled;
+      setAutoPlayNextState(getAutoPlayNextDefault(dataSaverEnabled));
+    };
+    window.addEventListener(USER_PREFERENCES_CHANGE_EVENT, syncAutoPlayDefault);
+    syncAutoPlayDefault();
+    return () => {
+      window.removeEventListener(
+        USER_PREFERENCES_CHANGE_EVENT,
+        syncAutoPlayDefault,
+      );
+    };
+  }, [user?.id]);
   const progressStoreRef = useRef<VideoPlaybackProgressStore | null>(null);
   if (!progressStoreRef.current) {
     progressStoreRef.current = createVideoPlaybackProgressStore();
@@ -469,11 +507,19 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     useState<LongVideoPlayerMenuActions | null>(null);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [loopVideo, setLoopVideo] = useState(false);
+  const [autoPlayNext, setAutoPlayNextState] = useState(() =>
+    getAutoPlayNextDefault(getUserPreferences(user?.id).dataSaver),
+  );
+  const [upNextCountdown, setUpNextCountdown] =
+    useState<UpNextCountdown | null>(null);
+  const [replayAvailable, setReplayAvailable] = useState(false);
   const [quality, setQuality] = useState<QualityId>("auto");
   const [pendingQualitySwitch, setPendingQualitySwitch] =
     useState<QualityId | null>(null);
   const [hlsLevels, setHlsLevels] = useState<Hls["levels"]>([]);
   const [activeHlsHeight, setActiveHlsHeight] = useState<number | null>(null);
+  const recommendedNextVideoRef = useRef<RecommendedLongVideo | null>(null);
+  const dataSaverPreferenceRef = useRef<boolean | null>(null);
 
   const setNativeFullscreenImmersive = useCallback(
     async (enabled: boolean) => {
@@ -1074,6 +1120,49 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   const setEndedHandler = useCallback((handler: (() => void) | null) => {
     endedHandlerRef.current = handler;
   }, []);
+
+  const setAutoPlayNext = useCallback((enabled: boolean) => {
+    setAutoPlayNextState(enabled);
+  }, []);
+
+  const setRecommendedNextVideo = useCallback(
+    (video: RecommendedLongVideo | null) => {
+      recommendedNextVideoRef.current = video;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (autoPlayNext || !upNextCountdown) return;
+    setUpNextCountdown(null);
+    setReplayAvailable(true);
+  }, [autoPlayNext, upNextCountdown]);
+
+  useEffect(() => {
+    if (!upNextCountdown) return;
+    if (upNextCountdown.secondsRemaining <= 0) {
+      const playNext = upNextCountdown.onSelect;
+      setUpNextCountdown(null);
+      setReplayAvailable(false);
+      playNext();
+      return;
+    }
+
+    const countdownVideoId = upNextCountdown.id;
+    const timer = window.setTimeout(() => {
+      setUpNextCountdown((current) =>
+        current?.id === countdownVideoId
+          ? { ...current, secondsRemaining: current.secondsRemaining - 1 }
+          : current,
+      );
+    }, 1_000);
+    return () => window.clearTimeout(timer);
+  }, [upNextCountdown]);
+
+  useEffect(() => {
+    setUpNextCountdown(null);
+    setReplayAvailable(false);
+  }, [activeVideo?.id, detailVideoId, isLongVideoWatchRoute]);
 
   const setLongVideoPlayerMenuActions = useCallback(
     (actions: LongVideoPlayerMenuActions | null) => {
@@ -1978,6 +2067,8 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     setIsPlaying(true);
     setIsBuffering(false);
     setControlsVisible(true);
+    setUpNextCountdown(null);
+    setReplayAvailable(false);
   }, []);
 
   const handleVideoPause = useCallback(() => {
@@ -1987,7 +2078,60 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const handleVideoEnded = useCallback(() => {
+    if (!isLongVideoWatchRoute) {
+      endedHandlerRef.current?.();
+      return;
+    }
+
+    setIsPlaying(false);
+    setIsBuffering(false);
+    setControlsVisible(true);
+    const nextVideo = recommendedNextVideoRef.current;
+    const action = getLongVideoEndAction({
+      loopVideo,
+      autoPlayNext,
+      hasRecommendedVideo: Boolean(nextVideo),
+    });
+
+    if (action === "loop") {
+      setUpNextCountdown(null);
+      setReplayAvailable(false);
+      const player = videoRef.current;
+      if (player) {
+        player.currentTime = 0;
+        void player.play().catch(() => setReplayAvailable(true));
+      }
+    } else if (action === "countdown" && nextVideo) {
+      setReplayAvailable(false);
+      setUpNextCountdown({ ...nextVideo, secondsRemaining: 5 });
+    } else {
+      setUpNextCountdown(null);
+      setReplayAvailable(true);
+    }
+
     endedHandlerRef.current?.();
+  }, [autoPlayNext, isLongVideoWatchRoute, loopVideo]);
+
+  const handlePlayNextNow = useCallback(() => {
+    if (!upNextCountdown) return;
+    const playNext = upNextCountdown.onSelect;
+    setUpNextCountdown(null);
+    setReplayAvailable(false);
+    playNext();
+  }, [upNextCountdown]);
+
+  const handleCancelUpNext = useCallback(() => {
+    setUpNextCountdown(null);
+    setReplayAvailable(true);
+  }, []);
+
+  const handleReplay = useCallback(() => {
+    const player = videoRef.current;
+    if (!player) return;
+    setUpNextCountdown(null);
+    setReplayAvailable(false);
+    player.currentTime = 0;
+    void player.play().catch(() => setReplayAvailable(true));
   }, []);
 
   useEffect(() => {
@@ -2659,8 +2803,11 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       isDetailPlayer,
       isVerticalVideo,
       isPlaying,
+      autoPlayNext,
       videoRef,
       activateVideo,
+      setAutoPlayNext,
+      setRecommendedNextVideo,
       setLongVideoPlayerMenuActions,
       setTimeUpdateHandler,
       setEndedHandler,
@@ -2669,10 +2816,13 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     [
       activeVideo,
       activateVideo,
+      autoPlayNext,
       closeVideo,
       isDetailPlayer,
       isVerticalVideo,
       isPlaying,
+      setAutoPlayNext,
+      setRecommendedNextVideo,
       setLongVideoPlayerMenuActions,
       setEndedHandler,
       setTimeUpdateHandler,
@@ -3013,7 +3163,11 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
               </div>
             ) : null}
 
-            {showDetailChrome && controlsVisible && !screenLocked ? (
+            {showDetailChrome &&
+            controlsVisible &&
+            !screenLocked &&
+            !replayAvailable &&
+            !upNextCountdown ? (
               <button
                 type="button"
                 onClick={(event) => {
@@ -3030,6 +3184,74 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                 ) : (
                   <Play className="ml-0.5 h-6 w-6 fill-current" />
                 )}
+              </button>
+            ) : null}
+
+            {showDetailChrome && !pictureInPicture && upNextCountdown ? (
+              <div
+                role="dialog"
+                aria-label="Up Next"
+                aria-live="polite"
+                className="absolute inset-0 z-[85] grid place-items-center bg-black/70 p-4"
+              >
+                <div className="w-full max-w-sm rounded-2xl border border-white/15 bg-zinc-950/95 p-4 text-white shadow-2xl">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-sm font-bold">Up Next</p>
+                    <span
+                      data-testid="video-up-next-countdown"
+                      className="grid h-8 min-w-8 place-items-center rounded-full bg-white/10 px-2 text-sm font-bold tabular-nums"
+                    >
+                      {upNextCountdown.secondsRemaining}
+                    </span>
+                  </div>
+                  <p className="mt-2 line-clamp-2 text-sm text-white/75">
+                    {upNextCountdown.title}
+                  </p>
+                  <div className="mt-4 flex gap-2">
+                    <button
+                      type="button"
+                      data-testid="button-up-next-play-now"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handlePlayNextNow();
+                      }}
+                      className="min-h-10 flex-1 rounded-full bg-pink-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-pink-500"
+                    >
+                      Play Now
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="button-up-next-cancel"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleCancelUpNext();
+                      }}
+                      className="min-h-10 flex-1 rounded-full border border-white/20 px-4 py-2 text-xs font-semibold text-white transition hover:bg-white/10"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {showDetailChrome &&
+            !pictureInPicture &&
+            replayAvailable &&
+            !upNextCountdown ? (
+              <button
+                type="button"
+                data-testid="button-video-replay"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  handleReplay();
+                }}
+                onPointerDown={(event) => event.stopPropagation()}
+                className="absolute left-1/2 top-1/2 z-[75] inline-flex min-h-12 -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-full border border-white/25 bg-black/70 px-5 py-3 text-sm font-semibold text-white shadow-xl backdrop-blur-sm transition hover:bg-black/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
+                aria-label="Replay video"
+              >
+                <Repeat className="h-5 w-5" />
+                Replay
               </button>
             ) : null}
 

@@ -106,6 +106,9 @@ function VideoRouteComponent() {
     closeVideo,
     isPlaying,
     videoRef,
+    autoPlayNext,
+    setAutoPlayNext,
+    setRecommendedNextVideo,
     setLongVideoPlayerMenuActions,
     setTimeUpdateHandler,
   } = useVideoPlayback();
@@ -217,6 +220,10 @@ function VideoRouteComponent() {
   const visibleData =
     currentData ?? lastRouteData ?? cachedRouteData ?? lastPlayableData;
   const video = visibleData?.video ?? null;
+  const recommendations = useMemo(() => {
+    const recommendationIds = new Set([videoId, video?.id]);
+    return videos.filter((item) => !recommendationIds.has(item.id));
+  }, [video?.id, videoId, videos]);
   const isSaved = Boolean(
     savedVideoState &&
       savedVideoState.videoId === video?.id &&
@@ -1024,7 +1031,7 @@ function VideoRouteComponent() {
     setLongVideoPlayerMenuActions,
   ]);
 
-  const handleSelectVideo = (nextVideo: LongVideo) => {
+  const handleSelectVideo = useCallback((nextVideo: LongVideo) => {
     const scrollContainers = [
       ...document.querySelectorAll<HTMLElement>(
         ".yw-video-detail-scroll, .yw-app-scroll-container",
@@ -1038,7 +1045,27 @@ function VideoRouteComponent() {
       to: "/video/$videoId",
       params: { videoId: nextVideo.id },
     });
-  };
+  }, [navigate]);
+
+  useEffect(() => {
+    const nextVideo = recommendations[0];
+    if (!isCurrentVideo || !nextVideo) {
+      setRecommendedNextVideo(null);
+      return () => setRecommendedNextVideo(null);
+    }
+
+    setRecommendedNextVideo({
+      id: nextVideo.id,
+      title: nextVideo.title,
+      onSelect: () => handleSelectVideo(nextVideo),
+    });
+    return () => setRecommendedNextVideo(null);
+  }, [
+    handleSelectVideo,
+    isCurrentVideo,
+    recommendations,
+    setRecommendedNextVideo,
+  ]);
 
   if (!validVideoId || query.isError || (query.isSuccess && !query.data)) {
     return (
@@ -1105,9 +1132,6 @@ function VideoRouteComponent() {
     );
   }
 
-  const recommendationIds = new Set([videoId, video.id]);
-  const recommendations = videos.filter((item) => !recommendationIds.has(item.id));
-
   return (
     <>
       <VideoWatchDetails
@@ -1125,6 +1149,8 @@ function VideoRouteComponent() {
         isSaving={isSavingVideo}
         isSaveStateLoading={isSaveStateLoading}
         isDownloading={isDownloading}
+        autoPlayNext={autoPlayNext}
+        onAutoPlayNextChange={setAutoPlayNext}
         sourceMediaUrl={isCurrentVideo ? query.data?.url ?? null : null}
         sourceQualityTier={video.sourceQualityTier}
         qualityMediaUrls={isCurrentVideo ? query.data?.qualityMediaUrls ?? null : null}

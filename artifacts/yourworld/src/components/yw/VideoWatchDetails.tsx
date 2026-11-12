@@ -41,6 +41,7 @@ type Props = {
   isSaving: boolean;
   isSaveStateLoading: boolean;
   isDownloading: boolean;
+  autoPlayNext: boolean;
   sourceMediaUrl: string | null;
   sourceQualityTier?: VideoQualityTier | null;
   qualityMediaUrls?: DownloadQualityUrls | null;
@@ -53,6 +54,7 @@ type Props = {
     onProgress?: (percent: number) => void,
     lease?: MediaDownloadLease,
   ) => void | Promise<void>;
+  onAutoPlayNextChange: (enabled: boolean) => void;
   onSelectVideo: (video: LongVideo) => void;
   recommendationsFooter?: ReactNode;
   initialCommentsOpen?: boolean;
@@ -179,6 +181,7 @@ export function VideoWatchDetails({
   isSaved,
   isSaving,
   isSaveStateLoading,
+  autoPlayNext,
   sourceMediaUrl,
   sourceQualityTier,
   qualityMediaUrls,
@@ -186,6 +189,7 @@ export function VideoWatchDetails({
   onDislike,
   onFollow,
   onDownload,
+  onAutoPlayNextChange,
   onToggleSave,
   onSelectVideo,
   recommendationsFooter,
@@ -402,9 +406,34 @@ export function VideoWatchDetails({
       </section>
 
       <section aria-labelledby="video-recommendations-title" className="mt-3">
-        <h2 id="video-recommendations-title" className="mb-2 text-sm font-bold">
-          Recommended videos
-        </h2>
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <h2 id="video-recommendations-title" className="text-sm font-bold">
+            Recommended videos
+          </h2>
+          <button
+            type="button"
+            role="switch"
+            aria-label="Auto-play Next"
+            aria-checked={autoPlayNext}
+            data-testid="toggle-auto-play-next"
+            onClick={() => onAutoPlayNextChange(!autoPlayNext)}
+            className="inline-flex min-h-9 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-2.5 text-[11px] font-medium text-zinc-200 transition hover:bg-white/[0.08]"
+          >
+            <span>Auto-play Next</span>
+            <span
+              aria-hidden="true"
+              className={`relative h-4 w-7 shrink-0 rounded-full transition-colors ${
+                autoPlayNext ? "bg-violet-500" : "bg-white/25"
+              }`}
+            >
+              <span
+                className={`absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white transition-transform ${
+                  autoPlayNext ? "translate-x-3" : ""
+                }`}
+              />
+            </span>
+          </button>
+        </div>
         {recommendations.length > 0 ? (
           <div className="space-y-2.5">
             {recommendations.map((item, index) => (
