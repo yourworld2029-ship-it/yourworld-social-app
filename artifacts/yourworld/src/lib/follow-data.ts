@@ -13,6 +13,7 @@ export type FollowUser = {
   username: string;
   display_name: string;
   avatar_url: string | null;
+  createdAt: string | null;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -113,6 +114,19 @@ export async function setFollow(targetId: string, on: boolean) {
   return { following: on, followers, following_count };
 }
 
+export async function removeFollower(ownerId: string, followerId: string) {
+  const { data: session } = await supabase.auth.getSession();
+  if (!session.session?.user.id || session.session.user.id !== ownerId) {
+    throw new Error("Only the account owner can remove a follower");
+  }
+  const { error } = await supabase
+    .from("follows")
+    .delete()
+    .eq("follower_id", followerId)
+    .eq("following_id", ownerId);
+  if (error) throw error;
+}
+
 /** Live follower / following counts for a user, kept fresh via realtime. */
 export function useFollowCounts(userId: string | null) {
   const [data, setData] = useState<FollowCounts>(EMPTY_COUNTS);
@@ -165,7 +179,12 @@ export function useFollowCounts(userId: string | null) {
 }
 
 /** People who follow `userId`, or people `userId` follows. */
-export function useFollowList(userId: string | null, kind: "followers" | "following", open: boolean) {
+export function useFollowList(
+  userId: string | null,
+  kind: "followers" | "following",
+  open: boolean,
+  reloadKey = 0,
+) {
   const [users, setUsers] = useState<FollowUser[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -183,12 +202,13 @@ export function useFollowList(userId: string | null, kind: "followers" | "follow
     void (async () => {
       const { data: rows, error: rowsError } = await (supabase as unknown as {
         rpc: (name: string, args: { _user_id: string; _kind: string; _limit: number }) => PromiseLike<{
-          data: Array<{ id: string }> | null;
+          data: Array<{ id: string; created_at?: string | null }> | null;
           error: { message: string } | null;
         }>;
       }).rpc("list_follows", { _user_id: userId, _kind: kind, _limit: 500 });
       if (rowsError) throw rowsError;
-      const ids = (rows ?? []).map((row) => row.id);
+      const orderedRows = rows ?? [];
+      const ids = orderedRows.map((row) => row.id);
       if (!ids.length) {
         if (!cancelled) {
           setUsers([]);
@@ -198,17 +218,24 @@ export function useFollowList(userId: string | null, kind: "followers" | "follow
       }
       const { data: profiles, error: profileError } = await supabase.rpc("get_public_profiles", { ids });
       if (profileError) throw profileError;
-      const next = ((profiles ?? []) as Array<{
+      const profileById = new Map(((profiles ?? []) as Array<{
         id: string;
         username?: string | null;
         display_name?: string | null;
         avatar_url?: string | null;
-      }>).map((profile) => ({
-        id: profile.id,
-        username: profile.username ?? "user",
-        display_name: profile.display_name ?? profile.username ?? "YourWorld user",
-        avatar_url: profile.avatar_url ?? null,
-      }));
+      }>).map((profile) => [profile.id, profile]));
+      const next = orderedRows.flatMap((row) => {
+        const profile = profileById.get(row.id);
+        return profile
+          ? [{
+              id: profile.id,
+              username: profile.username ?? "user",
+              display_name: profile.display_name ?? profile.username ?? "YourWorld user",
+              avatar_url: profile.avatar_url ?? null,
+              createdAt: row.created_at ?? null,
+            }]
+          : [];
+      });
       if (!cancelled) {
         setUsers(next);
         setLoading(false);
@@ -223,7 +250,7 @@ export function useFollowList(userId: string | null, kind: "followers" | "follow
     return () => {
       cancelled = true;
     };
-  }, [userId, kind, open]);
+  }, [userId, kind, open, reloadKey]);
 
   return { users, loading, error };
 }

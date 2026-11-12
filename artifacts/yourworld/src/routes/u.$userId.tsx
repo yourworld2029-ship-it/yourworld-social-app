@@ -3,10 +3,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { dmThreadId, resolveMediaUrl, type DbPost } from "@/lib/social-data";
-import { isRealUserId, useFollowCounts } from "@/lib/follow-data";
+import { fetchIsFollowing, isRealUserId, useFollowCounts } from "@/lib/follow-data";
 import { countProfileMediaRows, fetchCompleteProfilePosts, fetchProfilePostsPage } from "@/lib/profile-posts";
 import { isPostDeleted } from "@/lib/post-deletion";
 import { historyBackOr } from "@/lib/navigation";
+import { canViewConnections } from "@/lib/connections-policy";
 import { useYw } from "@/lib/yw-store";
 import { useAuth, useResumeAuthAction } from "@/lib/auth-store";
 import { getOrCreateSportsProfile } from "@/components/yw/SportsProfile";
@@ -48,6 +49,7 @@ type PublicProfile = {
   cover_url: string | null;
   is_verified: boolean;
   verification_requested: boolean;
+  is_private: boolean;
 };
 
 function PublicProfilePage() {
@@ -78,6 +80,10 @@ function PublicProfilePage() {
   const [listOpen, setListOpen] = useState(false);
   const [listTab, setListTab] = useState<"followers" | "following">("followers");
   const [resolvedUserId, setResolvedUserId] = useState<string | null>(null);
+  const [privacyCheckFailed, setPrivacyCheckFailed] = useState(false);
+  const [viewerFollowsProfile, setViewerFollowsProfile] = useState(false);
+  const [profileFollowsViewer, setProfileFollowsViewer] = useState(false);
+  const [followRelationshipLoaded, setFollowRelationshipLoaded] = useState(false);
 
   const counts = useFollowCounts(resolvedUserId);
   const { following, toggleFollow } = useYw();
@@ -99,13 +105,24 @@ function PublicProfilePage() {
     mediaLoadInFlightRef.current = false;
     setAvatarSrc(null);
     setResolvedUserId(null);
+    setPrivacyCheckFailed(false);
+    setViewerFollowsProfile(false);
+    setProfileFollowsViewer(false);
+    setFollowRelationshipLoaded(false);
 
     try {
       const targetId = await resolvePublicProfileId(userId);
       if (!targetId) throw new Error("PROFILE_NOT_FOUND");
 
-      const profileResult = await supabase.rpc("get_public_profiles", { ids: [targetId] });
+      const [profileResult, privacyResult] = await Promise.all([
+        supabase.rpc("get_public_profiles", { ids: [targetId] }),
+        supabase.from("profiles").select("is_private").eq("id", targetId).maybeSingle(),
+      ]);
       if (profileResult.error) throw profileResult.error;
+      const privacyCheckFailed = Boolean(privacyResult.error || !privacyResult.data);
+      if (privacyResult.error) {
+        console.error("[PublicProfilePage] unable to check connection privacy", privacyResult.error);
+      }
 
       const row = (profileResult.data ?? [])[0] as
         | {
@@ -134,8 +151,11 @@ function PublicProfilePage() {
         cover_url: null,
         is_verified: row?.is_verified === true,
         verification_requested: false,
+        // Fail closed if privacy metadata cannot be read.
+        is_private: privacyCheckFailed || privacyResult.data?.is_private === true,
       };
       if (requestId !== loadRequestRef.current) return;
+      setPrivacyCheckFailed(privacyCheckFailed);
       setResolvedUserId(targetId);
       setProfile(next);
       setAvatarSrc(null);
@@ -183,6 +203,36 @@ function PublicProfilePage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let alive = true;
+    if (!resolvedUserId) return () => { alive = false; };
+    if (!me) {
+      setViewerFollowsProfile(false);
+      setProfileFollowsViewer(false);
+      setFollowRelationshipLoaded(true);
+      return () => { alive = false; };
+    }
+    setFollowRelationshipLoaded(false);
+    void Promise.all([
+      fetchIsFollowing(resolvedUserId, me),
+      fetchIsFollowing(me, resolvedUserId),
+    ]).then(([viewerFollows, profileFollows]) => {
+      if (!alive) return;
+      setViewerFollowsProfile(viewerFollows);
+      setProfileFollowsViewer(profileFollows);
+      setFollowRelationshipLoaded(true);
+    }).catch((cause) => {
+      if (!alive) return;
+      console.warn("[PublicProfilePage] unable to load follow relationships", cause);
+      setViewerFollowsProfile(false);
+      setProfileFollowsViewer(false);
+      setFollowRelationshipLoaded(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [me, resolvedUserId]);
 
   const loadMoreMedia = useCallback(async () => {
     if (
@@ -278,6 +328,7 @@ function PublicProfilePage() {
       const wasFollowing = Boolean(following[resolvedUserId]);
       const changed = await toggleFollow(resolvedUserId);
       if (!changed) return;
+      setViewerFollowsProfile(!wasFollowing);
       void counts.reload();
       toast.success(wasFollowing ? "Unfollowed" : `Following @${profile?.username}`);
     } catch (error) {
@@ -332,6 +383,16 @@ function PublicProfilePage() {
   };
 
   const onBack = () => historyBackOr(() => void navigate({ to: "/" }));
+  const connectionAccessAllowed = canViewConnections({
+    isPrivate: profile?.is_private === true,
+    isOwner: isOwnProfile,
+    approvedFollower: viewerFollowsProfile,
+  });
+  const connectionAccessMessage = privacyCheckFailed
+    ? "This account’s privacy could not be checked. Its connections are hidden for now."
+    : !followRelationshipLoaded && profile?.is_private
+      ? "Checking account privacy…"
+      : "This account is private. Follow to see their connections.";
 
   if (loading) {
     return <PublicProfileLoading onBack={onBack} />;
@@ -365,6 +426,10 @@ function PublicProfilePage() {
       isVerifiedSports={isVerifiedSports}
       isOwner={false}
       following={Boolean(following[resolvedUserId])}
+      followsViewer={profileFollowsViewer}
+      privateAccount={profile.is_private}
+      canViewConnections={connectionAccessAllowed}
+      connectionsLockedMessage={connectionAccessMessage}
       followBusy={busy}
       onFollowersClick={() => {
         setListTab("followers");

@@ -41,6 +41,7 @@ import { ProfileLiveReplayVideos } from "@/components/yw/ProfileLiveReplayVideos
 import type { DbPost } from "@/lib/social-data";
 import type { FollowCounts } from "@/lib/follow-data";
 import { formatCount } from "@/lib/yw-data";
+import { profileFollowLabel } from "@/lib/connections-policy";
 import {
   formatNormalProfileCategoryForDisplay,
   resolveNormalProfileCategories,
@@ -98,6 +99,10 @@ export type ProfileTemplateProps = {
   isVerifiedSports: boolean;
   isOwner: boolean;
   following?: boolean;
+  followsViewer?: boolean;
+  privateAccount?: boolean;
+  canViewConnections?: boolean;
+  connectionsLockedMessage?: string;
   followBusy?: boolean;
   onFollowersClick: () => void;
   onFollowingClick: () => void;
@@ -157,6 +162,10 @@ export function ProfileTemplate({
   isVerifiedSports: _isVerifiedSports,
   isOwner,
   following = false,
+  followsViewer = false,
+  privateAccount = false,
+  canViewConnections = true,
+  connectionsLockedMessage,
   followBusy = false,
   onFollowersClick,
   onFollowingClick,
@@ -509,7 +518,7 @@ export function ProfileTemplate({
               ) : (
                 <>
                   <Button data-testid="button-follow-profile" variant="secondary" className={otherFollowButtonClass} disabled={followBusy} onClick={onFollow}>
-                    {following ? "Following" : "Follow"}
+                    {profileFollowLabel({ isFollowing: following, followsViewer })}
                   </Button>
                   <Button data-testid="button-message-profile" variant="secondary" className={ownerShareButtonClass} onClick={onMessage}>
                     Message
@@ -626,6 +635,8 @@ export function ProfileTemplate({
         userId={userId}
         tab={listTab}
         onTabChange={onListTabChange}
+        canViewConnections={isOwner || !privateAccount || canViewConnections}
+        lockedMessage={connectionsLockedMessage}
       />
     </main>
   );
