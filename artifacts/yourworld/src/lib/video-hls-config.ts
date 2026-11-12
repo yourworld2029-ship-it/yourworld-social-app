@@ -78,11 +78,24 @@ export function getHlsNetworkHeightCap(measuredBandwidthBps?: number | null) {
   const effectiveType = connection?.effectiveType?.toLowerCase();
   const downlink = connection?.downlink;
 
+  if (connection?.saveData) return 360;
+
+  // Once a fragment has transferred, its measured throughput is more useful
+  // than the carrier/browser estimate. Signal labels can overstate what a
+  // one-bar connection can actually sustain.
   if (
-    (typeof measuredBandwidthBps === "number" &&
-      Number.isFinite(measuredBandwidthBps) &&
-      measuredBandwidthBps > 0 &&
-      measuredBandwidthBps < 650_000) ||
+    typeof measuredBandwidthBps === "number" &&
+    Number.isFinite(measuredBandwidthBps) &&
+    measuredBandwidthBps > 0
+  ) {
+    if (measuredBandwidthBps < 650_000) return 240;
+    if (measuredBandwidthBps < 1_000_000) return 360;
+    if (measuredBandwidthBps < 1_750_000) return 480;
+    if (measuredBandwidthBps < 3_500_000) return 720;
+    return 1080;
+  }
+
+  if (
     effectiveType === "slow-2g" ||
     effectiveType === "2g" ||
     (typeof downlink === "number" && downlink > 0 && downlink < 0.65)
@@ -91,10 +104,6 @@ export function getHlsNetworkHeightCap(measuredBandwidthBps?: number | null) {
   }
 
   if (
-    (typeof measuredBandwidthBps === "number" &&
-      Number.isFinite(measuredBandwidthBps) &&
-      measuredBandwidthBps > 0 &&
-      measuredBandwidthBps < 1_000_000) ||
     connection?.saveData ||
     effectiveType === "3g" ||
     networkQuality === "weak" ||
@@ -107,7 +116,6 @@ export function getHlsNetworkHeightCap(measuredBandwidthBps?: number | null) {
     return 480;
   }
   if (
-    effectiveType === "3g" ||
     networkQuality === "normal" ||
     (typeof downlink === "number" && downlink < 3)
   ) {
@@ -186,9 +194,9 @@ export function createVideoHlsConfig(startPosition = -1) {
     fragLoadingMaxRetry: maxRetries,
     fragLoadingRetryDelay: 750,
     fragLoadingMaxRetryTimeout: requestTimeoutMs,
-    maxBufferLength: lowBandwidth ? 4 : 6,
-    maxMaxBufferLength: lowBandwidth ? 8 : 12,
-    maxBufferSize: (lowBandwidth ? 4 : 8) * 1024 * 1024,
+    maxBufferLength: 8,
+    maxMaxBufferLength: lowBandwidth ? 16 : 12,
+    maxBufferSize: (lowBandwidth ? 6 : 8) * 1024 * 1024,
     backBufferLength: 0,
     capLevelToPlayerSize: true,
     abrBandWidthFactor: 0.7,
@@ -210,9 +218,9 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
       : Math.min(observedCap, HLS_UNVERIFIED_HEIGHT_CAP);
     const capIndex = selectHlsLevelIndex(hls.levels, cap);
     hls.autoLevelCapping = capIndex;
-    hls.config.maxBufferLength = cap <= 360 ? 4 : 6;
-    hls.config.maxMaxBufferLength = cap <= 360 ? 8 : 12;
-    hls.config.maxBufferSize = (cap <= 360 ? 4 : 8) * 1024 * 1024;
+    hls.config.maxBufferLength = 8;
+    hls.config.maxMaxBufferLength = cap <= 480 ? 16 : 12;
+    hls.config.maxBufferSize = (cap <= 480 ? 6 : 8) * 1024 * 1024;
 
     // Set only the next automatic fragment. Existing buffered media and the
     // currentTime remain intact while HLS.js moves down to a smaller rendition.
@@ -228,19 +236,13 @@ export function bindHlsNetworkAwareLevelCap(hls: Hls) {
   const updateFromBandwidthEstimate = () => {
     const estimate = Number(hls.bandwidthEstimate);
     if (!Number.isFinite(estimate) || estimate <= 0) return;
+    measuredBandwidthBps = estimate;
     if (estimate < 1_000_000) {
-      measuredBandwidthBps = estimate;
       healthyFragments = 0;
       bandwidthVerified = false;
-    } else if (estimate >= 1_000_000) {
-      healthyFragments += 1;
-      if (healthyFragments >= 2) {
-        measuredBandwidthBps = null;
-        bandwidthVerified = true;
-      }
     } else {
-      healthyFragments = 0;
-      bandwidthVerified = false;
+      healthyFragments += 1;
+      if (healthyFragments >= 2) bandwidthVerified = true;
     }
     update();
   };

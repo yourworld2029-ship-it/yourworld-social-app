@@ -20,6 +20,33 @@ test("HLS quality caps fall to 240p below 650 kbps and 360p below 1 Mbps", () =>
   assert.equal(getHlsNetworkHeightCap(450_000), 240);
 });
 
+test("measured fragment speed overrides optimistic 4G estimates for rendition caps", () => {
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      connection: {
+        effectiveType: "4g",
+        downlink: 20,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      },
+    },
+  });
+
+  try {
+    assert.equal(getHlsNetworkHeightCap(1_200_000), 480);
+    assert.equal(getHlsNetworkHeightCap(2_000_000), 720);
+    assert.equal(getHlsNetworkHeightCap(4_000_000), 1080);
+  } finally {
+    if (originalNavigator) {
+      Object.defineProperty(globalThis, "navigator", originalNavigator);
+    } else {
+      delete (globalThis as { navigator?: Navigator }).navigator;
+    }
+  }
+});
+
 test("HLS retries transient slow-network requests with a bounded timeout", () => {
   const config = createVideoHlsConfig();
   assert.equal(HLS_REQUEST_TIMEOUT_MS, 8_000);
@@ -31,8 +58,8 @@ test("HLS retries transient slow-network requests with a bounded timeout", () =>
   assert.equal(config.levelLoadingMaxRetry, 2);
   assert.equal(config.fragLoadingMaxRetry, 2);
   assert.equal(config.fragLoadingRetryDelay, 750);
-  assert.equal(config.maxBufferLength, 4);
-  assert.equal(config.maxMaxBufferLength, 8);
+  assert.equal(config.maxBufferLength, 8);
+  assert.equal(config.maxMaxBufferLength, 16);
 });
 
 test("HLS starts conservatively on 4G until fragment bandwidth is verified", () => {
@@ -56,8 +83,8 @@ test("HLS starts conservatively on 4G until fragment bandwidth is verified", () 
     assert.equal(config.manifestLoadingTimeOut, HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS);
     assert.equal(config.levelLoadingMaxRetry, 2);
     assert.equal(config.fragLoadingMaxRetry, 2);
-    assert.equal(config.maxBufferLength, 4);
-    assert.equal(config.maxMaxBufferLength, 8);
+    assert.equal(config.maxBufferLength, 8);
+    assert.equal(config.maxMaxBufferLength, 16);
 
     const handlers = new Map<string, (...args: unknown[]) => void>();
     const levels = [
@@ -87,9 +114,10 @@ test("HLS starts conservatively on 4G until fragment bandwidth is verified", () 
     handlers.get(Hls.Events.FRAG_LOADED)?.();
     assert.equal(
       fakeHls.autoLevelCapping,
-      selectHlsLevelIndex(levels, getHlsNetworkHeightCap()),
+      selectHlsLevelIndex(levels, getHlsNetworkHeightCap(fakeHls.bandwidthEstimate)),
       "two fast fragments allow automatic quality selection",
     );
+    assert.equal(fakeHls.autoLevelCapping, 2, "measured 1.5 Mbps stays capped at 480p");
   } finally {
     if (originalNavigator) {
       Object.defineProperty(globalThis, "navigator", originalNavigator);

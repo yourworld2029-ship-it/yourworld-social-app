@@ -266,7 +266,7 @@ export async function fetchProfilePostsPage(
       .range(from, to);
   };
 
-  const authoredRows = await readAllProfileRows(async (from, to) => {
+  const authoredRowsPromise = readAllProfileRows(async (from, to) => {
     let result = await runQuery(from, to);
     for (let retry = 0; result.error && retry < 2; retry += 1) {
       const absentColumn = missingColumn(result.error);
@@ -282,6 +282,18 @@ export async function fetchProfilePostsPage(
     return result;
   });
 
+  const collaborationRowsPromise = readAllProfileRows((from, to) => supabase
+    .from("reel_collaboration_invites" as never)
+    .select("post_id" as never)
+    .eq("collaborator_id" as never, cleanUserId as never)
+    .eq("status" as never, "accepted" as never)
+    .order("post_id" as never, { ascending: true })
+    .range(from, to));
+  const [authoredRows, collaborationRows] = await Promise.all([
+    authoredRowsPromise,
+    collaborationRowsPromise,
+  ]);
+
   const authoredPosts = authoredRows
     .filter(
       (row): row is Record<string, unknown> =>
@@ -290,17 +302,6 @@ export async function fetchProfilePostsPage(
     .map(normalizePostRow)
     .filter((post) => (options.includeArchived === true || post.archived !== true) &&
       post.is_deleted !== true && !post.deleted_at) as DbPost[];
-
-  const collaborationRows = await readAllProfileRows(async (from, to) => {
-    const { data, error } = await supabase
-      .from("reel_collaboration_invites" as never)
-      .select("post_id" as never)
-      .eq("collaborator_id" as never, cleanUserId as never)
-      .eq("status" as never, "accepted" as never)
-      .order("post_id" as never, { ascending: true })
-      .range(from, to);
-    return { data: (data ?? []) as Array<{ post_id?: unknown }>, error };
-  });
 
   const collaboratorPostIds = [
     ...new Set(

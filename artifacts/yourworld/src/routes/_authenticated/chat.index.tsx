@@ -224,18 +224,19 @@ function NativeChatListPage() {
           setThreadsOwnerId(me);
           setThreads(normalizeChatThreads(cacheGet<unknown>(chatThreadsCacheKey(me))));
         }
-        let hiddenForUser = hiddenThreadIds();
-        let hiddenLoadError: string | null = null;
-        try {
-          hiddenForUser = await loadHiddenDirectThreads(me);
-        } catch (cause) {
-          hiddenLoadError = cause instanceof Error ? cause.message : "Could not sync deleted chats.";
-        }
-        if (!isCurrent()) return;
-        hiddenForUser = [...new Set([...hiddenForUser, ...pendingHiddenRef.current])];
-        setHidden(hiddenForUser);
-        const [conversationResult, recentMessageResult, requestResult, unreadMessageResult] =
-          await Promise.all([
+        const hiddenRead = loadHiddenDirectThreads(me).then(
+          (ids) => ({ ids, error: null as string | null }),
+          (cause: unknown) => ({
+            ids: hiddenThreadIds(),
+            error: cause instanceof Error ? cause.message : "Could not sync deleted chats.",
+          }),
+        );
+        const [
+          { ids: syncedHiddenIds, error: hiddenLoadError },
+          [conversationResult, recentMessageResult, requestResult, unreadMessageResult],
+        ] = await Promise.all([
+          hiddenRead,
+          Promise.all([
             supabase
               .from("conversations" as never)
               .select("id,thread_id,participant_one_id,participant_two_id" as never)
@@ -257,9 +258,15 @@ function NativeChatListPage() {
               .select("sender_id,receiver_id,is_read" as never)
               .eq("receiver_id" as never, me as never)
               .eq("is_read" as never, false),
-          ]);
+          ]),
+        ]);
 
         if (!isCurrent()) return;
+        const hiddenForUser = [...new Set([
+          ...syncedHiddenIds,
+          ...pendingHiddenRef.current,
+        ])];
+        setHidden(hiddenForUser);
         const { data: conversations, error: conversationError } = conversationResult;
         let { data: messages, error: messageError } = recentMessageResult;
         const requestRows = requestResult.error

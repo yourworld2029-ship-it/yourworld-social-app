@@ -1,5 +1,6 @@
 import Hls from "hls.js";
 import { HLS_REQUEST_TIMEOUT_MS } from "./video-hls-config";
+import { getAdaptivePerformanceSnapshot } from "./adaptive-performance";
 import { auxiliaryVideoSlot } from "./auxiliary-video";
 import { releaseListVideo } from "./media-release";
 import { cacheVideoPoster, getVideoPoster } from "./video-prefetch";
@@ -59,11 +60,14 @@ export function preloadNextVideo(
     if (video || hls || release) clear();
   };
   const start = () => {
+    const networkQuality = getAdaptivePerformanceSnapshot().networkQuality;
     if (
       disposed ||
       failed ||
       video ||
       !hasActiveHeadroom() ||
+      networkQuality === "weak" ||
+      networkQuality === "offline" ||
       typeof document === "undefined" ||
       document.visibilityState === "hidden"
     ) return;

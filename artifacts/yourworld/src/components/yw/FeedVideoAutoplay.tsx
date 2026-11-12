@@ -14,6 +14,10 @@ import Hls from "hls.js";
 import {
   bindHlsNetworkAwareLevelCap,
   createVideoHlsConfig,
+  getHlsFatalNetworkRetryDelayMs,
+  HLS_FATAL_NETWORK_RETRY_DELAYS_MS,
+  HLS_STALL_RECOVERY_MS,
+  isHlsRequestTimeout,
 } from "@/lib/video-hls-config";
 import type { LongVideo } from "@/lib/video-data";
 import {
@@ -123,6 +127,7 @@ export function FeedVideoAutoplayProvider({
   const mutedRef = useRef(muted);
   const disabledRef = useRef(disabled);
   const activeCandidateRef = useRef<FeedCandidate | null>(null);
+  const recoveryCleanupRef = useRef<(() => void) | null>(null);
   const candidatesRef = useRef(new Map<string, FeedCandidate>());
   const candidateByElementRef = useRef(new WeakMap<Element, FeedCandidate>());
   const observerRef = useRef<IntersectionObserver | null>(null);
@@ -140,6 +145,8 @@ export function FeedVideoAutoplayProvider({
   disabledRef.current = disabled;
 
   const releaseActiveVideo = useCallback((candidate: FeedCandidate | null) => {
+    recoveryCleanupRef.current?.();
+    recoveryCleanupRef.current = null;
     preloadRef.current?.dispose();
     preloadRef.current = null;
     cancelPendingVideoPrefetches();
@@ -160,14 +167,43 @@ export function FeedVideoAutoplayProvider({
       const player = candidate.video;
       if (!player || activeCandidateRef.current !== candidate ||
           disabledRef.current || !isPageVisible()) return;
+      recoveryCleanupRef.current?.();
+      recoveryCleanupRef.current = null;
+      hlsRef.current?.destroy();
+      hlsRef.current = null;
       player.muted = candidate.forceMuted ? true : mutedRef.current;
       player.playsInline = true;
       player.preload = "metadata";
       player.loop = true;
+      let alive = true;
+      let activeHls: Hls | null = null;
+      let currentUrl = "";
+      let retryTimer: number | null = null;
+      let stallTimer: number | null = null;
+      let restoreMetadataListener: (() => void) | null = null;
+      let retryCount = 0;
+      let lastMediaTime = player.currentTime;
+      const isCurrent = () =>
+        alive &&
+        activeCandidateRef.current === candidate &&
+        candidate.video === player &&
+        !disabledRef.current &&
+        isPageVisible();
+      const clearRetryTimer = () => {
+        if (retryTimer === null) return;
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      };
+      const clearStallTimer = () => {
+        if (stallTimer === null) return;
+        window.clearTimeout(stallTimer);
+        stallTimer = null;
+      };
+      let retryNetworkPlayback = () => {};
       const playCandidate = () => {
-        if (activeCandidateRef.current !== candidate || candidate.video !== player) return;
+        if (!isCurrent()) return;
         void attemptVideoPlay(player).catch((error: unknown) => {
-          if (activeCandidateRef.current !== candidate || candidate.video !== player) return;
+          if (!isCurrent()) return;
           if (
             isAutoplayPolicyError(error) &&
             !candidate.forceMuted &&
@@ -184,19 +220,140 @@ export function FeedVideoAutoplayProvider({
             });
             return;
           }
-          candidate.onPlaybackFailure?.();
+          const errorName =
+            error && typeof error === "object" && "name" in error
+              ? String((error as { name?: unknown }).name ?? "")
+              : "";
+          if (errorName === "AbortError") return;
+          if (player.error?.code === 2) retryNetworkPlayback();
+          else candidate.onPlaybackFailure?.();
         });
+      };
+      const reloadCurrentSource = (shouldResumePlayback: boolean) => {
+        if (!isCurrent()) return;
+        const source = player.currentSrc || currentUrl;
+        if (!source) {
+          candidate.onPlaybackFailure?.();
+          return;
+        }
+        const resumeAt = Number.isFinite(player.currentTime)
+          ? Math.max(0, player.currentTime)
+          : 0;
+        const restorePlayback = () => {
+          restoreMetadataListener = null;
+          if (!isCurrent()) return;
+          if (resumeAt > 0) {
+            try {
+              player.currentTime = Number.isFinite(player.duration) && player.duration > 0
+                ? Math.min(resumeAt, Math.max(0, player.duration - 0.1))
+                : resumeAt;
+            } catch {
+              // The source can continue from its new playback position if seeking is unavailable.
+            }
+          }
+          if (shouldResumePlayback) playCandidate();
+        };
+        if (restoreMetadataListener) {
+          player.removeEventListener("loadedmetadata", restoreMetadataListener);
+        }
+        restoreMetadataListener = restorePlayback;
+        player.addEventListener("loadedmetadata", restorePlayback, { once: true });
+        player.src = source;
+        player.load();
+      };
+      retryNetworkPlayback = () => {
+        if (!isCurrent() || retryTimer !== null) return;
+        const delay = getHlsFatalNetworkRetryDelayMs(retryCount) ??
+          HLS_FATAL_NETWORK_RETRY_DELAYS_MS.at(-1)!;
+        if (retryCount < HLS_FATAL_NETWORK_RETRY_DELAYS_MS.length) retryCount += 1;
+        retryTimer = window.setTimeout(() => {
+          retryTimer = null;
+          if (!isCurrent() || navigator.onLine === false) return;
+          const shouldResumePlayback = !player.paused;
+          const resumeAt = Number.isFinite(player.currentTime)
+            ? Math.max(0, player.currentTime)
+            : 0;
+          if (activeHls) {
+            activeHls.stopLoad();
+            activeHls.startLoad(resumeAt);
+            if (shouldResumePlayback && player.paused) playCandidate();
+          } else {
+            reloadCurrentSource(shouldResumePlayback);
+          }
+        }, delay);
+      };
+      const onProgress = () => {
+        const currentTime = Number.isFinite(player.currentTime) ? player.currentTime : 0;
+        if (Math.abs(currentTime - lastMediaTime) > 0.1) {
+          lastMediaTime = currentTime;
+          retryCount = 0;
+          clearRetryTimer();
+        }
+        clearStallTimer();
+      };
+      const onWaiting = () => {
+        if (!isCurrent() || player.paused || player.ended || stallTimer !== null) return;
+        const stalledAt = player.currentTime;
+        stallTimer = window.setTimeout(() => {
+          stallTimer = null;
+          if (
+            !isCurrent() ||
+            player.paused ||
+            player.ended ||
+            Math.abs(player.currentTime - stalledAt) > 0.25
+          ) return;
+          retryNetworkPlayback();
+        }, HLS_STALL_RECOVERY_MS);
+      };
+      const onMediaError = () => {
+        if (!isCurrent() || activeHls) return;
+        if (player.error?.code === 2) {
+          retryNetworkPlayback();
+        } else {
+          candidate.onPlaybackFailure?.();
+        }
+      };
+      const onOffline = () => {
+        clearRetryTimer();
+        activeHls?.stopLoad();
+      };
+      const onOnline = () => {
+        retryCount = 0;
+        if (activeHls) {
+          activeHls.startLoad(Math.max(0, Number.isFinite(player.currentTime) ? player.currentTime : 0));
+          if (!player.paused) void attemptVideoPlay(player).catch(() => undefined);
+        } else {
+          retryNetworkPlayback();
+        }
+      };
+      player.addEventListener("waiting", onWaiting);
+      player.addEventListener("stalled", onWaiting);
+      player.addEventListener("playing", onProgress);
+      player.addEventListener("timeupdate", onProgress);
+      player.addEventListener("canplay", onProgress);
+      player.addEventListener("error", onMediaError);
+      window.addEventListener("offline", onOffline);
+      window.addEventListener("online", onOnline);
+      recoveryCleanupRef.current = () => {
+        alive = false;
+        clearRetryTimer();
+        clearStallTimer();
+        player.removeEventListener("waiting", onWaiting);
+        player.removeEventListener("stalled", onWaiting);
+        player.removeEventListener("playing", onProgress);
+        player.removeEventListener("timeupdate", onProgress);
+        player.removeEventListener("canplay", onProgress);
+        player.removeEventListener("error", onMediaError);
+        if (restoreMetadataListener) {
+          player.removeEventListener("loadedmetadata", restoreMetadataListener);
+          restoreMetadataListener = null;
+        }
+        window.removeEventListener("offline", onOffline);
+        window.removeEventListener("online", onOnline);
       };
 
       const attachSource = (url: string) => {
-        if (
-          activeCandidateRef.current !== candidate ||
-          candidate.video !== player ||
-          disabledRef.current ||
-          !isPageVisible()
-        ) {
-          return;
-        }
+        if (!isCurrent()) return;
         if (!url) {
           candidate.onPlaybackFailure?.();
           return;
@@ -205,16 +362,33 @@ export function FeedVideoAutoplayProvider({
           candidate.onPlaybackFailure?.();
           return;
         }
+        currentUrl = url;
 
         if (isHlsMediaUrl(url)) {
           if (Hls.isSupported()) {
             const hls = new Hls(createVideoHlsConfig());
             hlsRef.current = hls;
+            activeHls = hls;
             bindHlsNetworkAwareLevelCap(hls);
             hls.on(Hls.Events.MANIFEST_PARSED, playCandidate);
+            hls.on(Hls.Events.FRAG_BUFFERED, () => {
+              retryCount = 0;
+              clearRetryTimer();
+            });
             hls.on(Hls.Events.ERROR, (_event, data) => {
-              if (!data.fatal || activeCandidateRef.current !== candidate || candidate.video !== player) return;
+              if (!data.fatal || !isCurrent()) return;
+              const responseCode = data.response?.code ?? 0;
+              const transientNetworkError =
+                isHlsRequestTimeout(data.details) ||
+                (data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+                  (responseCode === 0 || responseCode >= 500)) ||
+                data.details === "bufferStalledError";
+              if (transientNetworkError) {
+                retryNetworkPlayback();
+                return;
+              }
               if (hlsRef.current === hls) hlsRef.current = null;
+              activeHls = null;
               hls.destroy();
               if (supportsNativeHls(player)) {
                 player.src = url;
@@ -247,7 +421,7 @@ export function FeedVideoAutoplayProvider({
         return;
       }
       void resolveCandidateUrl(candidate).then(attachSource).catch(() => {
-        if (activeCandidateRef.current === candidate) {
+        if (isCurrent()) {
           candidate.onPlaybackFailure?.();
         }
       });
