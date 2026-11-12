@@ -1753,7 +1753,7 @@ export async function publishReel(opts: {
   return { error: error?.message ?? null };
 }
 
-/** Uploads the selected Reel file directly to Supabase Storage. */
+/** Publishes the selected Reel through Stream while retaining its Storage source. */
 export async function publishDirectReel(opts: {
   file: File;
   title: string;
@@ -1813,6 +1813,7 @@ export async function publishDirectReel(opts: {
   const {
     url: mediaUrl,
     storagePath,
+    streamUid,
     durationSeconds,
     error: uploadError,
   } = await uploadWithProgress(
@@ -1824,7 +1825,9 @@ export async function publishDirectReel(opts: {
       opts.onProgress?.(Math.min(88, Math.round(percent * 0.88)), detail),
     IMMUTABLE_MEDIA_CACHE_CONTROL,
     {
-      cloudflareStream: false,
+      cloudflareStream: true,
+      fallbackToStorage: true,
+      requireSignedURLs: false,
       signal: opts.signal,
     },
   );
@@ -1857,7 +1860,7 @@ export async function publishDirectReel(opts: {
       kind: "reel",
       is_reel: true,
       media_url: mediaUrl,
-      cloudflare_stream_uid: null,
+      cloudflare_stream_uid: streamUid ?? null,
       video_url: `${STORAGE_BUCKETS.reels}/${storagePath}`,
       media_type: "video",
       thumbnail_url: thumbnailUrl,

@@ -143,15 +143,20 @@ export function outputSizeForQuality(
   return outputSize(metadata, definition.shortSide);
 }
 
-function targetBitrates(tier: VideoQualityTier, videoBitrateOverride?: number) {
+function targetBitrates(
+  tier: VideoQualityTier,
+  videoBitrateOverride?: number,
+  audioBitrateOverride?: number,
+) {
   const videoBitsPerSecond =
     videoBitrateOverride ??
     VIDEO_QUALITY_TIERS.find((candidate) => candidate.id === tier)?.bitrate ??
     5_000_000;
+  const audioBitsPerSecond = audioBitrateOverride ?? 128_000;
   return {
     videoBitsPerSecond,
-    audioBitsPerSecond: 128_000,
-    totalBitsPerSecond: videoBitsPerSecond + 128_000,
+    audioBitsPerSecond,
+    totalBitsPerSecond: videoBitsPerSecond + audioBitsPerSecond,
   };
 }
 
@@ -165,6 +170,7 @@ function encodeVideo(
   onProgress?: ProgressFn,
   videoBitrateOverride?: number,
   signal?: AbortSignal,
+  audioBitrateOverride?: number,
 ) {
   return new Promise<Blob>((resolve, reject) => {
     const video = document.createElement("video");
@@ -204,7 +210,7 @@ function encodeVideo(
       return;
     }
 
-    const target = targetBitrates(tier, videoBitrateOverride);
+    const target = targetBitrates(tier, videoBitrateOverride, audioBitrateOverride);
     const audioBitsPerSecond = Math.floor(target.audioBitsPerSecond * bitrateFactor);
     const videoBitsPerSecond = Math.floor(target.videoBitsPerSecond * bitrateFactor);
     let tracks: MediaStreamTrack[] = [];
@@ -415,8 +421,10 @@ export type VideoUploadBudget = {
   targetTier: VideoQualityTier;
   maxBytes: number;
   maxVideoBitrate: number;
+  audioBitrate?: number;
   minVideoBitrate?: number;
   force?: boolean;
+  mustReencode?: boolean;
   requireMaxBytes?: boolean;
   ensureFastStart?: boolean;
 };
@@ -431,7 +439,11 @@ export function getVideoUploadBudgetBitrate(
   if (!Number.isFinite(budget.maxBytes) || budget.maxBytes <= 0) {
     throw new Error("The video upload size target is invalid.");
   }
-  const audioBitrate = targetBitrates(budget.targetTier).audioBitsPerSecond;
+  const audioBitrate = targetBitrates(
+    budget.targetTier,
+    undefined,
+    budget.audioBitrate,
+  ).audioBitsPerSecond;
   const totalBudget = Math.floor((budget.maxBytes * 8) / durationSeconds);
   const minVideoBitrate = budget.minVideoBitrate ?? 300_000;
   const videoBitrate = Math.min(
@@ -477,11 +489,12 @@ export async function compressVideoBlobToBudget(
     const outputSize = outputSizeForQuality(metadata, targetTier);
     const videoBitrate = getVideoUploadBudgetBitrate(metadata.duration, budget);
     const sourceBitsPerSecond = (source.size * 8) / metadata.duration;
+    const target = targetBitrates(targetTier, undefined, budget.audioBitrate);
     const sourceMeetsBudget =
       source.size <= budget.maxBytes &&
       outputSize.width === metadata.width &&
       outputSize.height === metadata.height &&
-      sourceBitsPerSecond <= videoBitrate + targetBitrates(targetTier).audioBitsPerSecond;
+      sourceBitsPerSecond <= videoBitrate + target.audioBitsPerSecond;
     if (sourceNeedsFastStart) {
       sourceHasFastStart = await hasFastStartMp4Layout(source);
     }
@@ -504,6 +517,8 @@ export async function compressVideoBlobToBudget(
       outputSize,
       onProgress,
       videoBitrate,
+      undefined,
+      budget.audioBitrate,
     );
     const encodedNeedsFastStart =
       budget.ensureFastStart && encoded.type.toLowerCase().includes("mp4");
@@ -518,6 +533,9 @@ export async function compressVideoBlobToBudget(
       onProgress?.(100, "Optimized video ready");
       return encoded;
     }
+    if (budget.mustReencode) {
+      throw new Error("Could not produce a smaller optimized Reel video.");
+    }
     if (
       source.size <= budget.maxBytes &&
       (!sourceNeedsFastStart || sourceHasFastStart)
@@ -526,7 +544,7 @@ export async function compressVideoBlobToBudget(
     }
     throw new Error("Compression could not meet the selected video size target.");
   } catch (error) {
-    if (budget.requireMaxBytes && source.size > budget.maxBytes) {
+    if (budget.mustReencode || (budget.requireMaxBytes && source.size > budget.maxBytes)) {
       throw new Error("Compression could not meet the selected video size target.", {
         cause: error,
       });

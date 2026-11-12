@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   getReelVideoSizeError,
+  getReelOutputTargetBytes,
   getCompactVideoInputSizeError,
   getVideoUploadSizeError,
   MAX_CHAT_VIDEO_INPUT_BYTES,
@@ -31,10 +32,16 @@ test("Moment and chat video inputs stop at 200 MB", () => {
 
 test("Reel size limit is checked before a transfer begins", () => {
   assert.equal(getReelVideoSizeError(MAX_REEL_VIDEO_BYTES), null);
-  assert.match(
-    getReelVideoSizeError(MAX_REEL_VIDEO_BYTES + 1) ?? "",
-    /500 MiB.*Videos upload/,
+  assert.equal(
+    getReelVideoSizeError(MAX_REEL_VIDEO_BYTES + 1),
+    "Reel video must be under 250 MB",
   );
+});
+
+test("Reel output target scales smaller sources and caps large sources at 12 MB", () => {
+  assert.equal(getReelOutputTargetBytes(10_000_000), 5_000_000);
+  assert.equal(getReelOutputTargetBytes(250 * 1024 * 1024), 12_000_000);
+  assert.equal(getReelOutputTargetBytes(3_000_000), 3_000_000);
 });
 
 test("Long Videos retain their 2 GB limit, independent of the Reel limit", () => {

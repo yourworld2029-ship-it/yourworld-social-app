@@ -16,7 +16,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { publishDirectReel } from "@/lib/social-data";
-import { getReelVideoSizeError } from "@/lib/video-upload-limits";
+import {
+  getReelOutputTargetBytes,
+  getReelVideoSizeError,
+  MAX_REEL_OUTPUT_BYTES,
+} from "@/lib/video-upload-limits";
 import { useUploadActions } from "@/lib/upload-progress";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth-store";
@@ -34,7 +38,6 @@ import { compressVideoBlobToBudget } from "@/lib/video-compression";
 
 const MIN_REEL_SECONDS = 5;
 const MAX_REEL_SECONDS = 90;
-const REEL_MAX_UPLOAD_BYTES = 40_000_000;
 
 export const Route = createFileRoute("/create")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -172,19 +175,27 @@ function DirectReelUploadPage() {
     }
     const sourceSizeError = getReelVideoSizeError(pickedFile.size);
     if (sourceSizeError) {
+      setFile(null);
+      setDuration(null);
       setError(sourceSizeError);
+      toast.error(sourceSizeError);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
     let nextFile = pickedFile;
     if (!alreadyOptimized) {
       setCompressionPending(true);
       try {
+        const outputTargetBytes = getReelOutputTargetBytes(pickedFile.size);
         const optimized = await compressVideoBlobToBudget(pickedFile, {
-          targetTier: "1080p",
-          maxBytes: REEL_MAX_UPLOAD_BYTES,
-          maxVideoBitrate: 3_000_000,
-          minVideoBitrate: 300_000,
+          targetTier: "720p",
+          maxBytes: outputTargetBytes,
+          maxVideoBitrate: 1_500_000,
+          audioBitrate: 96_000,
+          minVideoBitrate: 150_000,
           force: true,
+          mustReencode: true,
+          requireMaxBytes: true,
         });
         const extension = optimized.type.toLowerCase().includes("webm") ? "webm" : "mp4";
         nextFile = new File(
@@ -193,22 +204,33 @@ function DirectReelUploadPage() {
           { type: optimized.type || "video/mp4", lastModified: Date.now() },
         );
       } catch (error) {
-        if (pickedFile.size > REEL_MAX_UPLOAD_BYTES) {
-          setError(error instanceof Error ? error.message : "Could not optimize this video.");
-          return;
-        }
-        // A source already within the Reel output budget does not need to be
-        // rejected just because the optional re-encode failed.
-        nextFile = pickedFile;
+        const message =
+          error instanceof Error ? error.message : "Could not optimize this video.";
+        setError(message);
+        toast.error(message);
+        return;
       } finally {
         setCompressionPending(false);
       }
+    }
+    const maxOutputBytes = alreadyOptimized
+      ? MAX_REEL_OUTPUT_BYTES
+      : getReelOutputTargetBytes(pickedFile.size);
+    if (nextFile.size > maxOutputBytes) {
+      const message = "Compression could not meet the selected Reel size target.";
+      setFile(null);
+      setDuration(null);
+      setError(message);
+      toast.error(message);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
     }
     const sizeError = getReelVideoSizeError(nextFile.size);
     if (sizeError) {
       setFile(null);
       setDuration(null);
       setError(sizeError);
+      toast.error(sizeError);
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
@@ -231,7 +253,9 @@ function DirectReelUploadPage() {
         });
         if (nativeFile) await handleFileChange(nativeFile, true);
       } catch (error) {
-        setError(error instanceof Error ? error.message : "Could not prepare this video.");
+        const message = error instanceof Error ? error.message : "Could not prepare this video.";
+        setError(message);
+        if (message === "Reel video must be under 250 MB") toast.error(message);
       }
       return;
     }
@@ -286,6 +310,13 @@ function DirectReelUploadPage() {
     const sizeError = getReelVideoSizeError(file.size);
     if (sizeError) {
       setError(sizeError);
+      toast.error(sizeError);
+      return;
+    }
+    if (file.size > MAX_REEL_OUTPUT_BYTES) {
+      const message = "Reel optimization must finish before upload.";
+      setError(message);
+      toast.error(message);
       return;
     }
     if (duration < MIN_REEL_SECONDS || duration > MAX_REEL_SECONDS) {

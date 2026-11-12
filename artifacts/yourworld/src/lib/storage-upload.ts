@@ -24,7 +24,7 @@ export type ProgressFn = UploadRequestProgress;
 export type VideoStreamUploadOptions = {
   cloudflareStream?: boolean;
   requireSignedURLs?: boolean;
-  /** Allows public long videos to use their uploaded Storage copy if Stream fails. */
+  /** Allows public videos and Reels to use their uploaded Storage copy if Stream fails. */
   fallbackToStorage?: boolean;
   /** Exposes real TUS byte counts for Long Video uploads only. */
   reportByteProgress?: boolean;
