@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.util.Log;
 
 import androidx.annotation.Nullable;
 import androidx.activity.result.ActivityResult;
@@ -130,6 +131,7 @@ public class VideoOptimizerPlugin extends Plugin {
     private boolean activeStorageFallback;
     private boolean activeReelCompatibilityMode;
     private boolean activeReelCompatibilityRetryUsed;
+    private boolean activeReelSourceStagingRetryUsed;
     private final ProgressHolder progressHolder = new ProgressHolder();
     private final Runnable progressPoll = new Runnable() {
         @Override
@@ -157,6 +159,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeStorageFallback = false;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSourceStagingRetryUsed = false;
         activeLongVideoFlow = Boolean.TRUE.equals(call.getBoolean("longVideo"));
         activeProfile = activeLongVideoFlow
                 ? "longVideo"
@@ -332,6 +335,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeLongVideoFlow = false;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSourceStagingRetryUsed = false;
         activeInputFile = source;
         activeInputContentType = contentType;
         fallbackInProgress = false;
@@ -411,6 +415,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeLongVideoFlow = false;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSourceStagingRetryUsed = false;
         activeProfile = "reel";
         mainHandler.removeCallbacks(progressPoll);
         if (transformer != null) {
@@ -784,6 +789,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeLongVideoFlow = false;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSourceStagingRetryUsed = false;
         File inputFile = activeInputFile;
         activeInputFile = null;
         activeInputContentType = null;
@@ -907,6 +913,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeLongVideoFlow = false;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSourceStagingRetryUsed = false;
         File inputFile = activeInputFile;
         activeInputFile = null;
         activeInputContentType = null;
@@ -946,7 +953,103 @@ public class VideoOptimizerPlugin extends Plugin {
             }
         }
 
-        failOptimization(call, "Video optimization failed.", cause);
+        if (!activeReelSourceStagingRetryUsed &&
+                "content".equalsIgnoreCase(input.getScheme())) {
+            activeReelSourceStagingRetryUsed = true;
+            discardActiveOutput();
+            stageReelSourceAndRetry(call, input);
+            return;
+        }
+
+        String detail = cause == null ? null : cause.getMessage();
+        String message = detail == null || detail.trim().isEmpty()
+                ? "Video optimization failed. Please try a different video or free device storage."
+                : "Video optimization failed: " + detail.trim();
+        Log.e("VideoOptimizer", "Reel optimization failed after compatibility retries", cause);
+        failOptimization(call, message, cause);
+    }
+
+    private void stageReelSourceAndRetry(PluginCall call, Uri input) {
+        long expectedSize = contentLength(input);
+        if (expectedSize > REEL_MAX_INPUT_BYTES) {
+            failOptimization(call, "Reel video must be under 250 MB", null);
+            return;
+        }
+        long requiredCacheBytes =
+                Math.max(0L, expectedSize) + REEL_MAX_OUTPUT_BYTES + 8L * 1024L * 1024L;
+        if (getContext().getCacheDir().getUsableSpace() < requiredCacheBytes) {
+            failOptimization(
+                    call,
+                    "There is not enough free device storage to prepare this Reel.",
+                    null
+            );
+            return;
+        }
+        File staged = new File(
+                getContext().getCacheDir(),
+                "yw-reel-source-" + System.currentTimeMillis() + ".tmp"
+        );
+        new Thread(() -> {
+            try (InputStream source = openInputStream(input);
+                 FileOutputStream target = new FileOutputStream(staged)) {
+                if (source == null) {
+                    throw new IOException("The selected video could not be opened.");
+                }
+                long copied = copyBoundedInputStream(source, target, REEL_MAX_INPUT_BYTES);
+                if (copied <= 0L || (expectedSize > 0L && copied != expectedSize)) {
+                    throw new IOException("The selected video could not be copied completely.");
+                }
+                target.getFD().sync();
+            } catch (Exception error) {
+                staged.delete();
+                mainHandler.post(() -> failOptimization(
+                        call,
+                        error.getMessage() == null
+                                ? "Could not prepare the selected Reel video."
+                                : error.getMessage(),
+                        error
+                ));
+                return;
+            }
+            mainHandler.post(() -> {
+                if (activeCall != call) {
+                    staged.delete();
+                    return;
+                }
+                activeInputFile = staged;
+                activeInputContentType = getContext().getContentResolver().getType(input);
+                try {
+                    startOptimization(call, Uri.fromFile(staged));
+                } catch (Exception error) {
+                    String message = error.getMessage();
+                    failOptimization(
+                            call,
+                            message == null || message.trim().isEmpty()
+                                    ? "Could not prepare this video for upload."
+                                    : message,
+                            error
+                    );
+                }
+            });
+        }, "YourWorld-reel-source-stage").start();
+    }
+
+    static long copyBoundedInputStream(
+            InputStream source,
+            java.io.OutputStream target,
+            long maxBytes
+    ) throws IOException {
+        byte[] buffer = new byte[256 * 1024];
+        long copied = 0L;
+        int read;
+        while ((read = source.read(buffer)) != -1) {
+            if (copied + read > maxBytes) {
+                throw new IOException("Reel video must be under 250 MB");
+            }
+            target.write(buffer, 0, read);
+            copied += read;
+        }
+        return copied;
     }
 
     private void discardActiveOutput() {
@@ -998,6 +1101,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeLongVideoFlow = false;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSourceStagingRetryUsed = false;
         activeProfile = "reel";
         if (output != null) output.delete();
         if (inputFile != null) inputFile.delete();

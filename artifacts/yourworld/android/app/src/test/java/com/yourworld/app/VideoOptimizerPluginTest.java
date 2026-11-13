@@ -1,11 +1,49 @@
 package com.yourworld.app;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertThrows;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import org.junit.Test;
 
 public class VideoOptimizerPluginTest {
+
+    @Test
+    public void reelCompatibilityCopyPreservesTheWholeSourceWithinItsInputLimit() throws Exception {
+        byte[] source = new byte[] { 1, 2, 3, 4, 5 };
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+
+        long copied = VideoOptimizerPlugin.copyBoundedInputStream(
+                new ByteArrayInputStream(source),
+                output,
+                source.length
+        );
+
+        assertEquals(source.length, copied);
+        assertEquals(source.length, output.size());
+        assertArrayEquals(source, output.toByteArray());
+    }
+
+    @Test
+    public void reelCompatibilityCopyRejectsAnInputThatExceedsTheLimit() {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+
+        IOException error = assertThrows(
+                IOException.class,
+                () -> VideoOptimizerPlugin.copyBoundedInputStream(
+                        new ByteArrayInputStream(new byte[] { 1, 2, 3 }),
+                        output,
+                        2
+                )
+        );
+
+        assertEquals("Reel video must be under 250 MB", error.getMessage());
+        assertEquals(0, output.size());
+    }
 
     @Test
     public void qualityTargetCanProduceSmall1080pOutputWithoutFillingTheCeiling() {
