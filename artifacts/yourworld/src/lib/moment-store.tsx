@@ -24,6 +24,7 @@ import {
 } from "@/lib/auto-delete";
 import { compressVideoBlobToBudget } from "@/lib/video-compression";
 import { getCompactVideoInputSizeError } from "@/lib/video-upload-limits";
+import { uploadOptimizedPhoto } from "@/lib/image-compress";
 import {
   compressNativeVideoBlob,
   supportsNativeVideoOptimization,
@@ -531,6 +532,43 @@ async function uploadMomentMedia(
     hinted ||
     (mediaType === "video" ? "video/mp4" : mediaType === "audio" ? "audio/mpeg" : "image/jpeg");
   let uploadBlob = blob;
+  const uploadToStorage = async (candidate: Blob) => {
+    const uploadType = candidate.type || type;
+    const ext = uploadType.includes("audio")
+      ? type.includes("wav")
+        ? "wav"
+        : type.includes("mp4") || type.includes("m4a")
+          ? "m4a"
+          : "mp3"
+      : uploadType.includes("video")
+        ? uploadType.includes("webm")
+          ? "webm"
+          : "mp4"
+        : uploadType.includes("gif")
+          ? "gif"
+          : uploadType.includes("webp")
+            ? "webp"
+            : uploadType.includes("png")
+              ? "png"
+              : "jpg";
+    const path = `${uid}/${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const { url, storagePath, error } = await uploadWithProgress(
+      STORAGE_BUCKETS.moments,
+      path,
+      candidate,
+      uploadType,
+      (percent) => onProgress?.(
+        type.startsWith("video/") ? 45 + Math.round(percent * 0.55) : percent,
+      ),
+      undefined,
+      { signal },
+    );
+    if (error && !url) throw new Error(error);
+    return storagePath ?? path;
+  };
+  if (type.startsWith("image/")) {
+    return uploadOptimizedPhoto(blob, "moment", uploadToStorage);
+  }
   if (type.startsWith("video/")) {
     const videoBlob = blob.type.startsWith("video/")
       ? blob
@@ -570,35 +608,8 @@ async function uploadMomentMedia(
       );
     }
   }
-  const uploadType = uploadBlob.type || type;
-  const ext = uploadType.includes("audio")
-    ? type.includes("wav")
-      ? "wav"
-      : type.includes("mp4") || type.includes("m4a")
-        ? "m4a"
-        : "mp3"
-    : uploadType.includes("video")
-    ? uploadType.includes("webm")
-      ? "webm"
-      : "mp4"
-    : uploadType.includes("png")
-      ? "png"
-      : "jpg";
-  const path = `${uid}/${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-  const { url, storagePath, error } = await uploadWithProgress(
-    STORAGE_BUCKETS.moments,
-    path,
-    uploadBlob,
-    uploadType,
-    (percent) => onProgress?.(
-      type.startsWith("video/") ? 45 + Math.round(percent * 0.55) : percent,
-    ),
-    undefined,
-    { signal },
-  );
-  if (error && !url) throw new Error(error);
   // Store the storage path; every viewer signs their own short-lived URL.
-  return storagePath ?? path;
+  return uploadToStorage(uploadBlob);
 }
 
 

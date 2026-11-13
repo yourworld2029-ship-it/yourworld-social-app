@@ -64,6 +64,7 @@ import {
 } from "@/lib/moment-parts";
 import { adaptiveCameraCaptureAttempts } from "@/lib/adaptive-performance";
 import { MAX_MOMENT_VIDEO_INPUT_BYTES } from "@/lib/video-upload-limits";
+import { getPhotoInputSizeError } from "@/lib/image-upload-limits";
 import { useAuth } from "@/lib/auth-store";
 import { useFollowList } from "@/lib/follow-data";
 import { resolveMediaUrl } from "@/lib/social-data";
@@ -1307,6 +1308,11 @@ function MomentCreatePage() {
     canvas.toBlob(
       (blob: Blob | null) => {
         if (!blob) return;
+        const inputSizeError = getPhotoInputSizeError("moment", blob.size);
+        if (inputSizeError) {
+          toast.error(inputSizeError);
+          return;
+        }
 
         const url =
           URL.createObjectURL(blob);
@@ -1546,6 +1552,14 @@ function MomentCreatePage() {
       toast.error("Moment videos must be 200 MB or smaller.");
       event.target.value = "";
       return;
+    }
+    if (file.type.startsWith("image/")) {
+      const inputSizeError = getPhotoInputSizeError("moment", file.size);
+      if (inputSizeError) {
+        toast.error(inputSizeError);
+        event.target.value = "";
+        return;
+      }
     }
 
     const url =

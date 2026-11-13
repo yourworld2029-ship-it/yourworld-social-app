@@ -29,7 +29,11 @@ import {
 } from "@/components/yw/ProtectedCanvasContent";
 import { ChatMessageText } from "@/components/yw/ChatRichLinkCard";
 import { ChatMessageErrorBoundary } from "@/components/yw/ChatMessageErrorBoundary";
-import { compressImageDataUrl, compressImageFile } from "@/lib/image-compress";
+import {
+  compressPhotoDataUrlForUpload,
+  compressPhotoFileForUpload,
+} from "@/lib/image-compress";
+import { getPhotoInputSizeError } from "@/lib/image-upload-limits";
 import { compressVideoBlobToBudget } from "@/lib/video-compression";
 import { getCompactVideoInputSizeError } from "@/lib/video-upload-limits";
 import {
@@ -3247,15 +3251,16 @@ function NativeChatThreadPage() {
   };
 
   const prepareImageFile = async (file: File) => {
+    const inputSizeError = getPhotoInputSizeError("chat", file.size);
+    if (inputSizeError) {
+      toast.error(inputSizeError);
+      return;
+    }
     try {
       cameraCapturedPhotoRef.current = null;
       cameraCapturedPhotoPreviewRef.current = null;
       // Compress on-device first so sending/uploading is near-instant.
-      const compressed = await compressImageFile(file, {
-        maxDim: 1080,
-        quality: 0.8,
-        maxBytes: 500_000,
-      });
+      const compressed = await compressPhotoFileForUpload(file, "chat");
       setCaption("");
       setSelectedFilter("normal");
       setShowFilters(false);
@@ -3267,6 +3272,11 @@ function NativeChatThreadPage() {
   };
 
   const handleCapturedPhoto = (file: File) => {
+    const inputSizeError = getPhotoInputSizeError("chat", file.size);
+    if (inputSizeError) {
+      toast.error(inputSizeError);
+      return;
+    }
     if (selectedImage?.startsWith("blob:")) URL.revokeObjectURL(selectedImage);
     const previewUrl = URL.createObjectURL(file);
     cameraCapturedPhotoRef.current = file;
@@ -3290,13 +3300,20 @@ function NativeChatThreadPage() {
 
   const sendCameraPhoto = async () => {
     if (!selectedImage || cameraPhotoSendInFlightRef.current) return;
-    cameraPhotoSendInFlightRef.current = true;
-    setIsSendingCameraPhoto(true);
     const originalSource = selectedImage;
     const capturedFile =
       cameraCapturedPhotoPreviewRef.current === originalSource
         ? cameraCapturedPhotoRef.current
         : null;
+    const inputSizeError = capturedFile
+      ? getPhotoInputSizeError("chat", capturedFile.size)
+      : null;
+    if (inputSizeError) {
+      toast.error(inputSizeError);
+      return;
+    }
+    cameraPhotoSendInFlightRef.current = true;
+    setIsSendingCameraPhoto(true);
     const uploadSource = capturedFile ? URL.createObjectURL(capturedFile) : originalSource;
     const localPreviewUrl = capturedFile ? URL.createObjectURL(capturedFile) : originalSource;
     const savedCaption = caption.trim();
@@ -3325,11 +3342,7 @@ function NativeChatThreadPage() {
         overlays,
         capturedFile ? { type: "image/jpeg", quality: 0.94 } : undefined,
       );
-      finalImage = await compressImageDataUrl(finalImage, {
-        maxDim: 1080,
-        quality: 0.8,
-        maxBytes: 500_000,
-      });
+      finalImage = await compressPhotoDataUrlForUpload(finalImage, "chat");
       setLocalMessages((previous) =>
         previous.map((item) =>
           item.id === pendingId ? { ...item, image: finalImage } : item,
