@@ -191,6 +191,22 @@ public class VideoOptimizerPluginTest {
     }
 
     @Test
+    public void reelCompatibilityOutputCanMissItsTargetButNeverItsHardCap() {
+        assertTrue(VideoOptimizerPlugin.canUseReelCompatibilityOutput(
+                11_500_000L,
+                12_000_000L
+        ));
+        assertTrue(!VideoOptimizerPlugin.canUseReelCompatibilityOutput(
+                12_000_001L,
+                12_000_000L
+        ));
+        assertTrue(!VideoOptimizerPlugin.canUseReelCompatibilityOutput(
+                0L,
+                12_000_000L
+        ));
+    }
+
+    @Test
     public void lowResolutionLongVideosUseTierBitratesAndACompactOutputReserve() {
         assertEquals(1_500_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(720));
         assertEquals(650_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(480));

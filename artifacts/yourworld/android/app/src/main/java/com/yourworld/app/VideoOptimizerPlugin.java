@@ -887,6 +887,13 @@ public class VideoOptimizerPlugin extends Plugin {
         );
     }
 
+    static boolean canUseReelCompatibilityOutput(
+            long outputSizeBytes,
+            long maxOutputBytes
+    ) {
+        return outputSizeBytes > 0L && outputSizeBytes <= maxOutputBytes;
+    }
+
     private boolean reuseCappedSourceAfterOptimizationFailure(
             PluginCall call,
             Uri input
@@ -1129,14 +1136,29 @@ public class VideoOptimizerPlugin extends Plugin {
         long maxOutputForSource = "reel".equals(activeProfile) && sourceSizeBytes > 0
                 ? targetOutputBytes(sourceSizeBytes)
                 : maxEncodedOutputBytes();
+        boolean reelOutput = "reel".equals(activeProfile);
         boolean validOptimizedOutput =
                 output.isFile() &&
                         output.length() > 0 &&
                         output.length() <= maxOutputForSource &&
                         (sourceSizeBytes <= 0 || output.length() < sourceSizeBytes) &&
-                        hasFastStartLayout(output);
+                        (reelOutput || hasFastStartLayout(output));
         if (!validOptimizedOutput &&
                 reuseCappedSourceAfterOptimizationFailure(call, input)) return;
+        if (!validOptimizedOutput &&
+                reelOutput &&
+                activeReelCompatibilityMode &&
+                output.isFile() &&
+                canUseReelCompatibilityOutput(
+                        output.length(),
+                        maxEncodedOutputBytes()
+                )) {
+            Log.w(
+                    "VideoOptimizer",
+                    "Using the capped Reel compatibility output; the server will prepare fast-start playback."
+            );
+            validOptimizedOutput = true;
+        }
         if (activeLongVideoFlow && output.isFile() &&
                 output.length() > MAX_LONG_VIDEO_OUTPUT_BYTES) {
             failWithoutOriginalFallback(
