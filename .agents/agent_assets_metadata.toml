@@ -574,3 +574,17 @@ mtime_ms = 1793824787947
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/ddc705a6-f881-4d94-9ab3-f12dc1633204/ba6a93e2-1e99-4485-92c2-e90d6f859cee"
 storage_version_token = "1793824822572290"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "N5tTf6Q84a3TkgPwk7PA-"
+uri = "file://artifacts/yourworld/public/downloads/yourworld-20261113T203138Z-v441-debug.apk"
+type = "unspecified"
+title = "YourWorld v1.0.441 Debug APK"
+description = "Fresh 11.5 MB Android APK with the current merged app code; debug certificate matches the previous debug build."
+logical_id = "17f2ee01-6e9c-495d-b9e9-898d7ebc5d47"
+content_hash = "sha256:fa2f4fc7c4529a75148454d68d907940527d5ead11a692821eb60382937eab3a"
+size = 12091648
+mtime_ms = 1794601898144
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/17f2ee01-6e9c-495d-b9e9-898d7ebc5d47/04446eb7-ba18-4dfa-8ec4-b9472b0f80dc"
+storage_version_token = "1794602012257208"
+content_type = "application/octet-stream"
