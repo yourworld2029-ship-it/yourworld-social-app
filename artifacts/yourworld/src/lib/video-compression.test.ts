@@ -9,6 +9,11 @@ import {
   LONG_VIDEO_AUDIO_BITRATE,
   LONG_VIDEO_MAX_OUTPUT_BITRATE,
   LONG_VIDEO_QUALITY_TARGET_BITRATE,
+  LONG_VIDEO_LOW_RES_METADATA_RESERVE_BYTES,
+  LONG_VIDEO_720P_TARGET_BITRATE,
+  LONG_VIDEO_480P_TARGET_BITRATE,
+  LONG_VIDEO_360P_TARGET_BITRATE,
+  LONG_VIDEO_240P_TARGET_BITRATE,
   MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES,
   markVideoBlobAsUploadReady,
   MAX_LONG_VIDEO_INPUT_BYTES,
@@ -187,6 +192,45 @@ test("Long Video never downscales 1080p sources and rejects output above 500 MB"
     () => getLongVideoCompressionPlan(1_000_000_000, 900, 1920, 1080),
     new RegExp(LONG_VIDEO_SIZE_LIMIT_MESSAGE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
   );
+});
+
+test("Long Video recompresses 720p through 240p inputs while preserving their resolution", () => {
+  const lowResolutionPlans = [
+    { shortSide: 720, width: 1280, height: 720, bitrate: LONG_VIDEO_720P_TARGET_BITRATE },
+    { shortSide: 480, width: 854, height: 480, bitrate: LONG_VIDEO_480P_TARGET_BITRATE },
+    { shortSide: 360, width: 640, height: 360, bitrate: LONG_VIDEO_360P_TARGET_BITRATE },
+    { shortSide: 240, width: 426, height: 240, bitrate: LONG_VIDEO_240P_TARGET_BITRATE },
+  ];
+
+  for (const source of lowResolutionPlans) {
+    const plan = getLongVideoCompressionPlan(
+      50_000_000,
+      90,
+      source.width,
+      source.height,
+    );
+    assert.equal(plan.reuseSource, false, `${source.shortSide}p should be re-encoded`);
+    assert.equal(plan.videoBitrate, source.bitrate);
+    assert.equal(
+      Math.min(
+        outputSizeForQuality(
+          { width: source.width, height: source.height, duration: 90 },
+          plan.qualityTier,
+        ).width,
+        outputSizeForQuality(
+          { width: source.width, height: source.height, duration: 90 },
+          plan.qualityTier,
+        ).height,
+      ),
+      source.shortSide,
+      `${source.shortSide}p must not be upscaled`,
+    );
+  }
+
+  const compact480p = getLongVideoCompressionPlan(50_000_000, 90, 854, 480);
+  assert.ok(compact480p.targetOutputBytes >= 8_000_000);
+  assert.ok(compact480p.targetOutputBytes <= 12_000_000);
+  assert.equal(LONG_VIDEO_LOW_RES_METADATA_RESERVE_BYTES, 1_000_000);
 });
 
 test("every valid Long Video is sent through compression regardless of source size", () => {

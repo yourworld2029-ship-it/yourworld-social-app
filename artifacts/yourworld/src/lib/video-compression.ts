@@ -644,16 +644,38 @@ export const LONG_VIDEO_AUDIO_BITRATE = 64_000;
 export const MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES = 500_000_000;
 export const LONG_VIDEO_QUALITY_TARGET_BITRATE = 5_000_000;
 export const LONG_VIDEO_MAX_OUTPUT_BITRATE = LONG_VIDEO_QUALITY_TARGET_BITRATE;
+export const LONG_VIDEO_LOW_RES_METADATA_RESERVE_BYTES = 1_000_000;
 export const LONG_VIDEO_720P_MIN_OUTPUT_BITRATE = 1_200_000;
 export const LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE = 1_800_000;
+export const LONG_VIDEO_720P_TARGET_BITRATE = 1_500_000;
+export const LONG_VIDEO_480P_MIN_OUTPUT_BITRATE = 500_000;
+export const LONG_VIDEO_480P_TARGET_BITRATE = 650_000;
+export const LONG_VIDEO_360P_MIN_OUTPUT_BITRATE = 300_000;
+export const LONG_VIDEO_360P_TARGET_BITRATE = 450_000;
+export const LONG_VIDEO_240P_MIN_OUTPUT_BITRATE = 150_000;
+export const LONG_VIDEO_240P_TARGET_BITRATE = 300_000;
 const LONG_VIDEO_METADATA_RESERVE_BYTES = 8_000_000;
 const LONG_VIDEO_ENCODER_OVERHEAD_FACTOR = 1.15;
+const LONG_VIDEO_LOW_RES_METADATA_RESERVE_PER_FRAME_BYTES = 48;
+const LONG_VIDEO_REFERENCE_FRAME_RATE = 60;
 const LONG_VIDEO_MP4_RECORDER_MIME_CANDIDATES = [
   'video/mp4;codecs="avc1.640028"',
   'video/mp4;codecs="avc1.4D401F"',
   'video/mp4;codecs="avc1.42E01E"',
   "video/mp4",
 ];
+
+function longVideoMetadataReserveBytes(sourceShortSide: number, durationSeconds: number) {
+  if (sourceShortSide > 720) return LONG_VIDEO_METADATA_RESERVE_BYTES;
+  const estimatedMetadataBytes =
+    durationSeconds *
+    LONG_VIDEO_REFERENCE_FRAME_RATE *
+    LONG_VIDEO_LOW_RES_METADATA_RESERVE_PER_FRAME_BYTES;
+  return Math.min(
+    LONG_VIDEO_METADATA_RESERVE_BYTES,
+    Math.max(LONG_VIDEO_LOW_RES_METADATA_RESERVE_BYTES, Math.ceil(estimatedMetadataBytes)),
+  );
+}
 
 export type LongVideoCompressionTier = "aggressive" | "balanced" | "light";
 
@@ -709,23 +731,41 @@ export function getLongVideoCompressionPlan(
   const tier: LongVideoCompressionTier =
     sourceBytes >= LARGE_SOURCE_COMPRESSION_REQUIRED_BYTES ? "balanced" : "light";
   const sourceShortSide = Math.min(width, height);
-  let qualityTier = qualityTierForOutput(width, height, "1080p");
+  const qualityTier = qualityTierForOutput(width, height, "1080p") ??
+    (sourceShortSide < 360 ? "360p" : null);
   if (!qualityTier) throw new Error("The selected video resolution is unsupported.");
 
   const minimumVideoBitrate =
-    qualityTier === "1080p"
-      ? LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE
-      : qualityTier === "720p"
-        ? LONG_VIDEO_720P_MIN_OUTPUT_BITRATE
-        : 300_000;
+    sourceShortSide <= 240
+      ? LONG_VIDEO_240P_MIN_OUTPUT_BITRATE
+      : sourceShortSide <= 360
+        ? LONG_VIDEO_360P_MIN_OUTPUT_BITRATE
+        : sourceShortSide <= 480
+          ? LONG_VIDEO_480P_MIN_OUTPUT_BITRATE
+          : qualityTier === "720p"
+            ? LONG_VIDEO_720P_MIN_OUTPUT_BITRATE
+            : qualityTier === "1080p"
+              ? LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE
+              : 300_000;
+  const targetVideoBitrate =
+    sourceShortSide <= 240
+      ? LONG_VIDEO_240P_TARGET_BITRATE
+      : sourceShortSide <= 360
+        ? LONG_VIDEO_360P_TARGET_BITRATE
+        : sourceShortSide <= 480
+          ? LONG_VIDEO_480P_TARGET_BITRATE
+          : qualityTier === "720p"
+            ? LONG_VIDEO_720P_TARGET_BITRATE
+            : LONG_VIDEO_QUALITY_TARGET_BITRATE;
   const sourceAverageBitrate = (sourceBytes * 8) / durationSeconds;
   const sourceVideoBitrate = Math.max(
     minimumVideoBitrate,
     Math.floor(sourceAverageBitrate - LONG_VIDEO_AUDIO_BITRATE),
   );
-  const videoBitrate = Math.min(
-    LONG_VIDEO_QUALITY_TARGET_BITRATE,
-    sourceVideoBitrate,
+  const videoBitrate = Math.min(targetVideoBitrate, sourceVideoBitrate);
+  const metadataReserveBytes = longVideoMetadataReserveBytes(
+    sourceShortSide,
+    durationSeconds,
   );
   const estimatedOutputBytes =
     Math.ceil(
@@ -733,12 +773,13 @@ export function getLongVideoCompressionPlan(
         durationSeconds *
         LONG_VIDEO_ENCODER_OVERHEAD_FACTOR) /
         8,
-    ) + LONG_VIDEO_METADATA_RESERVE_BYTES;
+    ) + metadataReserveBytes;
   if (estimatedOutputBytes > MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES) {
     throw new Error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
   }
   const reuseSource =
     sourceBytes <= MAX_LONG_VIDEO_STORAGE_BYTES &&
+    sourceShortSide > 720 &&
     sourceShortSide <= 1_080 &&
     sourceAverageBitrate <=
       LONG_VIDEO_QUALITY_TARGET_BITRATE + LONG_VIDEO_AUDIO_BITRATE;
@@ -866,7 +907,10 @@ export async function compressLongVideoByTier(
     const mimeType = selectLongVideoRecorderMimeType();
     if (!mimeType) throw new Error("This device cannot encode the selected long video.");
 
-    const outputSize = outputSizeForQuality(metadata, plan.qualityTier);
+    const outputSize =
+      Math.min(metadata.width, metadata.height) <= 720
+        ? { width: even(metadata.width), height: even(metadata.height) }
+        : outputSizeForQuality(metadata, plan.qualityTier);
     const encoded = await encodeVideo(
       sourceUrl,
       metadata,

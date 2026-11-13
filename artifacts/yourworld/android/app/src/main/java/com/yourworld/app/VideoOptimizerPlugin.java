@@ -72,6 +72,9 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final int MAX_SHORT_SIDE = 1080;
     private static final int CHAT_MAX_SHORT_SIDE = 1080;
     private static final int MP4_FRONT_METADATA_RESERVE_BYTES = 8 * 1024 * 1024;
+    private static final int LONG_VIDEO_LOW_RES_METADATA_RESERVE_BYTES = 1_000_000;
+    private static final int LONG_VIDEO_LOW_RES_METADATA_RESERVE_PER_FRAME_BYTES = 48;
+    private static final int LONG_VIDEO_REFERENCE_FRAME_RATE = 60;
     private static final long MIN_LARGE_OUTPUT_BYTES = 200_000_000L;
     private static final long MAX_LARGE_OUTPUT_BYTES = 300_000_000L;
     static final long MAX_LONG_VIDEO_OUTPUT_BYTES = 500_000_000L;
@@ -116,6 +119,8 @@ public class VideoOptimizerPlugin extends Plugin {
     private long stagedTransferExpectedBytes;
     private long stagedTransferReceivedBytes;
     private String activeProfile = "reel";
+    private int activeLongVideoSourceShortSide;
+    private long activeLongVideoDurationMs;
     private boolean fallbackInProgress;
     private boolean activeLongVideoFlow;
     private boolean activeStorageFallback;
@@ -480,6 +485,10 @@ public class VideoOptimizerPlugin extends Plugin {
         final int sourceWidth = width;
         final int sourceHeight = height;
         int sourceShortSide = Math.min(width, height);
+        if (activeLongVideoFlow) {
+            activeLongVideoSourceShortSide = sourceShortSide;
+            activeLongVideoDurationMs = durationMs;
+        }
         int maxShortSide = activeLongVideoFlow
                 ? longVideoTargetShortSide(sourceShortSide)
                 : activeMaxShortSide();
@@ -513,6 +522,7 @@ public class VideoOptimizerPlugin extends Plugin {
                     : maxVideoBitrate + audioBitrate;
             if (inputSize > 0 &&
                     inputSize <= maxEncodedOutputBytes() &&
+                    sourceShortSide > 720 &&
                     sourceShortSide <= MAX_SHORT_SIDE &&
                     averageSourceBitrate <= maxVideoBitrate + audioBitrate) {
                 copyOriginalToCache(call, input, inputSize);
@@ -1080,6 +1090,33 @@ public class VideoOptimizerPlugin extends Plugin {
         return Math.min(sourceShortSide, MAX_SHORT_SIDE);
     }
 
+    static int longVideoTargetBitrateForShortSide(int sourceShortSide) {
+        if (sourceShortSide <= 240) return 300_000;
+        if (sourceShortSide <= 360) return 450_000;
+        if (sourceShortSide <= 480) return 650_000;
+        if (sourceShortSide <= 720) return 1_500_000;
+        return LONG_VIDEO_QUALITY_TARGET_BITRATE;
+    }
+
+    static int longVideoMinimumBitrateForShortSide(int sourceShortSide) {
+        if (sourceShortSide <= 240) return 150_000;
+        if (sourceShortSide <= 360) return 300_000;
+        if (sourceShortSide <= 480) return 500_000;
+        if (sourceShortSide <= 720) return MIN_LONG_VIDEO_720P_BITRATE;
+        return MIN_LONG_VIDEO_1080P_BITRATE;
+    }
+
+    static int longVideoMetadataReserveBytes(int sourceShortSide, long durationMs) {
+        if (sourceShortSide > 720) return MP4_FRONT_METADATA_RESERVE_BYTES;
+        long estimatedMetadataBytes =
+                durationMs * LONG_VIDEO_REFERENCE_FRAME_RATE *
+                        LONG_VIDEO_LOW_RES_METADATA_RESERVE_PER_FRAME_BYTES / 1_000L;
+        return (int) Math.min(
+                MP4_FRONT_METADATA_RESERVE_BYTES,
+                Math.max(LONG_VIDEO_LOW_RES_METADATA_RESERVE_BYTES, estimatedMetadataBytes)
+        );
+    }
+
     static int longVideoQualityTargetBitrate(
             long sourceBytes,
             long durationMs,
@@ -1103,7 +1140,7 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private int activeMaxVideoBitrate(int shortSide) {
-        if (activeLongVideoFlow) return LONG_VIDEO_QUALITY_TARGET_BITRATE;
+        if (activeLongVideoFlow) return longVideoTargetBitrateForShortSide(shortSide);
         if ("reel".equals(activeProfile)) {
             return activeReelCompatibilityMode ? 1_000_000 : MAX_REEL_VIDEO_BITRATE;
         }
@@ -1113,7 +1150,13 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private int activeMetadataReserveBytes() {
-        return activeLongVideoFlow || "longVideo".equals(activeProfile)
+        if (activeLongVideoFlow) {
+            return longVideoMetadataReserveBytes(
+                    activeLongVideoSourceShortSide,
+                    activeLongVideoDurationMs
+            );
+        }
+        return "longVideo".equals(activeProfile)
                 ? MP4_FRONT_METADATA_RESERVE_BYTES
                 : 512_000;
     }
@@ -1206,9 +1249,7 @@ public class VideoOptimizerPlugin extends Plugin {
             int audioBitrate,
             int outputShortSide
     ) {
-        return outputShortSide >= 1_080
-                ? MIN_LONG_VIDEO_1080P_BITRATE
-                : MIN_LONG_VIDEO_720P_BITRATE;
+        return longVideoMinimumBitrateForShortSide(outputShortSide);
     }
 
     static long estimateMinimumLongVideoOutputBytes(

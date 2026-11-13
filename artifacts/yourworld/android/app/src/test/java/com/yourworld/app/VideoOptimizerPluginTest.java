@@ -34,6 +34,40 @@ public class VideoOptimizerPluginTest {
     public void longVideoOutputNeverDownscalesBelow1080pBecauseOfTheSizeCeiling() {
         assertEquals(1_080, VideoOptimizerPlugin.longVideoTargetShortSide(1_920));
         assertEquals(720, VideoOptimizerPlugin.longVideoTargetShortSide(720));
+        assertEquals(240, VideoOptimizerPlugin.longVideoTargetShortSide(240));
+    }
+
+    @Test
+    public void lowResolutionLongVideosUseTierBitratesAndACompactOutputReserve() {
+        assertEquals(1_500_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(720));
+        assertEquals(650_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(480));
+        assertEquals(450_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(360));
+        assertEquals(300_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(240));
+        assertEquals(1_200_000, VideoOptimizerPlugin.longVideoMinimumBitrateForShortSide(720));
+        assertEquals(500_000, VideoOptimizerPlugin.longVideoMinimumBitrateForShortSide(480));
+        assertEquals(300_000, VideoOptimizerPlugin.longVideoMinimumBitrateForShortSide(360));
+        assertEquals(150_000, VideoOptimizerPlugin.longVideoMinimumBitrateForShortSide(240));
+
+        int videoBitrate = VideoOptimizerPlugin.longVideoQualityTargetBitrate(
+                50_000_000L,
+                90_000L,
+                96_000,
+                VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(480),
+                VideoOptimizerPlugin.longVideoMinimumBitrateForShortSide(480)
+        );
+        long estimatedOutputBytes = VideoOptimizerPlugin.estimateMinimumLongVideoOutputBytes(
+                90_000L,
+                videoBitrate + 96_000,
+                VideoOptimizerPlugin.longVideoMetadataReserveBytes(480, 90_000L)
+        );
+
+        assertEquals(650_000, videoBitrate);
+        assertTrue(estimatedOutputBytes >= 8_000_000L);
+        assertTrue(estimatedOutputBytes <= 12_000_000L);
+        assertEquals(
+                8 * 1024 * 1024,
+                VideoOptimizerPlugin.longVideoMetadataReserveBytes(480, 3_600_000L)
+        );
     }
 
     @Test
