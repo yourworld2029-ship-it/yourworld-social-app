@@ -29,10 +29,13 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.Metadata;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.effect.Presentation;
 import androidx.media3.muxer.Mp4Muxer;
+import androidx.media3.muxer.BufferInfo;
 import androidx.media3.muxer.Muxer;
 import androidx.media3.muxer.MuxerException;
 import androidx.media3.transformer.AudioEncoderSettings;
@@ -53,6 +56,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
 import java.util.Locale;
 import java.util.Collections;
 
@@ -833,12 +837,46 @@ public class VideoOptimizerPlugin extends Plugin {
             @Override
             public Muxer create(String path) throws MuxerException {
                 try {
-                    return new Mp4Muxer.Builder(new FileOutputStream(path))
+                    Muxer muxer = new Mp4Muxer.Builder(new FileOutputStream(path))
                             .setAttemptStreamableOutputEnabled(true)
                             .experimentalSetFreeSpaceAfterFileTypeBox(
                                     activeMetadataReserveBytes()
                             )
                             .build();
+                    return new Muxer() {
+                        @Override
+                        public int addTrack(Format format) throws MuxerException {
+                            return muxer.addTrack(format);
+                        }
+
+                        @Override
+                        public void writeSampleData(
+                                int trackIndex,
+                                ByteBuffer data,
+                                BufferInfo bufferInfo
+                        ) throws MuxerException {
+                            muxer.writeSampleData(trackIndex, data, bufferInfo);
+                        }
+
+                        @Override
+                        public void addMetadataEntry(Metadata.Entry metadata) {
+                            try {
+                                muxer.addMetadataEntry(metadata);
+                            } catch (IllegalArgumentException error) {
+                                if (!isUnsupportedMuxerMetadataError(error)) throw error;
+                                Log.w(
+                                        "VideoOptimizer",
+                                        "Dropping unsupported source metadata: " +
+                                                metadata.getClass().getSimpleName()
+                                );
+                            }
+                        }
+
+                        @Override
+                        public void close() throws MuxerException {
+                            muxer.close();
+                        }
+                    };
                 } catch (IOException error) {
                     throw new MuxerException("Could not create the optimized MP4 file.", error);
                 }
@@ -850,7 +888,16 @@ public class VideoOptimizerPlugin extends Plugin {
             ) {
                 return supportedTypes.getSupportedSampleMimeTypes(trackType);
             }
+
+            @Override
+            public boolean supportsWritingNegativeTimestampsInEditList() {
+                return supportedTypes.supportsWritingNegativeTimestampsInEditList();
+            }
         };
+    }
+
+    static boolean isUnsupportedMuxerMetadataError(IllegalArgumentException error) {
+        return error != null && "Unsupported metadata".equals(error.getMessage());
     }
 
     private void completeOptimization(

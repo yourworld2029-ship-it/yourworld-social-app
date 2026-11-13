@@ -7,4 +7,8 @@ AndroidX Media3 `ExportException` can have a generic message such as “Unexpect
 
 **Why:** The app UI otherwise hides the cause of native export failures, encouraging repeated speculative changes to encoding settings.
 
-**How to apply:** When handling `ExportException`, log the full throwable and report its error code plus the deepest safe cause message. Do not change encoding or upload policy based only on a generic top-level message.
+Media3 `Mp4Muxer` can throw `IllegalArgumentException("Unsupported metadata")` when a source carries metadata entries it cannot write. This metadata is not required to encode the video content.
+
+**Why:** The muxer otherwise aborts the entire compression even though video and audio samples are valid.
+
+**How to apply:** Ignore only the exact unsupported-metadata exception at the muxer boundary; propagate every other error. When handling `ExportException`, log the full throwable and report its error code plus the deepest safe cause message. Do not change encoding or upload policy based only on a generic top-level message.

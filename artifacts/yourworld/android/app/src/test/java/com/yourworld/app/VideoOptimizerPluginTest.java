@@ -59,6 +59,16 @@ public class VideoOptimizerPluginTest {
     }
 
     @Test
+    public void muxerOnlyDropsMetadataMarkedUnsupported() {
+        assertTrue(VideoOptimizerPlugin.isUnsupportedMuxerMetadataError(
+                new IllegalArgumentException("Unsupported metadata")
+        ));
+        assertTrue(!VideoOptimizerPlugin.isUnsupportedMuxerMetadataError(
+                new IllegalArgumentException("Invalid track format")
+        ));
+    }
+
+    @Test
     public void qualityTargetCanProduceSmall1080pOutputWithoutFillingTheCeiling() {
         long durationMs = 3L * 60L * 1_000L;
         int audioBitrate = 96_000;
