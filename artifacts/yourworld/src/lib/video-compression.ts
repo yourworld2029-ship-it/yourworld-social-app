@@ -4,6 +4,7 @@ import {
   qualityTierFromDimensions,
   type VideoQualityTier,
 } from "@/lib/video-quality";
+import { LONG_VIDEO_SIZE_LIMIT_MESSAGE } from "@/lib/video-upload-limits";
 
 const OPTIMIZING_LABEL = "Preparing optimized video...";
 const UPLOAD_MAX_TIER: VideoQualityTier = "1080p";
@@ -634,16 +635,17 @@ export async function optimizeVideoSource(
 }
 
 export const MAX_LONG_VIDEO_INPUT_BYTES = 2_000_000_000;
-export const MAX_LONG_VIDEO_STORAGE_BYTES = 300_000_000;
+export const MAX_LONG_VIDEO_STORAGE_BYTES = 500_000_000;
 export const MAX_LONG_VIDEO_REQUIRED_COMPRESSION_BYTES =
   LARGE_SOURCE_COMPRESSION_REQUIRED_BYTES;
-export const MAX_LONG_VIDEO_LOCAL_COMPRESSION_BYTES = 300 * 1024 * 1024;
+export const MAX_LONG_VIDEO_LOCAL_COMPRESSION_BYTES = 500 * 1024 * 1024;
 export const MAX_LONG_VIDEO_LOCAL_COMPRESSION_DURATION_SECONDS = 5 * 60;
 export const LONG_VIDEO_AUDIO_BITRATE = 64_000;
-export const MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES = 300_000_000;
-export const LONG_VIDEO_MIN_OUTPUT_BITRATE = 1_200_000;
+export const MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES = 500_000_000;
+export const LONG_VIDEO_QUALITY_TARGET_BITRATE = 5_000_000;
+export const LONG_VIDEO_MAX_OUTPUT_BITRATE = LONG_VIDEO_QUALITY_TARGET_BITRATE;
+export const LONG_VIDEO_720P_MIN_OUTPUT_BITRATE = 1_200_000;
 export const LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE = 1_800_000;
-export const LONG_VIDEO_MAX_OUTPUT_BITRATE = 2_500_000;
 const LONG_VIDEO_METADATA_RESERVE_BYTES = 8_000_000;
 const LONG_VIDEO_ENCODER_OVERHEAD_FACTOR = 1.15;
 const LONG_VIDEO_MP4_RECORDER_MIME_CANDIDATES = [
@@ -660,7 +662,6 @@ export type LongVideoCompressionPlan = {
   qualityTier: VideoQualityTier;
   targetOutputBytes: number;
   videoBitrate: number;
-  minimumVideoBitrate: number;
   reuseSource: boolean;
 };
 
@@ -696,10 +697,10 @@ export function getLongVideoCompressionPlan(
     throw new Error("The selected video file is empty or invalid.");
   }
   if (sourceBytes > MAX_LONG_VIDEO_INPUT_BYTES) {
-    throw new Error("Videos must be 2 GB or smaller.");
+    throw new Error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
   }
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
-    throw new Error("The selected video duration is invalid.");
+    throw new Error("The selected video could not be prepared.");
   }
   if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
     throw new Error("The selected video dimensions are invalid.");
@@ -711,73 +712,42 @@ export function getLongVideoCompressionPlan(
   let qualityTier = qualityTierForOutput(width, height, "1080p");
   if (!qualityTier) throw new Error("The selected video resolution is unsupported.");
 
-  const minBitrateForQuality = (quality: VideoQualityTier) =>
-    quality === "1080p"
+  const minimumVideoBitrate =
+    qualityTier === "1080p"
       ? LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE
-      : LONG_VIDEO_MIN_OUTPUT_BITRATE;
-  const minimumOutputBytesForQuality = (quality: VideoQualityTier) =>
+      : qualityTier === "720p"
+        ? LONG_VIDEO_720P_MIN_OUTPUT_BITRATE
+        : 300_000;
+  const sourceAverageBitrate = (sourceBytes * 8) / durationSeconds;
+  const sourceVideoBitrate = Math.max(
+    minimumVideoBitrate,
+    Math.floor(sourceAverageBitrate - LONG_VIDEO_AUDIO_BITRATE),
+  );
+  const videoBitrate = Math.min(
+    LONG_VIDEO_QUALITY_TARGET_BITRATE,
+    sourceVideoBitrate,
+  );
+  const estimatedOutputBytes =
     Math.ceil(
-      ((minBitrateForQuality(quality) + LONG_VIDEO_AUDIO_BITRATE) *
+      ((videoBitrate + LONG_VIDEO_AUDIO_BITRATE) *
         durationSeconds *
         LONG_VIDEO_ENCODER_OVERHEAD_FACTOR) /
         8,
     ) + LONG_VIDEO_METADATA_RESERVE_BYTES;
-
-  let minimumVideoBitrate = minBitrateForQuality(qualityTier);
-  let minimumOutputBytes = minimumOutputBytesForQuality(qualityTier);
-  if (
-    minimumOutputBytes > MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES &&
-    sourceShortSide > 720
-  ) {
-    qualityTier = qualityTierForOutput(width, height, "720p") ?? qualityTier;
-    minimumVideoBitrate = minBitrateForQuality(qualityTier);
-    minimumOutputBytes = minimumOutputBytesForQuality(qualityTier);
+  if (estimatedOutputBytes > MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES) {
+    throw new Error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
   }
-  if (minimumOutputBytes > MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES) {
-    throw new Error(
-      "This video is too long to fit within 300 MB while preserving HD quality.",
-    );
-  }
-
-  const reductionTargetBytes = Math.max(
-    1,
-    Math.min(
-      MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES,
-      Math.round(sourceBytes * 0.2),
-    ),
-  );
-  const targetOutputBytes = Math.max(reductionTargetBytes, minimumOutputBytes);
-  const reuseSource = targetOutputBytes >= sourceBytes;
-  if (reuseSource && sourceBytes > MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES) {
-    throw new Error(
-      "This video cannot fit within 300 MB while preserving its HD quality.",
-    );
-  }
-
-  // MediaRecorder accepts bitrate targets, not CRF. The minimum video bitrate
-  // is a hard floor; if the size goal cannot support it, the output target was
-  // raised or this plan will preserve a source that already fits the ceiling.
-  const targetMediaBytes = Math.max(
-    1,
-    targetOutputBytes - LONG_VIDEO_METADATA_RESERVE_BYTES,
-  );
-  const targetTotalBitrate =
-    (targetMediaBytes * 8) /
-    durationSeconds /
-    LONG_VIDEO_ENCODER_OVERHEAD_FACTOR;
-  const videoBitrate = Math.max(
-    minimumVideoBitrate,
-    Math.min(
-      LONG_VIDEO_MAX_OUTPUT_BITRATE,
-      Math.floor(targetTotalBitrate - LONG_VIDEO_AUDIO_BITRATE),
-    ),
-  );
+  const reuseSource =
+    sourceBytes <= MAX_LONG_VIDEO_STORAGE_BYTES &&
+    sourceShortSide <= 1_080 &&
+    sourceAverageBitrate <=
+      LONG_VIDEO_QUALITY_TARGET_BITRATE + LONG_VIDEO_AUDIO_BITRATE;
+  const targetOutputBytes = reuseSource ? sourceBytes : estimatedOutputBytes;
   return {
     tier,
     qualityTier,
     targetOutputBytes: reuseSource ? sourceBytes : targetOutputBytes,
     videoBitrate,
-    minimumVideoBitrate,
     reuseSource,
   };
 }
@@ -843,10 +813,13 @@ export async function compressLongVideoByTier(
   options: { signal?: AbortSignal; onProgress?: ProgressFn; force?: boolean } = {},
 ): Promise<LongVideoCompressionResult> {
   if (source.size > MAX_LONG_VIDEO_INPUT_BYTES) {
-    throw new Error("Videos must be 2 GB or smaller.");
+    throw new Error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
   }
 
   if (isVideoBlobUploadReady(source)) {
+    if (source.size > MAX_LONG_VIDEO_STORAGE_BYTES) {
+      throw new Error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
+    }
     return {
       blob: source,
       width: null,
@@ -909,10 +882,12 @@ export async function compressLongVideoByTier(
     if (options.signal?.aborted) {
       throw new DOMException("Video compression was cancelled.", "AbortError");
     }
+    if (encoded.size > MAX_LONG_VIDEO_STORAGE_BYTES) {
+      throw new Error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
+    }
     const isUsableCompressedFile =
       encoded.size > 0 &&
       encoded.size < source.size &&
-      encoded.size <= plan.targetOutputBytes &&
       await hasFastStartMp4Layout(encoded);
     if (!isUsableCompressedFile) {
       throw new Error("Could not produce an optimized video within the HD size target.");

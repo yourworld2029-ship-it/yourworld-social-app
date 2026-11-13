@@ -2,6 +2,8 @@ export const MAX_REEL_VIDEO_BYTES = 250 * 1024 * 1024;
 export const MAX_REEL_OUTPUT_BYTES = 12_000_000;
 const MIN_REEL_OUTPUT_TARGET_BYTES = 4_000_000;
 export const MAX_LONG_VIDEO_BYTES = 2_000_000_000;
+export const LONG_VIDEO_SIZE_LIMIT_MESSAGE =
+  "Maximum video upload limit is 2 GB.";
 export const MAX_MOMENT_VIDEO_INPUT_BYTES = 200_000_000;
 export const MAX_CHAT_VIDEO_INPUT_BYTES = 200_000_000;
 
@@ -30,7 +32,7 @@ export function getVideoUploadSizeError(
     return "Reel video must be under 250 MB";
   }
   if (bucket === "videos" && sizeBytes > MAX_LONG_VIDEO_BYTES) {
-    return "Videos must be 2 GB or smaller.";
+    return LONG_VIDEO_SIZE_LIMIT_MESSAGE;
   }
   return null;
 }

@@ -39,6 +39,7 @@ import {
   type LongVideoCompressionResult,
 } from "@/lib/video-compression";
 import type { ProgressFn } from "@/lib/storage-upload";
+import { LONG_VIDEO_SIZE_LIMIT_MESSAGE } from "@/lib/video-upload-limits";
 import {
   pickAndOptimizeNativeVideo,
   supportsNativeVideoOptimization,
@@ -48,8 +49,7 @@ type AccessOption = "public" | "vip" | "paid";
 const MIN_PAID_VIDEO_PRICE = 10;
 const MAX_PAID_VIDEO_PRICE = 9999;
 const MIN_FREE_STORAGE_BYTES = 400_000_000;
-const LOW_STORAGE_MESSAGE =
-  "Please free up at least 500 MB space to optimize and upload video.";
+const LOW_STORAGE_MESSAGE = "Please free up device storage and try again.";
 
 export const Route = createFileRoute("/video/upload")({
   head: () => ({
@@ -152,7 +152,7 @@ function VideoUploadPage() {
       return;
     }
     if (file.size > MAX_LONG_VIDEO_INPUT_BYTES) {
-      toast.error("Videos must be 2 GB or smaller.");
+      toast.error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
       return;
     }
     compressionAbortRef.current?.abort();
@@ -215,7 +215,7 @@ function VideoUploadPage() {
         throw new DOMException("Video compression was cancelled.", "AbortError");
       }
       if (optimized.blob === file && file.size > MAX_LONG_VIDEO_STORAGE_BYTES) {
-        throw new Error("Could not compress this video within the 300 MB upload limit.");
+        throw new Error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
       }
       return optimized;
     })();
@@ -228,12 +228,14 @@ function VideoUploadPage() {
     }).catch((error: unknown) => {
       if (controller.signal.aborted || selectedFileRef.current !== file) return;
       const message = error instanceof Error ? error.message : "";
-      if (message === LOW_STORAGE_MESSAGE) {
+      if (message === LONG_VIDEO_SIZE_LIMIT_MESSAGE) {
+        toast.error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
+      } else if (message === LOW_STORAGE_MESSAGE) {
         toast.error(LOW_STORAGE_MESSAGE);
       } else {
         console.warn("Long-video compression failed; the original will not be uploaded.", error);
         if (!uploadSubmittedRef.current) {
-          toast.error(message || "Could not compress this video. Please try again.");
+          toast.error("Could not prepare this video. Please try again.");
         }
       }
       compressionResultRef.current = null;
@@ -255,7 +257,14 @@ function VideoUploadPage() {
       });
       if (nativeFile && mountedRef.current) pickVideo(nativeFile, true);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not prepare this video.");
+      const message = error instanceof Error ? error.message : "";
+      toast.error(
+        message === LONG_VIDEO_SIZE_LIMIT_MESSAGE
+          ? LONG_VIDEO_SIZE_LIMIT_MESSAGE
+          : message === LOW_STORAGE_MESSAGE
+            ? LOW_STORAGE_MESSAGE
+            : "Could not prepare this video. Please try again.",
+      );
     } finally {
       if (mountedRef.current) setCompressionPending(false);
     }
@@ -400,7 +409,7 @@ function VideoUploadPage() {
       return;
     }
     if (selectedFile.size > MAX_LONG_VIDEO_INPUT_BYTES) {
-      toast.error("Videos must be 2 GB or smaller.");
+      toast.error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
       return;
     }
     if (duration === null || duration < MIN_DURATION) {
@@ -431,11 +440,11 @@ function VideoUploadPage() {
     const pendingCompression = compressionPromiseRef.current;
     const needsCompression = !readyVideo;
     if (readyVideo && readyVideo.blob.size > MAX_LONG_VIDEO_STORAGE_BYTES) {
-      toast.error("Long videos must be 300 MB or smaller after optimization.");
+      toast.error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
       return;
     }
     if (needsCompression && !pendingCompression) {
-      toast.error("Could not start compression for this video. Choose another file and try again.");
+      toast.error("Could not prepare this video. Please choose it again and try.");
       return;
     }
 
@@ -518,7 +527,7 @@ function VideoUploadPage() {
           if (signal.aborted) return { error: "Upload cancelled" };
           if (finalVideo.blob.size > MAX_LONG_VIDEO_STORAGE_BYTES) {
             return {
-              error: "Long videos must be 300 MB or smaller after optimization.",
+              error: LONG_VIDEO_SIZE_LIMIT_MESSAGE,
             };
           }
         }

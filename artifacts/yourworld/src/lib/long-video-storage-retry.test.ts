@@ -29,7 +29,7 @@ test("retries a storage size rejection with a smaller compressed Long Video blob
     error: "Storage upload failed (413 Payload Too Large).",
   };
 
-  const retry = await retryLongVideoUploadWithCompression({
+  const retry = await retryLongVideoUploadWithCompression<{ error: string | null }>({
     source,
     initialResult,
     maxBytes: 500,
@@ -97,5 +97,24 @@ test("never retries with an unchanged or still-oversized Long Video file", async
   });
 
   assert.equal(uploadCalls, 0);
-  assert.match(retry.result.error ?? "", /2 GB storage limit/i);
+  assert.equal(retry.result.error, "Maximum video upload limit is 2 GB.");
+});
+
+test("accepts a Long Video retry output exactly at the configured ceiling", async () => {
+  const source = new Blob([new Uint8Array(600)], { type: "video/mp4" });
+  const output = new Blob([new Uint8Array(500)], { type: "video/mp4" });
+  let retrySource: Blob | null = null;
+  const retry = await retryLongVideoUploadWithCompression<{ error: string | null }>({
+    source,
+    initialResult: { error: "The object exceeded the maximum allowed size." },
+    maxBytes: output.size,
+    compress: async () => makeCompressedResult(output),
+    upload: async (file) => {
+      retrySource = file;
+      return { error: null };
+    },
+  });
+
+  assert.equal(retrySource, output);
+  assert.equal(retry.result.error, null);
 });

@@ -35,6 +35,7 @@ import {
   compressLongVideoByTier,
   optimizeVideoBlob,
 } from "@/lib/video-compression";
+import { LONG_VIDEO_SIZE_LIMIT_MESSAGE } from "@/lib/video-upload-limits";
 import { generateVideoThumbnail, sampleVideoFrames } from "@/lib/video-frames";
 import {
   uploadVideoThumbnail,
@@ -491,7 +492,7 @@ export async function publishLongVideo(opts: {
     (opts.sourceSizeBytes ?? 0) > MAX_LONG_VIDEO_INPUT_BYTES ||
     (opts.file?.size ?? 0) > MAX_LONG_VIDEO_INPUT_BYTES
   ) {
-    return { error: "Videos must be 2 GB or smaller." };
+    return { error: LONG_VIDEO_SIZE_LIMIT_MESSAGE };
   }
 
   if (opts.seriesTitle?.trim() || opts.episodeNumber?.trim()) {
@@ -524,7 +525,7 @@ export async function publishLongVideo(opts: {
     }
   }
   if (sourceBlob && sourceBlob.size > MAX_LONG_VIDEO_INPUT_BYTES) {
-    return { error: "Videos must be 2 GB or smaller." };
+    return { error: LONG_VIDEO_SIZE_LIMIT_MESSAGE };
   }
   let mediaUrl = opts.fileUrl;
   let uploadedSourcePath: string | null = null;

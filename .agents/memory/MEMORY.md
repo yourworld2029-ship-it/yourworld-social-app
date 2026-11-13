@@ -15,6 +15,7 @@
 - [Live-only replay playback](live-replay-video-integration.md) — use a standard player via a backing post, but exclude live replays from regular profile video grids and feeds.
 - [Live replay deletion](live-replay-deletion.md) — owner-check storage paths, but don't let missing or detached files block replay-record cleanup.
 - [Low-memory media policy](low-memory-media.md) — target 2–3 GB Android phones conservatively; screen-sized display buffers are disposable, unlike offline downloads.
+- [Long Video hardware encoding](long-video-hardware-encoding.md) — keep Long Video on hardware bitrate targeting; the user chose this instead of adding a software CRF encoder.
 - [Weak-network media adaptation](weak-network-media-adaptation.md) — start HLS low, then adapt to measured throughput; recover transient fatal network errors before abandoning playback.
 - [Persistent video player](persistent-video-player.md) — keep one active feed source, release inactive Reel sources, and reuse active frames for poster fallbacks.
 - [Watermarked video downloads](watermarked-reel-downloads.md) — use the creator-watermarked export for Reels and horizontal/vertical videos; never fall back to unwatermarked bytes.

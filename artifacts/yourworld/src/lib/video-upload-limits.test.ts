@@ -51,7 +51,7 @@ test("Long Videos retain their 2 GB limit, independent of the Reel limit", () =>
   );
   assert.match(
     getVideoUploadSizeError("videos", "video/mp4", MAX_LONG_VIDEO_BYTES + 1) ?? "",
-    /2 GB or smaller/,
+    /^Maximum video upload limit is 2 GB\.$/,
   );
   assert.equal(
     getVideoUploadSizeError("videos", "video/mp4", MAX_REEL_VIDEO_BYTES + 1),

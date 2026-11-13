@@ -8,53 +8,51 @@ import org.junit.Test;
 public class VideoOptimizerPluginTest {
 
     @Test
-    public void multiHourLongVideosUseBitratesThatFitThe300MbCap() {
-        long[] durationsMs = {
-                3L * 60L * 60L * 1_000L,
-                5L * 60L * 60L * 1_000L,
-                8L * 60L * 60L * 1_000L
-        };
+    public void qualityTargetCanProduceSmall1080pOutputWithoutFillingTheCeiling() {
+        long durationMs = 3L * 60L * 1_000L;
+        int audioBitrate = 96_000;
+        int videoBitrate = VideoOptimizerPlugin.longVideoQualityTargetBitrate(
+                2_000_000_000L,
+                durationMs,
+                audioBitrate,
+                VideoOptimizerPlugin.LONG_VIDEO_QUALITY_TARGET_BITRATE,
+                1_800_000
+        );
+        long estimatedBytes = VideoOptimizerPlugin.estimateMinimumLongVideoOutputBytes(
+                durationMs,
+                videoBitrate + audioBitrate,
+                8L * 1024L * 1024L
+        );
 
-        for (long durationMs : durationsMs) {
-            int audioBitrate = VideoOptimizerPlugin.longVideoAudioBitrate(
-                    durationMs,
-                    300_000_000L
-            );
-            int minimumVideoBitrate =
-                    VideoOptimizerPlugin.longVideoMinimumVideoBitrate(
-                            durationMs,
-                            300_000_000L
-                    );
-            long estimatedMinimumBytes =
-                    VideoOptimizerPlugin.estimateMinimumLongVideoOutputBytes(
-                            durationMs,
-                            audioBitrate + minimumVideoBitrate,
-                            8L * 1024L * 1024L
-                    );
-
-            assertTrue(audioBitrate > 0);
-            assertTrue(minimumVideoBitrate > 0);
-            assertTrue(
-                    "minimum estimated output must fit 300 MB for " + durationMs + " ms",
-                    estimatedMinimumBytes < 300_000_000L
-            );
-        }
+        assertEquals(VideoOptimizerPlugin.LONG_VIDEO_QUALITY_TARGET_BITRATE, videoBitrate);
+        assertTrue(estimatedBytes >= 80_000_000L);
+        assertTrue(estimatedBytes <= 150_000_000L);
+        assertEquals(500_000_000L, VideoOptimizerPlugin.MAX_LONG_VIDEO_OUTPUT_BYTES);
     }
 
     @Test
-    public void shortLongVideosKeepTheExistingAudioAndVideoQualityFloor() {
-        long durationMs = 30L * 60L * 1_000L;
+    public void longVideoOutputNeverDownscalesBelow1080pBecauseOfTheSizeCeiling() {
+        assertEquals(1_080, VideoOptimizerPlugin.longVideoTargetShortSide(1_920));
+        assertEquals(720, VideoOptimizerPlugin.longVideoTargetShortSide(720));
+    }
 
-        assertEquals(
-                128_000,
-                VideoOptimizerPlugin.longVideoAudioBitrate(durationMs, 300_000_000L)
+    @Test
+    public void largeQualityTargetIsRejectedInsteadOfLoweringQualityToFit500Mb() {
+        long durationMs = 15L * 60L * 1_000L;
+        int videoBitrate = VideoOptimizerPlugin.longVideoQualityTargetBitrate(
+                2_000_000_000L,
+                durationMs,
+                96_000,
+                VideoOptimizerPlugin.LONG_VIDEO_QUALITY_TARGET_BITRATE,
+                1_800_000
         );
-        assertEquals(
-                150_000,
-                VideoOptimizerPlugin.longVideoMinimumVideoBitrate(
-                        durationMs,
-                        300_000_000L
-                )
+        long estimatedBytes = VideoOptimizerPlugin.estimateMinimumLongVideoOutputBytes(
+                durationMs,
+                videoBitrate + 96_000,
+                8L * 1024L * 1024L
         );
+
+        assertEquals(VideoOptimizerPlugin.LONG_VIDEO_QUALITY_TARGET_BITRATE, videoBitrate);
+        assertTrue(estimatedBytes > VideoOptimizerPlugin.MAX_LONG_VIDEO_OUTPUT_BYTES);
     }
 }

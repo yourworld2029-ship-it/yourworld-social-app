@@ -7,9 +7,8 @@ import {
   getVideoUploadBudgetBitrate,
   hasFastStartMp4Layout,
   LONG_VIDEO_AUDIO_BITRATE,
-  LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE,
   LONG_VIDEO_MAX_OUTPUT_BITRATE,
-  LONG_VIDEO_MIN_OUTPUT_BITRATE,
+  LONG_VIDEO_QUALITY_TARGET_BITRATE,
   MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES,
   markVideoBlobAsUploadReady,
   MAX_LONG_VIDEO_INPUT_BYTES,
@@ -23,6 +22,7 @@ import {
   shouldAttemptLongVideoLocalCompression,
   VIDEO_UPLOAD_BITRATE,
 } from "./video-compression";
+import { LONG_VIDEO_SIZE_LIMIT_MESSAGE } from "./video-upload-limits";
 
 test("prefers compatible MP4 recording and falls back to AV1 or WebM", () => {
   assert.equal(
@@ -140,56 +140,52 @@ test("direct-upload fallback bypasses browser-side video re-encoding", async () 
   assert.equal(await optimizeVideoBlob(original), original);
 });
 
-test("long-video compression targets roughly 80% reduction with HD floors", () => {
-  assert.deepEqual(getLongVideoCompressionPlan(500_000_000, 300), {
-    tier: "balanced",
-    qualityTier: "1080p",
-    targetOutputBytes: 100_000_000,
-    videoBitrate: Math.floor(
-      ((100_000_000 - 8_000_000) * 8) / 300 / 1.15 - LONG_VIDEO_AUDIO_BITRATE,
-    ),
-    minimumVideoBitrate: LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE,
-    reuseSource: false,
-  });
-  assert.equal(getLongVideoCompressionPlan(1_000_000_000, 300).targetOutputBytes, 200_000_000);
-  assert.equal(MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES, 300_000_000);
-  assert.equal(
-    getLongVideoCompressionPlan(1_000_000_000, 600).videoBitrate,
-    Math.floor(((200_000_000 - 8_000_000) * 8) / 600 / 1.15 - LONG_VIDEO_AUDIO_BITRATE),
-  );
-  assert.deepEqual(
-    getLongVideoCompressionPlan(499_999_999, 300).targetOutputBytes,
-    100_000_000,
-  );
+test("Long Video uses a quality-first 1080p bitrate target without a forced output size", () => {
+  const plan = getLongVideoCompressionPlan(2_000_000_000, 180);
+  assert.equal(plan.tier, "balanced");
+  assert.equal(plan.qualityTier, "1080p");
+  assert.equal(plan.videoBitrate, LONG_VIDEO_QUALITY_TARGET_BITRATE);
+  assert.ok(plan.targetOutputBytes >= 80_000_000);
+  assert.ok(plan.targetOutputBytes <= 150_000_000);
+  assert.equal(plan.reuseSource, false);
+
+  const longerPlan = getLongVideoCompressionPlan(500_000_000, 600);
+  assert.equal(longerPlan.videoBitrate, LONG_VIDEO_QUALITY_TARGET_BITRATE);
+  assert.ok(longerPlan.targetOutputBytes > 400_000_000);
+  assert.equal(longerPlan.reuseSource, false);
+
+  const alreadyCompact = getLongVideoCompressionPlan(100_000_000, 300);
+  assert.equal(alreadyCompact.reuseSource, true);
+  assert.equal(alreadyCompact.targetOutputBytes, 100_000_000);
+
+  assert.equal(MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES, 500_000_000);
+  assert.equal(LONG_VIDEO_MAX_OUTPUT_BITRATE, LONG_VIDEO_QUALITY_TARGET_BITRATE);
+  assert.equal(LONG_VIDEO_AUDIO_BITRATE, 64_000);
   assert.equal(getLongVideoCompressionPlan(100_000_000, 300).tier, "light");
   assert.equal(getLongVideoCompressionPlan(99_999_999, 300).tier, "light");
   assert.equal(MAX_LONG_VIDEO_INPUT_BYTES, 2_000_000_000);
-  assert.equal(MAX_LONG_VIDEO_STORAGE_BYTES, 300_000_000);
+  assert.equal(MAX_LONG_VIDEO_STORAGE_BYTES, 500_000_000);
   assert.equal(MAX_LONG_VIDEO_REQUIRED_COMPRESSION_BYTES, 250_000_000);
 });
 
 test("long-video planning rejects files over the strict 2 GB input limit", () => {
   assert.throws(
     () => getLongVideoCompressionPlan(MAX_LONG_VIDEO_INPUT_BYTES + 1, 300),
-    /2 GB or smaller/,
+    new RegExp(LONG_VIDEO_SIZE_LIMIT_MESSAGE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
   );
 });
 
-test("long-video bitrate preserves 720p and 1080p quality floors", () => {
-  const plan = getLongVideoCompressionPlan(500_000_000, 850);
-  assert.ok(plan.videoBitrate >= LONG_VIDEO_1080P_MIN_OUTPUT_BITRATE);
+test("Long Video never downscales 1080p sources and rejects output above 500 MB", () => {
+  const plan = getLongVideoCompressionPlan(500_000_000, 600, 1920, 1080);
+  assert.equal(plan.qualityTier, "1080p");
+  assert.equal(plan.videoBitrate, LONG_VIDEO_QUALITY_TARGET_BITRATE);
   assert.ok(plan.videoBitrate <= LONG_VIDEO_MAX_OUTPUT_BITRATE);
   assert.ok(plan.targetOutputBytes <= MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES);
-  assert.equal(LONG_VIDEO_AUDIO_BITRATE, 64_000);
-  const plan720p = getLongVideoCompressionPlan(1_000_000_000, 1_300, 1280, 720);
+  const plan720p = getLongVideoCompressionPlan(1_000_000_000, 600, 1280, 720);
   assert.equal(plan720p.qualityTier, "720p");
-  assert.ok(plan720p.videoBitrate >= LONG_VIDEO_MIN_OUTPUT_BITRATE);
-  const constrainedLongPlan = getLongVideoCompressionPlan(1_000_000_000, 1_300, 1920, 1080);
-  assert.equal(constrainedLongPlan.qualityTier, "720p");
-  assert.ok(constrainedLongPlan.targetOutputBytes <= MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES);
   assert.throws(
-    () => getLongVideoCompressionPlan(500_000_000, 20_000),
-    /too long to fit within 300 MB while preserving HD quality/,
+    () => getLongVideoCompressionPlan(1_000_000_000, 900, 1920, 1080),
+    new RegExp(LONG_VIDEO_SIZE_LIMIT_MESSAGE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
   );
 });
 
