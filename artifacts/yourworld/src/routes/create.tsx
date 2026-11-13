@@ -81,6 +81,7 @@ function DirectReelUploadPage() {
   const [publishing, setPublishing] = useState(false);
   const [compressionPending, setCompressionPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const nativePickerInProgressRef = useRef(false);
 
   useEffect(() => {
     if (!file) {
@@ -244,9 +245,15 @@ function DirectReelUploadPage() {
   };
 
   const chooseVideo = async () => {
-    if (publishing || compressionPending) return;
+    if (
+      publishing ||
+      compressionPending ||
+      nativePickerInProgressRef.current
+    ) return;
     setError(null);
     if (supportsNativeVideoOptimization()) {
+      nativePickerInProgressRef.current = true;
+      setCompressionPending(true);
       try {
         const nativeFile = await pickAndOptimizeNativeVideo(() => undefined, {
           profile: "reel",
@@ -256,6 +263,9 @@ function DirectReelUploadPage() {
         const message = error instanceof Error ? error.message : "Could not prepare this video.";
         setError(message);
         if (message === "Reel video must be under 250 MB") toast.error(message);
+      } finally {
+        nativePickerInProgressRef.current = false;
+        setCompressionPending(false);
       }
       return;
     }
@@ -513,7 +523,7 @@ function DirectReelUploadPage() {
             <button
               type="button"
               onClick={() => void chooseVideo()}
-              disabled={publishing}
+              disabled={publishing || compressionPending}
               className="mx-auto flex aspect-[9/16] w-full max-w-sm flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-white/20 bg-zinc-900 text-center transition hover:border-pink-400/70 hover:bg-zinc-800"
             >
               <span className="grid h-14 w-14 place-items-center rounded-full bg-pink-500/15 text-pink-300">
