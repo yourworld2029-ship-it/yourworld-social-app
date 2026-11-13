@@ -8,26 +8,31 @@ import {
 } from "@/lib/national-award";
 import {
   VERIFICATION_DOCUMENT_MAX_BYTES,
-  VERIFICATION_VIDEO_MAX_BYTES,
+  VERIFICATION_VIDEO_OUTPUT_MAX_BYTES,
+  VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR,
   validateVerificationDocumentFile,
   validateVerificationVideoSize,
 } from "@/lib/verification-upload-rules";
+import {
+  optimizeVerificationDocumentImage,
+  optimizeVerificationIntroductionVideo,
+} from "@/lib/verification-media-optimization";
 
 const evidenceBucket = "national-award-evidence";
 const maxCertificateSize = VERIFICATION_DOCUMENT_MAX_BYTES;
 const maxIdentitySize = VERIFICATION_DOCUMENT_MAX_BYTES;
-const maxIntroductionSize = VERIFICATION_VIDEO_MAX_BYTES;
+const maxIntroductionSize = VERIFICATION_VIDEO_OUTPUT_MAX_BYTES;
 
 const allowedMimeTypes: Record<NationalAwardEvidenceKind, Set<string>> = {
-  certificate: new Set(["application/pdf", "image/jpeg", "image/png"]),
+  certificate: new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
   introduction: new Set(["video/mp4", "video/webm", "video/quicktime"]),
-  identity: new Set(["application/pdf", "image/jpeg", "image/png"]),
+  identity: new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
 };
 
 export async function validateNationalAwardIntroductionVideo(file: File) {
   validateVerificationVideoSize(file);
   if (!allowedMimeTypes.introduction.has(file.type) || file.size <= 0) {
-    throw new Error("Choose an MP4, WebM, or MOV introduction video under 50 MB.");
+    throw new Error("Choose an MP4, WebM, or MOV introduction video.");
   }
 
   const previewUrl = URL.createObjectURL(file);
@@ -65,10 +70,20 @@ export async function uploadNationalAwardEvidence(
   if (!userId) throw new Error("Sign in before uploading verification evidence.");
   await assertNationalAwardEvidenceEditable({ data: { kind } });
 
-  const contentType =
+  let uploadFile = file;
+  let contentType =
     kind === "introduction" ? file.type : validateVerificationDocumentFile(file);
   if (kind === "introduction") {
     await validateNationalAwardIntroductionVideo(file);
+    uploadFile = await optimizeVerificationIntroductionVideo(file);
+    if (uploadFile.size > VERIFICATION_VIDEO_OUTPUT_MAX_BYTES) {
+      throw new Error(VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR);
+    }
+    await validateNationalAwardIntroductionVideo(uploadFile);
+    contentType = uploadFile.type || "video/mp4";
+  } else if (contentType.startsWith("image/")) {
+    uploadFile = await optimizeVerificationDocumentImage(file, contentType);
+    contentType = uploadFile.type || contentType;
   }
 
   const maxSize =
@@ -79,27 +94,27 @@ export async function uploadNationalAwardEvidence(
         : maxCertificateSize;
   if (
     !allowedMimeTypes[kind].has(contentType) ||
-    file.size <= 0 ||
-    file.size > maxSize
+    uploadFile.size <= 0 ||
+    uploadFile.size > maxSize
   ) {
     throw new Error(
       kind === "introduction"
-        ? "Choose an MP4, WebM, or MOV introduction video under 50 MB."
+        ? VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR
         : kind === "identity"
-          ? "Choose Aadhaar, Indian Passport, or Voter ID as a PDF, JPG, or PNG under 10 MB."
-          : "Choose a PDF, JPG, or PNG certificate under 10 MB.",
+          ? "Choose Aadhaar, Indian Passport, or Voter ID as a PDF, JPG, PNG, or WebP under 20 MB."
+          : "Choose a PDF, JPG, PNG, or WebP certificate under 20 MB.",
     );
   }
 
   const path = `${userId}/${kind}/evidence`;
-  const { error } = await supabase.storage.from(evidenceBucket).upload(path, file, {
+  const { error } = await supabase.storage.from(evidenceBucket).upload(path, uploadFile, {
     cacheControl: "3600",
     contentType,
     upsert: true,
   });
   if (error) throw new Error(`Could not upload this file: ${error.message}`);
 
-  const name = file.name
+  const name = uploadFile.name
     .replace(/[\\/]/g, " ")
     .split("")
     .map((character) => {
@@ -115,7 +130,7 @@ export async function uploadNationalAwardEvidence(
     path,
     name: name || "Evidence file",
     mimeType: contentType,
-    size: file.size,
+    size: uploadFile.size,
   };
 }
 

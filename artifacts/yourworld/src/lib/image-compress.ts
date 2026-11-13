@@ -3,6 +3,7 @@
 type Options = {
   maxDim?: number;
   quality?: number;
+  qualitySteps?: number[];
   maxBytes?: number;
 };
 
@@ -30,7 +31,12 @@ export async function compressImageBlob(
   source: Blob,
   options: Options = {},
 ): Promise<Blob> {
-  const { maxDim = 1080, quality = 0.8, maxBytes = 500_000 } = options;
+  const {
+    maxDim = 1080,
+    quality = 0.8,
+    qualitySteps = [quality, 0.75, 0.7, 0.65],
+    maxBytes = 500_000,
+  } = options;
   if (!source.type.startsWith("image/") || source.type === "image/gif") return source;
 
   const sourceUrl = URL.createObjectURL(source);
@@ -53,7 +59,7 @@ export async function compressImageBlob(
 
     let best: Blob | null = null;
     for (const type of ["image/webp", "image/jpeg"]) {
-      for (const nextQuality of [quality, 0.75, 0.7, 0.65]) {
+      for (const nextQuality of qualitySteps) {
         const result = await canvasToBlob(canvas, type, nextQuality);
         if (!result || result.type !== type) break;
         if (!best || result.size < best.size) best = result;

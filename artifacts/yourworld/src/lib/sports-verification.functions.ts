@@ -20,8 +20,8 @@ import {
 import {
   VERIFICATION_DOCUMENT_MAX_BYTES,
   VERIFICATION_DOCUMENT_SIZE_ERROR,
-  VERIFICATION_VIDEO_MAX_BYTES,
-  VERIFICATION_VIDEO_SIZE_ERROR,
+  VERIFICATION_VIDEO_OUTPUT_MAX_BYTES,
+  VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR,
 } from "@/lib/verification-upload-rules";
 
 export const SPORTS_VERIFICATION_DUPLICATE_MESSAGE =
@@ -400,7 +400,7 @@ async function verifyStoredIndianIdentityProof(
   const size = Number(metadata.size ?? 0);
   if (
     !file ||
-    !new Set(["application/pdf", "image/jpeg", "image/png"]).has(mimeType) ||
+    !new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]).has(mimeType) ||
     !Number.isFinite(size) ||
     size <= 0 ||
     size > VERIFICATION_DOCUMENT_MAX_BYTES
@@ -435,7 +435,7 @@ async function verifyStoredSportsDocument(
   const metadata = (file?.metadata ?? {}) as Record<string, unknown>;
   const mimeType = String(metadata.mimetype ?? metadata.contentType ?? "").toLowerCase();
   const size = Number(metadata.size ?? 0);
-  if (!file || !new Set(["application/pdf", "image/jpeg", "image/png"]).has(mimeType) ||
+  if (!file || !new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]).has(mimeType) ||
       !Number.isFinite(size) || size <= 0 || size > VERIFICATION_DOCUMENT_MAX_BYTES) {
     throw new Error(
       size > VERIFICATION_DOCUMENT_MAX_BYTES
@@ -465,10 +465,10 @@ async function verifyStoredSportsIntroduction(
   const mimeType = String(metadata.mimetype ?? metadata.contentType ?? "").toLowerCase();
   const size = Number(metadata.size ?? 0);
   if (!file || !new Set(["video/mp4", "video/webm", "video/quicktime"]).has(mimeType) ||
-      !Number.isFinite(size) || size <= 0 || size > VERIFICATION_VIDEO_MAX_BYTES) {
+      !Number.isFinite(size) || size <= 0 || size > VERIFICATION_VIDEO_OUTPUT_MAX_BYTES) {
     throw new Error(
-      size > VERIFICATION_VIDEO_MAX_BYTES
-        ? VERIFICATION_VIDEO_SIZE_ERROR
+      size > VERIFICATION_VIDEO_OUTPUT_MAX_BYTES
+        ? VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR
         : "Upload a valid MP4, WebM, or MOV Sports Introduction video.",
     );
   }

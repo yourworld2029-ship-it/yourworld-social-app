@@ -10,7 +10,14 @@ export function validateCoachDiplomaSelection(files: readonly File[]) {
 
   const mimeTypes = files.map(validateVerificationDocumentFile);
   if (files.length === 1) return "single" as const;
-  if (mimeTypes.every((mimeType) => mimeType === "image/jpeg" || mimeType === "image/png")) {
+  if (
+    mimeTypes.every(
+      (mimeType) =>
+        mimeType === "image/jpeg" ||
+        mimeType === "image/png" ||
+        mimeType === "image/webp",
+    )
+  ) {
     return "image-pair" as const;
   }
 
@@ -31,7 +38,30 @@ function readImageAsDataUrl(file: File): Promise<string> {
         reject(new Error(`Could not read ${file.name}.`));
         return;
       }
-      resolve(reader.result);
+      if (file.type !== "image/webp") {
+        resolve(reader.result);
+        return;
+      }
+
+      const image = new Image();
+      image.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext("2d");
+        if (!context) {
+          reject(new Error(`Could not prepare ${file.name} for the diploma PDF.`));
+          return;
+        }
+        context.drawImage(image, 0, 0);
+        try {
+          resolve(canvas.toDataURL("image/png"));
+        } catch {
+          reject(new Error(`Could not prepare ${file.name} for the diploma PDF.`));
+        }
+      };
+      image.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+      image.src = reader.result;
     };
     reader.readAsDataURL(file);
   });
@@ -85,7 +115,7 @@ export async function prepareCoachDiplomaUpload(files: readonly File[]): Promise
   });
 
   const combinedPdf = pdf.output("blob");
-  if (combinedPdf.size > 10 * 1024 * 1024) throw new Error(VERIFICATION_DOCUMENT_SIZE_ERROR);
+  if (combinedPdf.size > 20_000_000) throw new Error(VERIFICATION_DOCUMENT_SIZE_ERROR);
 
   const file = new File([combinedPdf], "coaching-diploma-front-back.pdf", {
     type: "application/pdf",

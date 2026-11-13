@@ -832,7 +832,7 @@ export function NationalAwardVerificationDialog({
                   <EvidenceUpload
                     kind="identity"
                     label="Aadhaar / Indian Passport / Voter ID"
-                    hint="A reviewer must confirm the document is Indian-issued."
+                    hint="PDF up to 20 MB, or JPG/PNG/WebP image up to 20 MB; images are optimized on this device."
                     accept={VERIFICATION_DOCUMENT_ACCEPT}
                     error={fieldErrors.indianIdentityProof?.message}
                     evidence={values.indianIdentityProof}
@@ -854,7 +854,7 @@ export function NationalAwardVerificationDialog({
                   <EvidenceUpload
                     kind="certificate"
                     label="Certificate / Gazette"
-                    hint="Upload a private certificate or gazette image/PDF."
+                    hint="Private PDF up to 20 MB, or JPG/PNG/WebP image up to 20 MB; images are optimized on this device."
                     accept={VERIFICATION_DOCUMENT_ACCEPT}
                     error={fieldErrors.certificate?.message}
                     evidence={values.certificate}

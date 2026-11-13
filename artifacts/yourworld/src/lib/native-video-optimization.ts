@@ -5,6 +5,10 @@ import {
   markVideoBlobAsUploadReady,
 } from "@/lib/video-compression";
 import { getCompactVideoInputSizeError } from "@/lib/video-upload-limits";
+import {
+  VERIFICATION_VIDEO_MAX_BYTES,
+  VERIFICATION_VIDEO_SIZE_ERROR,
+} from "@/lib/verification-upload-rules";
 
 type VideoOptimizerPlugin = {
   pickAndOptimize(options?: { longVideo?: boolean; profile?: CompressionProfile }): Promise<{
@@ -47,7 +51,7 @@ type VideoOptimizerPlugin = {
   ): Promise<PluginListenerHandle>;
 };
 
-export type CompressionProfile = "reel" | "moment" | "chat";
+export type CompressionProfile = "reel" | "moment" | "chat" | "verification";
 
 const VideoOptimizer = registerPlugin<VideoOptimizerPlugin>("VideoOptimizer");
 
@@ -158,7 +162,11 @@ export async function compressNativeVideoBlob(
   const inputSizeError =
     profile === "reel"
       ? null
-      : getCompactVideoInputSizeError(profile, source.size);
+      : profile === "verification"
+        ? source.size > VERIFICATION_VIDEO_MAX_BYTES
+          ? VERIFICATION_VIDEO_SIZE_ERROR
+          : null
+        : getCompactVideoInputSizeError(profile, source.size);
   if (inputSizeError) throw new Error(inputSizeError);
   const transferId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const chunkBytes = 768 * 1024;

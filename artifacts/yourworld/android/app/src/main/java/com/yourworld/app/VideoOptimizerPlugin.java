@@ -88,8 +88,10 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final long REEL_MAX_INPUT_BYTES = 250L * 1024L * 1024L;
     private static final long MOMENT_MAX_INPUT_BYTES = 200_000_000L;
     private static final long CHAT_MAX_INPUT_BYTES = 200_000_000L;
+    private static final long VERIFICATION_MAX_INPUT_BYTES = 200_000_000L;
     private static final long MOMENT_MAX_OUTPUT_BYTES = 20_000_000L;
     private static final long CHAT_MAX_OUTPUT_BYTES = 20_000_000L;
+    private static final long VERIFICATION_MAX_OUTPUT_BYTES = 25_000_000L;
     private static final long MAX_INPUT_BYTES = 2_000_000_000L;
     private static final int MIN_VIDEO_BITRATE = 150_000;
     private static final int MIN_REEL_VIDEO_BITRATE = 150_000;
@@ -102,6 +104,8 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final int MIN_COMPACT_VIDEO_BITRATE = 300_000;
     private static final int MAX_CHAT_VIDEO_BITRATE = 4_000_000;
     private static final int MAX_MOMENT_VIDEO_BITRATE = 4_000_000;
+    private static final int MAX_VERIFICATION_VIDEO_BITRATE = 3_600_000;
+    private static final int MIN_VERIFICATION_1080P_BITRATE = 1_200_000;
     private static final int MAX_REEL_VIDEO_BITRATE = 1_500_000;
     private static final int TRANSFER_CHUNK_MAX_BYTES = 1_048_576;
 
@@ -1039,6 +1043,9 @@ public class VideoOptimizerPlugin extends Plugin {
         if ("moment".equals(activeProfile) || "chat".equals(activeProfile)) {
             return Math.min(maxTargetBytes, Math.max(15_000_000L, inputSize / 2L));
         }
+        if ("verification".equals(activeProfile)) {
+            return Math.min(maxTargetBytes, Math.max(1L, inputSize / 2L));
+        }
         return Math.min(maxTargetBytes, Math.max(MIN_LARGE_OUTPUT_BYTES, inputSize / 2L));
     }
 
@@ -1046,6 +1053,7 @@ public class VideoOptimizerPlugin extends Plugin {
         if (activeLongVideoFlow) return MAX_LONG_VIDEO_OUTPUT_BYTES;
         if ("moment".equals(activeProfile)) return MOMENT_MAX_OUTPUT_BYTES;
         if ("chat".equals(activeProfile)) return CHAT_MAX_OUTPUT_BYTES;
+        if ("verification".equals(activeProfile)) return VERIFICATION_MAX_OUTPUT_BYTES;
         if ("reel".equals(activeProfile)) return REEL_MAX_OUTPUT_BYTES;
         return MAX_LARGE_OUTPUT_BYTES;
     }
@@ -1076,7 +1084,9 @@ public class VideoOptimizerPlugin extends Plugin {
         if (!activeLongVideoFlow) {
             return "reel".equals(activeProfile)
                     ? MIN_REEL_VIDEO_BITRATE
-                    : MIN_COMPACT_VIDEO_BITRATE;
+                    : "verification".equals(activeProfile)
+                            ? verificationMinimumVideoBitrate(outputShortSide)
+                            : MIN_COMPACT_VIDEO_BITRATE;
         }
         return longVideoMinimumVideoBitrate(
                 durationMs,
@@ -1104,6 +1114,22 @@ public class VideoOptimizerPlugin extends Plugin {
         if (sourceShortSide <= 480) return 500_000;
         if (sourceShortSide <= 720) return MIN_LONG_VIDEO_720P_BITRATE;
         return MIN_LONG_VIDEO_1080P_BITRATE;
+    }
+
+    static int verificationMaxVideoBitrate(int sourceShortSide) {
+        if (sourceShortSide <= 240) return 350_000;
+        if (sourceShortSide <= 360) return 600_000;
+        if (sourceShortSide <= 480) return 950_000;
+        if (sourceShortSide <= 720) return 1_800_000;
+        return MAX_VERIFICATION_VIDEO_BITRATE;
+    }
+
+    static int verificationMinimumVideoBitrate(int sourceShortSide) {
+        if (sourceShortSide <= 240) return 150_000;
+        if (sourceShortSide <= 360) return 250_000;
+        if (sourceShortSide <= 480) return 400_000;
+        if (sourceShortSide <= 720) return 800_000;
+        return MIN_VERIFICATION_1080P_BITRATE;
     }
 
     static int longVideoMetadataReserveBytes(int sourceShortSide, long durationMs) {
@@ -1146,6 +1172,7 @@ public class VideoOptimizerPlugin extends Plugin {
         }
         if ("moment".equals(activeProfile)) return MAX_MOMENT_VIDEO_BITRATE;
         if ("chat".equals(activeProfile)) return MAX_CHAT_VIDEO_BITRATE;
+        if ("verification".equals(activeProfile)) return verificationMaxVideoBitrate(shortSide);
         return MAX_MOMENT_VIDEO_BITRATE;
     }
 
@@ -1162,7 +1189,8 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private boolean profileMayReuseCompliantSource() {
-        return "moment".equals(activeProfile) || "chat".equals(activeProfile);
+        return "moment".equals(activeProfile) || "chat".equals(activeProfile) ||
+                "verification".equals(activeProfile);
     }
 
     private boolean sourceMeetsProfileConstraints(
@@ -1182,13 +1210,15 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private static String normalizedProfile(String profile) {
-        if ("moment".equals(profile) || "chat".equals(profile)) return profile;
+        if ("moment".equals(profile) || "chat".equals(profile) ||
+                "verification".equals(profile)) return profile;
         return "reel".equals(profile) ? profile : "reel";
     }
 
     private static long maxInputBytesForProfile(String profile) {
         if ("moment".equals(profile)) return MOMENT_MAX_INPUT_BYTES;
         if ("chat".equals(profile)) return CHAT_MAX_INPUT_BYTES;
+        if ("verification".equals(profile)) return VERIFICATION_MAX_INPUT_BYTES;
         if ("reel".equals(profile)) return REEL_MAX_INPUT_BYTES;
         return MAX_INPUT_BYTES;
     }
@@ -1197,6 +1227,7 @@ public class VideoOptimizerPlugin extends Plugin {
         if ("reel".equals(profile)) return "Reel video must be under 250 MB";
         if ("moment".equals(profile)) return "Moment videos must be 200 MB or smaller.";
         if ("chat".equals(profile)) return "Chat videos must be 200 MB or smaller.";
+        if ("verification".equals(profile)) return "Maximum video upload limit is 200 MB.";
         return "The selected video could not be transferred for compression.";
     }
 

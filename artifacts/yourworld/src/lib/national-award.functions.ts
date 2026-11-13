@@ -24,26 +24,27 @@ import {
 } from "@/lib/sports-country";
 import {
   VERIFICATION_DOCUMENT_MAX_BYTES,
-  VERIFICATION_VIDEO_MAX_BYTES,
   VERIFICATION_DOCUMENT_SIZE_ERROR,
-  VERIFICATION_VIDEO_SIZE_ERROR,
+  VERIFICATION_VIDEO_OUTPUT_MAX_BYTES,
+  VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR,
 } from "@/lib/verification-upload-rules";
 
 const evidenceBucket = "national-award-evidence";
 const maxCertificateSize = VERIFICATION_DOCUMENT_MAX_BYTES;
 const maxIdentitySize = VERIFICATION_DOCUMENT_MAX_BYTES;
-const maxIntroductionSize = VERIFICATION_VIDEO_MAX_BYTES;
+const maxIntroductionSize = VERIFICATION_VIDEO_OUTPUT_MAX_BYTES;
 const certificateMimeTypes = new Set([
   "application/pdf",
   "image/jpeg",
   "image/png",
+  "image/webp",
 ]);
 const introductionMimeTypes = new Set([
   "video/mp4",
   "video/webm",
   "video/quicktime",
 ]);
-const identityMimeTypes = new Set(["application/pdf", "image/jpeg", "image/png"]);
+const identityMimeTypes = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
 
 type NationalAwardRow = {
   user_id: string;
@@ -273,12 +274,12 @@ async function findStoredEvidence(
     throw new Error(
       size > maxSize
         ? kind === "introduction"
-          ? VERIFICATION_VIDEO_SIZE_ERROR
+          ? VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR
           : VERIFICATION_DOCUMENT_SIZE_ERROR
         : kind === "certificate"
-          ? "Use a PDF, JPG, or PNG certificate."
+          ? "Use a PDF, JPG, PNG, or WebP certificate."
           : kind === "identity"
-            ? "Use Aadhaar, Indian Passport, or Voter ID as a PDF, JPG, or PNG."
+            ? "Use Aadhaar, Indian Passport, or Voter ID as a PDF, JPG, PNG, or WebP."
             : "Use an MP4, WebM, or MOV introduction video.",
     );
   }

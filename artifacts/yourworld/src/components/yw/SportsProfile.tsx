@@ -1946,9 +1946,10 @@ function SportsVerificationDetailsSection({
               </p>
             </div>
             <div className="rounded-xl border border-amber-200/15 bg-amber-200/[0.04] px-3 py-2 text-xs leading-5 text-amber-100/90">
-              Document Quality Note: All uploaded documents, passport pages, and certificates must
-              be crystal clear and fully readable with all 4 corners visible. Blurry or cut-off
-              uploads will be rejected.
+              Document Quality Note: PDF, JPG, PNG, and WebP certificate/identity files are
+              accepted up to 20 MB. Images are optimized on this device to a maximum 1920 px edge;
+              PDFs stay unchanged. Keep all four corners visible and ensure names, stamps, and
+              signatures remain readable. Tournament photos keep their existing limit.
             </div>
             <VerificationEvidenceRow
               accept={VERIFICATION_DOCUMENT_ACCEPT}

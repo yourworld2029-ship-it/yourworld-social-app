@@ -18,9 +18,15 @@ import type { OwnerProfileCacheSnapshot } from "@/lib/profile-cache";
 import { isEvidenceFlaggedForReview } from "@/lib/verification-review";
 import {
   VERIFICATION_DOCUMENT_MAX_BYTES,
+  VERIFICATION_VIDEO_OUTPUT_MAX_BYTES,
+  VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR,
   validateVerificationDocumentFile,
   validateVerificationVideoSize,
 } from "@/lib/verification-upload-rules";
+import {
+  optimizeVerificationDocumentImage,
+  optimizeVerificationIntroductionVideo,
+} from "@/lib/verification-media-optimization";
 import {
   countProfileMediaRows,
   fetchCompleteProfilePosts,
@@ -607,29 +613,29 @@ const verificationEvidenceRules: Record<
   { allowedTypes: Set<string>; maxBytes: number; message: string }
 > = {
   sportsCertificate: {
-    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png"]),
+    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
     maxBytes: VERIFICATION_DOCUMENT_MAX_BYTES,
-    message: "Upload a PDF, JPG, or PNG sports certificate up to 10 MB.",
+    message: "Upload a PDF, JPG, PNG, or WebP sports certificate up to 20 MB.",
   },
   passportFirstPage: {
-    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png"]),
+    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
     maxBytes: VERIFICATION_DOCUMENT_MAX_BYTES,
-    message: "Upload a PDF, JPG, or PNG passport page up to 10 MB.",
+    message: "Upload a PDF, JPG, PNG, or WebP passport page up to 20 MB.",
   },
   passportLastPage: {
-    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png"]),
+    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
     maxBytes: VERIFICATION_DOCUMENT_MAX_BYTES,
-    message: "Upload a PDF, JPG, or PNG passport page up to 10 MB.",
+    message: "Upload a PDF, JPG, PNG, or WebP passport page up to 20 MB.",
   },
   passportVisaStampPage: {
-    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png"]),
+    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
     maxBytes: VERIFICATION_DOCUMENT_MAX_BYTES,
-    message: "Upload a PDF, JPG, or PNG visa/stamp page up to 10 MB.",
+    message: "Upload a PDF, JPG, PNG, or WebP visa/stamp page up to 20 MB.",
   },
   passportVisaStampPage2: {
-    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png"]),
+    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
     maxBytes: VERIFICATION_DOCUMENT_MAX_BYTES,
-    message: "Upload a PDF, JPG, or PNG visa/stamp page up to 10 MB.",
+    message: "Upload a PDF, JPG, PNG, or WebP visa/stamp page up to 20 MB.",
   },
   tournamentPhoto: {
     allowedTypes: new Set(["image/jpeg", "image/png", "image/webp"]),
@@ -637,9 +643,9 @@ const verificationEvidenceRules: Record<
     message: "Upload a JPG, PNG, or WebP tournament photo up to 15 MB.",
   },
   indianIdentityProof: {
-    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png"]),
+    allowedTypes: new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]),
     maxBytes: VERIFICATION_DOCUMENT_MAX_BYTES,
-    message: "Upload Aadhaar, an Indian passport, or Voter ID as a PDF, JPG, or PNG up to 10 MB.",
+    message: "Upload Aadhaar, an Indian passport, or Voter ID as a PDF, JPG, PNG, or WebP up to 20 MB.",
   },
 };
 
@@ -663,13 +669,18 @@ export async function uploadSportsVerificationEvidence(
     throw new Error(rule.message);
   }
 
-  const name = safeDocumentFileName(file.name);
+  const uploadFile =
+    kind === "tournamentPhoto"
+      ? file
+      : await optimizeVerificationDocumentImage(file, mimeType);
+  const uploadMimeType = uploadFile.type || mimeType;
+  const name = safeDocumentFileName(uploadFile.name);
   const path = `${ownerId}/sports-verification/${kind}/${Date.now()}-${name}`;
   const result = await uploadWithProgress(
     STORAGE_BUCKETS.documents,
     path,
-    file,
-    mimeType,
+    uploadFile,
+    uploadMimeType,
     onProgress,
     "3600",
   );
@@ -678,8 +689,8 @@ export async function uploadSportsVerificationEvidence(
   return {
     path,
     name,
-    mimeType,
-    size: file.size,
+    mimeType: uploadMimeType,
+    size: uploadFile.size,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -873,15 +884,25 @@ export async function uploadSportsIntroduction(
 ) {
   await requireMutableSportsVerification(ownerId, undefined, "sportsIntroduction");
   await validateSportsIntroductionVideo(file);
-  const extension = file.name.split(".").pop()?.toLowerCase().replace(/[^a-z0-9]/g, "") || "mp4";
+  const optimizedFile = await optimizeVerificationIntroductionVideo(file, onProgress);
+  if (optimizedFile.size > VERIFICATION_VIDEO_OUTPUT_MAX_BYTES) {
+    throw new Error(VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR);
+  }
+  await validateSportsIntroductionVideo(optimizedFile);
+  const extension =
+    optimizedFile.type === "video/webm"
+      ? "webm"
+      : optimizedFile.type === "video/quicktime"
+        ? "mov"
+        : "mp4";
   const path = `${ownerId}/sports-introduction/${Date.now()}-${safeSportsIntroductionFileName(
     file.name.replace(/\.[^.]+$/, ""),
   )}.${extension}`;
   const result = await uploadWithProgress(
     STORAGE_BUCKETS.videos,
     path,
-    file,
-    file.type,
+    optimizedFile,
+    optimizedFile.type || "video/mp4",
     onProgress,
     "86400",
   );
