@@ -29,7 +29,6 @@ import {
   announceOptimisticPost,
   removeOptimisticPost,
 } from "@/lib/published-feed";
-import { withReelPickerLock } from "@/lib/reel-picker-lock";
 import { generateVideoThumbnail } from "@/lib/video-frames";
 import {
   cancelNativeVideoOptimization,
