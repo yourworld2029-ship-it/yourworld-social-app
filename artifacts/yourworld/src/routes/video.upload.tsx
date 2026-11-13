@@ -258,13 +258,8 @@ function VideoUploadPage() {
       if (nativeFile && mountedRef.current) pickVideo(nativeFile, true);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
-      toast.error(
-        message === LONG_VIDEO_SIZE_LIMIT_MESSAGE
-          ? LONG_VIDEO_SIZE_LIMIT_MESSAGE
-          : message === LOW_STORAGE_MESSAGE
-            ? LOW_STORAGE_MESSAGE
-            : "Could not prepare this video. Please try again.",
-      );
+      console.warn("Long-video native preparation failed", error);
+      toast.error(message || "Could not prepare this video. Please try again.");
     } finally {
       if (mountedRef.current) setCompressionPending(false);
     }
