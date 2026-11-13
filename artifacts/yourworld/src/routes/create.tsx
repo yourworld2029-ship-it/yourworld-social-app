@@ -29,6 +29,7 @@ import {
   announceOptimisticPost,
   removeOptimisticPost,
 } from "@/lib/published-feed";
+import { withReelPickerLock } from "@/lib/reel-picker-lock";
 import { generateVideoThumbnail } from "@/lib/video-frames";
 import {
   pickAndOptimizeNativeVideo,
@@ -245,27 +246,25 @@ function DirectReelUploadPage() {
   };
 
   const chooseVideo = async () => {
-    if (
-      publishing ||
-      compressionPending ||
-      nativePickerInProgressRef.current
-    ) return;
+    if (publishing || compressionPending || nativePickerInProgressRef.current) return;
     setError(null);
     if (supportsNativeVideoOptimization()) {
-      nativePickerInProgressRef.current = true;
-      setCompressionPending(true);
       try {
-        const nativeFile = await pickAndOptimizeNativeVideo(() => undefined, {
-          profile: "reel",
+        await withReelPickerLock(nativePickerInProgressRef, async () => {
+          setCompressionPending(true);
+          try {
+            const nativeFile = await pickAndOptimizeNativeVideo(() => undefined, {
+              profile: "reel",
+            });
+            if (nativeFile) await handleFileChange(nativeFile, true);
+          } finally {
+            setCompressionPending(false);
+          }
         });
-        if (nativeFile) await handleFileChange(nativeFile, true);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Could not prepare this video.";
         setError(message);
         if (message === "Reel video must be under 250 MB") toast.error(message);
-      } finally {
-        nativePickerInProgressRef.current = false;
-        setCompressionPending(false);
       }
       return;
     }
