@@ -30,6 +30,7 @@ import {
   supportsNativeVideoOptimization,
 } from "@/lib/native-video-optimization";
 import { registerUniqueView } from "@/lib/unique-views";
+import { canViewMomentForUser } from "@/lib/moment-audience";
 
 
 export type MomentKind = "photo" | "video" | "text";
@@ -465,7 +466,10 @@ export async function fetchMomentById(id: string): Promise<MyMoment | null> {
     .eq("id", id);
   const row = (data?.[0] ?? null) as DbMoment | null;
   if (error || !row) return null;
-  const moment = rowToMoment(row, [], [], undefined, null);
+  const { data: authData } = await supabase.auth.getUser();
+  const viewerId = authData.user?.id ?? null;
+  if (!canViewMomentForUser(row, viewerId)) return null;
+  const moment = rowToMoment(row, [], [], undefined, viewerId);
   const [signedMoment] = await signMomentMedia([moment]);
   return signedMoment ?? moment;
 }
@@ -895,19 +899,7 @@ export function MomentProvider({ children }: { children: ReactNode }) {
         }
       }
       const visibleList = list.filter((row) => {
-        const payload = row.payload;
-        if (!payload || !Object.prototype.hasOwnProperty.call(payload, "recipientUserIds")) {
-          return true;
-        }
-        const recipients = payload.recipientUserIds;
-        if (
-          !Array.isArray(recipients) ||
-          recipients.length === 0 ||
-          !recipients.every((id): id is string => typeof id === "string")
-        ) {
-          return row.user_id === uid;
-        }
-        return row.user_id === uid || recipients.includes(uid);
+        return canViewMomentForUser(row, uid);
       });
       if (!visibleList.length) {
         setMoments([]);
