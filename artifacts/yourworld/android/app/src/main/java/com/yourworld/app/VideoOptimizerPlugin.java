@@ -972,7 +972,7 @@ public class VideoOptimizerPlugin extends Plugin {
             return;
         }
 
-        String detail = cause == null ? null : cause.getMessage();
+        String detail = cause == null ? null : describeOptimizationFailure(cause);
         String message = detail == null || detail.trim().isEmpty()
                 ? "Video optimization failed. Please try a different video or free device storage."
                 : "Video optimization failed: " + detail.trim();
@@ -1090,11 +1090,34 @@ public class VideoOptimizerPlugin extends Plugin {
             message = LOW_STORAGE_MESSAGE;
         } else if (cause != null && cause.getMessage() != null &&
                 !cause.getMessage().trim().isEmpty()) {
-            message = cause.getMessage();
+            message = describeOptimizationFailure(cause);
         } else {
             message = "Video optimization failed. The original video was not uploaded.";
         }
+        if (activeLongVideoFlow && cause != null) {
+            Log.e("VideoOptimizer", "Long Video optimization failed", cause);
+        }
         failOptimization(call, message, cause);
+    }
+
+    static String describeOptimizationFailure(Throwable cause) {
+        if (cause == null) return "Unknown video optimization error.";
+        String errorCode = cause instanceof ExportException
+                ? ((ExportException) cause).getErrorCodeName()
+                : null;
+        Throwable root = cause;
+        for (int depth = 0; depth < 8 && root.getCause() != null && root.getCause() != root; depth++) {
+            root = root.getCause();
+        }
+        String rootMessage = root.getMessage();
+        String detail = root.getClass().getSimpleName();
+        if (rootMessage != null && !rootMessage.trim().isEmpty()) {
+            detail += ": " + rootMessage.trim().replaceAll("\\s+", " ");
+        }
+        if (errorCode != null && !errorCode.equals("invalid error code")) {
+            detail = errorCode + " — " + detail;
+        }
+        return detail.length() > 180 ? detail.substring(0, 177) + "..." : detail;
     }
 
     private void handleLongVideoOptimizationError(
