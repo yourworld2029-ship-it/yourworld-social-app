@@ -692,6 +692,13 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private void copyOriginalToCache(PluginCall call, Uri input, long expectedSize) {
+        final boolean longVideoCopy = activeLongVideoFlow;
+        final long copyLimit = longVideoCopy
+                ? MAX_LONG_VIDEO_OUTPUT_BYTES
+                : MAX_INPUT_BYTES;
+        final String copyLimitError = longVideoCopy
+                ? LONG_VIDEO_SIZE_LIMIT_MESSAGE
+                : "Videos must be 2 GB or smaller.";
         String contentType = activeInputContentType;
         if (contentType == null || contentType.isEmpty()) {
             contentType = getContext().getContentResolver().getType(input);
@@ -706,7 +713,7 @@ public class VideoOptimizerPlugin extends Plugin {
                 "yw-selected-" + System.currentTimeMillis() + "." + extension
         );
         if (expectedSize > 0 && getContext().getCacheDir().getUsableSpace() < expectedSize) {
-            if (activeLongVideoFlow) {
+            if (longVideoCopy) {
                 String message = getContext().getCacheDir().getUsableSpace() < MIN_FREE_STORAGE_BYTES
                         ? LOW_STORAGE_MESSAGE
                         : "There is not enough free device storage to prepare this video.";
@@ -724,10 +731,8 @@ public class VideoOptimizerPlugin extends Plugin {
                 int read;
                 while ((read = source.read(buffer)) != -1) {
                     copied += read;
-                    if (copied > MAX_INPUT_BYTES) {
-                        throw new IOException(activeLongVideoFlow
-                                ? LONG_VIDEO_SIZE_LIMIT_MESSAGE
-                                : "Videos must be 2 GB or smaller.");
+                    if (copied > copyLimit) {
+                        throw new IOException(copyLimitError);
                     }
                     target.write(buffer, 0, read);
                     if (expectedSize > 0) {
@@ -755,6 +760,38 @@ public class VideoOptimizerPlugin extends Plugin {
                     input
             ));
         }, "YourWorld-video-copy").start();
+    }
+
+    static boolean shouldReuseOriginalLongVideo(
+            long sourceSizeBytes,
+            long optimizedSizeBytes,
+            int sourceShortSide
+    ) {
+        return sourceSizeBytes > 0L &&
+                sourceSizeBytes <= MAX_LONG_VIDEO_OUTPUT_BYTES &&
+                optimizedSizeBytes >= sourceSizeBytes &&
+                sourceShortSide > 0 &&
+                sourceShortSide <= MAX_SHORT_SIDE;
+    }
+
+    private void reuseOriginalLongVideoWhenReencodeGrowsFile(
+            PluginCall call,
+            Uri input,
+            long sourceSizeBytes
+    ) {
+        File optimized = activeOutput;
+        activeOutput = null;
+        activeTransformer = null;
+        if (optimized != null) optimized.delete();
+        Log.i(
+                "VideoOptimizer",
+                "Keeping the capped Long Video source because re-encoding did not reduce its size."
+        );
+        try {
+            copyOriginalToCache(call, input, sourceSizeBytes);
+        } catch (Exception error) {
+            failWithoutOriginalFallback(call, error);
+        }
     }
 
     private InputStream openInputStream(Uri input) throws IOException {
@@ -916,6 +953,15 @@ public class VideoOptimizerPlugin extends Plugin {
             return;
         }
         mainHandler.removeCallbacks(progressPoll);
+        if (activeLongVideoFlow && output.isFile() &&
+                shouldReuseOriginalLongVideo(
+                        sourceSizeBytes,
+                        output.length(),
+                        Math.min(sourceWidth, sourceHeight)
+                )) {
+            reuseOriginalLongVideoWhenReencodeGrowsFile(call, input, sourceSizeBytes);
+            return;
+        }
         if (activeLongVideoFlow && output.isFile() &&
                 output.length() > MAX_LONG_VIDEO_OUTPUT_BYTES) {
             failWithoutOriginalFallback(

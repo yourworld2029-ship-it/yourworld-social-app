@@ -99,6 +99,35 @@ public class VideoOptimizerPluginTest {
     }
 
     @Test
+    public void longVideoKeepsCappedSourceWhenReencodingWouldIncreaseItsSize() {
+        assertTrue(VideoOptimizerPlugin.shouldReuseOriginalLongVideo(
+                8_000_000L,
+                12_000_000L,
+                480
+        ));
+        assertTrue(VideoOptimizerPlugin.shouldReuseOriginalLongVideo(
+                500_000_000L,
+                520_000_000L,
+                1_080
+        ));
+        assertTrue(!VideoOptimizerPlugin.shouldReuseOriginalLongVideo(
+                8_000_000L,
+                12_000_000L,
+                1_440
+        ));
+        assertTrue(!VideoOptimizerPlugin.shouldReuseOriginalLongVideo(
+                8_000_000L,
+                7_000_000L,
+                480
+        ));
+        assertTrue(!VideoOptimizerPlugin.shouldReuseOriginalLongVideo(
+                500_000_001L,
+                520_000_000L,
+                1_080
+        ));
+    }
+
+    @Test
     public void lowResolutionLongVideosUseTierBitratesAndACompactOutputReserve() {
         assertEquals(1_500_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(720));
         assertEquals(650_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(480));
