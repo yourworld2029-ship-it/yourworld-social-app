@@ -41,7 +41,7 @@ public class VideoOptimizerPluginTest {
                 )
         );
 
-        assertEquals("Reel video must be under 250 MB", error.getMessage());
+        assertEquals("Reel video must be under 500 MB", error.getMessage());
         assertEquals(0, output.size());
     }
 
@@ -170,39 +170,39 @@ public class VideoOptimizerPluginTest {
         assertTrue(VideoOptimizerPlugin.shouldFallbackAfterOptimizationError(
                 optimizationFailure,
                 11_000_000L,
-                12_000_000L,
+                40_000_000L,
                 720,
-                720
+                1_080
         ));
         assertTrue(!VideoOptimizerPlugin.shouldFallbackAfterOptimizationError(
                 optimizationFailure,
-                13_000_000L,
-                12_000_000L,
+                41_000_000L,
+                40_000_000L,
                 720,
-                720
+                1_080
         ));
         assertTrue(!VideoOptimizerPlugin.shouldFallbackAfterOptimizationError(
                 optimizationFailure,
                 11_000_000L,
-                12_000_000L,
-                1_080,
-                720
+                40_000_000L,
+                1_440,
+                1_080
         ));
     }
 
     @Test
     public void reelCompatibilityOutputCanMissItsTargetButNeverItsHardCap() {
         assertTrue(VideoOptimizerPlugin.canUseReelCompatibilityOutput(
-                11_500_000L,
-                12_000_000L
+                39_500_000L,
+                40_000_000L
         ));
         assertTrue(!VideoOptimizerPlugin.canUseReelCompatibilityOutput(
-                12_000_001L,
-                12_000_000L
+                40_000_001L,
+                40_000_000L
         ));
         assertTrue(!VideoOptimizerPlugin.canUseReelCompatibilityOutput(
                 0L,
-                12_000_000L
+                40_000_000L
         ));
     }
 

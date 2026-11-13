@@ -1,5 +1,5 @@
-export const MAX_REEL_VIDEO_BYTES = 250 * 1024 * 1024;
-export const MAX_REEL_OUTPUT_BYTES = 12_000_000;
+export const MAX_REEL_VIDEO_BYTES = 500 * 1024 * 1024;
+export const MAX_REEL_OUTPUT_BYTES = 40_000_000;
 const MIN_REEL_OUTPUT_TARGET_BYTES = 4_000_000;
 export const MAX_LONG_VIDEO_BYTES = 2_000_000_000;
 export const LONG_VIDEO_SIZE_LIMIT_MESSAGE =
@@ -29,7 +29,7 @@ export function getVideoUploadSizeError(
   if (!contentType.toLowerCase().startsWith("video/")) return null;
 
   if (bucket === "reels" && sizeBytes > MAX_REEL_VIDEO_BYTES) {
-    return "Reel video must be under 250 MB";
+    return "Reel video must be under 500 MB";
   }
   if (bucket === "videos" && sizeBytes > MAX_LONG_VIDEO_BYTES) {
     return LONG_VIDEO_SIZE_LIMIT_MESSAGE;

@@ -88,9 +88,9 @@ public class VideoOptimizerPlugin extends Plugin {
             "Maximum video upload limit is 2 GB.";
     private static final String LOW_STORAGE_MESSAGE =
             "Please free up device storage and try again.";
-    private static final long REEL_MAX_OUTPUT_BYTES = 12_000_000L;
+    private static final long REEL_MAX_OUTPUT_BYTES = 40_000_000L;
     private static final long REEL_MIN_OUTPUT_TARGET_BYTES = 4_000_000L;
-    private static final long REEL_MAX_INPUT_BYTES = 250L * 1024L * 1024L;
+    private static final long REEL_MAX_INPUT_BYTES = 500L * 1024L * 1024L;
     private static final long MOMENT_MAX_INPUT_BYTES = 200_000_000L;
     private static final long CHAT_MAX_INPUT_BYTES = 200_000_000L;
     private static final long VERIFICATION_MAX_INPUT_BYTES = 200_000_000L;
@@ -111,7 +111,7 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final int MAX_MOMENT_VIDEO_BITRATE = 4_000_000;
     private static final int MAX_VERIFICATION_VIDEO_BITRATE = 3_600_000;
     private static final int MIN_VERIFICATION_1080P_BITRATE = 1_200_000;
-    private static final int MAX_REEL_VIDEO_BITRATE = 1_500_000;
+    private static final int MAX_REEL_VIDEO_BITRATE = 3_000_000;
     private static final int TRANSFER_CHUNK_MAX_BYTES = 1_048_576;
     private static final long PREPARATION_IDLE_TIMEOUT_MS = 15L * 60L * 1_000L;
 
@@ -530,7 +530,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeSourceShortSide = 0;
         if (!activeLongVideoFlow && "reel".equals(activeProfile) &&
                 inputSize > REEL_MAX_INPUT_BYTES) {
-            throw new IOException("Reel video must be under 250 MB");
+            throw new IOException("Reel video must be under 500 MB");
         }
         if (!activeLongVideoFlow && inputSize > maxInputBytesForProfile(activeProfile)) {
             throw new IOException(inputSizeError(activeProfile));
@@ -1268,7 +1268,7 @@ public class VideoOptimizerPlugin extends Plugin {
     private void stageReelSourceAndRetry(PluginCall call, Uri input) {
         long expectedSize = contentLength(input);
         if (expectedSize > REEL_MAX_INPUT_BYTES) {
-            failOptimization(call, "Reel video must be under 250 MB", null);
+            failOptimization(call, "Reel video must be under 500 MB", null);
             return;
         }
         long requiredCacheBytes =
@@ -1346,7 +1346,7 @@ public class VideoOptimizerPlugin extends Plugin {
         int read;
         while ((read = source.read(buffer)) != -1) {
             if (copied + read > maxBytes) {
-                throw new IOException("Reel video must be under 250 MB");
+                throw new IOException("Reel video must be under 500 MB");
             }
             target.write(buffer, 0, read);
             copied += read;
@@ -1587,7 +1587,7 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private int activeMaxShortSide() {
-        if ("reel".equals(activeProfile)) return 720;
+        if ("reel".equals(activeProfile)) return MAX_SHORT_SIDE;
         return "chat".equals(activeProfile) ? CHAT_MAX_SHORT_SIDE : MAX_SHORT_SIDE;
     }
 
@@ -1747,7 +1747,7 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private static String inputSizeError(String profile) {
-        if ("reel".equals(profile)) return "Reel video must be under 250 MB";
+        if ("reel".equals(profile)) return "Reel video must be under 500 MB";
         if ("moment".equals(profile)) return "Moment videos must be 200 MB or smaller.";
         if ("chat".equals(profile)) return "Chat videos must be 200 MB or smaller.";
         if ("verification".equals(profile)) return "Maximum video upload limit is 200 MB.";

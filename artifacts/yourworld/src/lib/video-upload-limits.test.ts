@@ -30,17 +30,17 @@ test("Moment and chat video inputs stop at 200 MB", () => {
   );
 });
 
-test("Reel size limit is checked before a transfer begins", () => {
+test("Reel input limit is 500 MB and is checked before a transfer begins", () => {
   assert.equal(getReelVideoSizeError(MAX_REEL_VIDEO_BYTES), null);
   assert.equal(
     getReelVideoSizeError(MAX_REEL_VIDEO_BYTES + 1),
-    "Reel video must be under 250 MB",
+    "Reel video must be under 500 MB",
   );
 });
 
-test("Reel output target scales smaller sources and caps large sources at 12 MB", () => {
+test("Reel output target scales smaller sources and caps large sources at 40 MB", () => {
   assert.equal(getReelOutputTargetBytes(10_000_000), 5_000_000);
-  assert.equal(getReelOutputTargetBytes(250 * 1024 * 1024), 12_000_000);
+  assert.equal(getReelOutputTargetBytes(500 * 1024 * 1024), 40_000_000);
   assert.equal(getReelOutputTargetBytes(3_000_000), 3_000_000);
 });
 

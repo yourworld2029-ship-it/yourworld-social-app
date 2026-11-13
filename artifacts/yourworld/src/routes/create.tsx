@@ -226,9 +226,9 @@ function DirectReelUploadPage() {
       } else {
         const outputTargetBytes = getReelOutputTargetBytes(sourceFile.size);
         const optimized = await compressVideoBlobToBudget(sourceFile, {
-          targetTier: "720p",
+          targetTier: "1080p",
           maxBytes: outputTargetBytes,
-          maxVideoBitrate: 1_500_000,
+          maxVideoBitrate: 3_000_000,
           audioBitrate: 96_000,
           minVideoBitrate: 150_000,
           force: true,
