@@ -41,7 +41,7 @@
 - [Enterprise call delivery](enterprise-call-delivery.md) — browser background calls use Web Push through a JWT-protected Edge Function; native VoIP needs a mobile client.
 - [Sports document isolation](sports-document-isolation.md) — verification files require a private bucket and owner-folder policy; broad public storage policies must exclude that bucket.
 - [Android picker dismissal](android-picker-dismissal.md) — use synchronous refs and prevent Radix outside-dismiss while Android evidence picker/upload is active.
-- [Sports introduction verification](sports-introduction-verification.md) — store intro video bytes in owner-scoped videos storage and only its path in profile metadata.
+- [Sports introduction verification](sports-introduction-verification.md) — store Sports and Award intros once in `reels`; admin review and public posts share that object, and rejection removes it.
 - [Sports verification private details](sports-verification-private-details.md) — keep identity evidence private and enforce nationality-based Indian/International eligibility server-side.
 - [Verification review corrections](verification-review-corrections.md) — freeze pending applications and allow only evidence named by rejection feedback to be repaired.
 - [YourWorld narrow change scope](yourworld-change-scope.md) — implement only explicitly requested YourWorld UI/behavior changes; leave adjacent screens and logic untouched.

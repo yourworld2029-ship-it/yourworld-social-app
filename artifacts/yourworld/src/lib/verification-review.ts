@@ -1,3 +1,5 @@
+import { INTRODUCTION_REMOVAL_NOTE } from "./verification-intro-storage";
+
 const evidenceReasonPatterns: Record<string, RegExp[]> = {
   sportsCertificate: [
     /\bsports?\s+certificate\b/i,
@@ -64,7 +66,19 @@ export function isEvidenceFlaggedForReview(
   evidenceKind: string,
   availableKinds: readonly string[],
 ): boolean {
-  const reason = reviewReason?.trim() ?? "";
+  const rawReason = reviewReason?.trim() ?? "";
+  const introWasRemoved = rawReason
+    .toLowerCase()
+    .includes(INTRODUCTION_REMOVAL_NOTE.toLowerCase());
+  const reason = rawReason
+    .replace(new RegExp(INTRODUCTION_REMOVAL_NOTE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"), "")
+    .trim();
+  if (
+    introWasRemoved &&
+    (evidenceKind === "introduction" || evidenceKind === "sportsIntroduction")
+  ) {
+    return true;
+  }
   if (!reason) return true;
 
   const specificallyFlagged = availableKinds.filter((kind) =>

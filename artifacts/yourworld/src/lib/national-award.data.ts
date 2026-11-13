@@ -107,12 +107,21 @@ export async function uploadNationalAwardEvidence(
   }
 
   const path = `${userId}/${kind}/evidence`;
-  const { error } = await supabase.storage.from(evidenceBucket).upload(path, uploadFile, {
+  const bucket = kind === "introduction" ? "reels" : evidenceBucket;
+  const { error } = await supabase.storage.from(bucket).upload(path, uploadFile, {
     cacheControl: "3600",
     contentType,
     upsert: true,
   });
   if (error) throw new Error(`Could not upload this file: ${error.message}`);
+  if (kind === "introduction") {
+    const { error: legacyCleanupError } = await supabase.storage
+      .from(evidenceBucket)
+      .remove([path]);
+    if (legacyCleanupError) {
+      throw new Error(`The video uploaded, but its old private copy could not be removed: ${legacyCleanupError.message}`);
+    }
+  }
 
   const name = uploadFile.name
     .replace(/[\\/]/g, " ")
@@ -135,6 +144,10 @@ export async function uploadNationalAwardEvidence(
 }
 
 export async function getNationalAwardIntroductionPreviewUrl(path: string) {
+  if (!path || path.includes("..")) throw new Error("Invalid introduction video path.");
+  const { data, error } = await supabase.storage.from("reels").createSignedUrl(path, 60 * 5);
+  if (!error && data?.signedUrl) return data.signedUrl;
+  // Existing draft previews remain readable until the next save migrates them.
   return getNationalAwardEvidencePreviewUrl(path);
 }
 

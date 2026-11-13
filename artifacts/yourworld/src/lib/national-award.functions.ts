@@ -28,6 +28,16 @@ import {
   VERIFICATION_VIDEO_OUTPUT_MAX_BYTES,
   VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR,
 } from "@/lib/verification-upload-rules";
+import {
+  appendIntroductionRemovalNote,
+  buildPublicIntroductionReelPost,
+  getNationalAwardIntroductionReviewCandidates,
+  getNationalAwardIntroductionRemovalTargets,
+  isNationalAwardIntroductionPath,
+  LEGACY_NATIONAL_AWARD_INTRO_REEL_PATH,
+  NATIONAL_AWARD_INTRODUCTION_PATH,
+  rejectedIntroductionPostPatch,
+} from "@/lib/verification-intro-storage";
 
 const evidenceBucket = "national-award-evidence";
 const maxCertificateSize = VERIFICATION_DOCUMENT_MAX_BYTES;
@@ -246,8 +256,12 @@ async function findStoredEvidence(
     throw new Error("The uploaded evidence does not belong to this account.");
   }
 
+  if (kind === "introduction" && !isNationalAwardIntroductionPath(userId, path)) {
+    throw new Error("The Award Introduction video path is invalid.");
+  }
+  const bucket = kind === "introduction" ? "reels" : evidenceBucket;
   const { data, error } = await admin.storage
-    .from(evidenceBucket)
+    .from(bucket)
     .list(`${userId}/${kind}`, { limit: 20, search: "evidence" });
   if (error) throw new Error(`Could not confirm uploaded evidence: ${error.message}`);
 
@@ -289,6 +303,77 @@ async function findStoredEvidence(
     mimeType,
     size,
   };
+}
+
+async function storageObjectExists(
+  admin: Awaited<ReturnType<typeof getAdminClient>>,
+  bucket: string,
+  path: string,
+) {
+  const separator = path.lastIndexOf("/");
+  const directory = separator < 0 ? "" : path.slice(0, separator);
+  const fileName = separator < 0 ? path : path.slice(separator + 1);
+  const { data, error } = await admin.storage
+    .from(bucket)
+    .list(directory, { limit: 100, search: fileName });
+  if (error) throw new Error(`Could not check verification video storage: ${error.message}`);
+  return data?.some((entry) => entry.name === fileName) === true;
+}
+
+async function ensureNationalAwardIntroductionInReels(
+  admin: Awaited<ReturnType<typeof getAdminClient>>,
+  userId: string,
+  sourcePath: string,
+) {
+  const canonicalPath = NATIONAL_AWARD_INTRODUCTION_PATH(userId);
+  if (sourcePath !== canonicalPath) {
+    throw new Error("The Award Introduction video path is invalid.");
+  }
+
+  const legacyReelPath = LEGACY_NATIONAL_AWARD_INTRO_REEL_PATH(userId);
+  const canonicalExists = await storageObjectExists(admin, "reels", canonicalPath);
+  if (!canonicalExists) {
+    const legacyReelExists = await storageObjectExists(admin, "reels", legacyReelPath);
+    const privateSourceExists = await storageObjectExists(admin, evidenceBucket, canonicalPath);
+    const sourceBucket = legacyReelExists ? "reels" : privateSourceExists ? evidenceBucket : null;
+    const sourcePath = legacyReelExists ? legacyReelPath : privateSourceExists ? canonicalPath : null;
+    if (!sourceBucket || !sourcePath) {
+      throw new Error("Upload the required verification evidence before submitting.");
+    }
+    const { data: source, error: downloadError } = await admin.storage
+      .from(sourceBucket)
+      .download(sourcePath);
+    if (downloadError || !source) {
+      throw new Error(downloadError?.message ?? "The Award Introduction video is unavailable.");
+    }
+    const { error: uploadError } = await admin.storage.from("reels").upload(canonicalPath, source, {
+      cacheControl: "86400",
+      contentType: source.type || "video/mp4",
+      upsert: true,
+    });
+    if (uploadError) throw new Error(uploadError.message);
+  }
+
+  // Remove only the two known legacy copies of this applicant's intro.
+  const [{ error: privateCleanupError }, { error: legacyReelCleanupError }] = await Promise.all([
+    admin.storage.from(evidenceBucket).remove([canonicalPath]),
+    admin.storage.from("reels").remove([legacyReelPath]),
+  ]);
+  if (privateCleanupError || legacyReelCleanupError) {
+    throw new Error(
+      privateCleanupError?.message ??
+        legacyReelCleanupError?.message ??
+        "Could not remove the old introduction video copy.",
+    );
+  }
+  const { error: legacyPostHideError } = await admin
+    .from("posts")
+    .update(rejectedIntroductionPostPatch)
+    .eq("user_id", userId)
+    .eq("kind", "reel")
+    .eq("media_url", legacyReelPath);
+  if (legacyPostHideError) throw new Error(legacyPostHideError.message);
+  return canonicalPath;
 }
 
 function validateDateOfBirth(value: string) {
@@ -475,9 +560,7 @@ async function publishNationalAwardIntroductionReel(
   userId: string,
   sourcePath: string,
 ) {
-  if (sourcePath !== `${userId}/introduction/evidence`) {
-    throw new Error("The Award Introduction video path is invalid.");
-  }
+  const reelPath = await ensureNationalAwardIntroductionInReels(admin, userId, sourcePath);
 
   const { data: profile, error: profileError } = await admin
     .from("profiles")
@@ -486,68 +569,88 @@ async function publishNationalAwardIntroductionReel(
     .maybeSingle();
   if (profileError) throw new Error(profileError.message);
   const caption = `Sports Verification Intro • @${profile?.username?.trim() || "you"}`;
-  const reelPath = `${userId}/sports-verification-intro/national-award-intro`;
   const { data: existing, error: existingError } = await admin
     .from("posts")
-    .select("id,caption,title")
+    .select("id,caption,title,is_deleted")
     .eq("user_id", userId)
     .eq("kind", "reel")
     .eq("media_url", reelPath)
     .maybeSingle();
   if (existingError) throw new Error(existingError.message);
   if (existing?.id) {
-    if (existing.caption !== caption || existing.title !== "Sports Verification Intro") {
+    if (
+      existing.caption !== caption ||
+      existing.title !== "Sports Verification Intro" ||
+      existing.is_deleted
+    ) {
       const { error } = await admin
         .from("posts")
-        .update({ caption, title: "Sports Verification Intro" })
+        .update({
+          caption,
+          title: "Sports Verification Intro",
+          is_deleted: false,
+        })
         .eq("id", existing.id);
       if (error) throw new Error(error.message);
     }
+    const { error: legacyPostHideError } = await admin
+      .from("posts")
+      .update({ is_deleted: true })
+      .eq("user_id", userId)
+      .eq("kind", "reel")
+      .eq("media_url", LEGACY_NATIONAL_AWARD_INTRO_REEL_PATH(userId));
+    if (legacyPostHideError) throw new Error(legacyPostHideError.message);
     return existing.id;
   }
 
-  const { data: source, error: downloadError } = await admin.storage
-    .from(evidenceBucket)
-    .download(sourcePath);
-  if (downloadError || !source) {
-    throw new Error(downloadError?.message ?? "The Award Introduction video is unavailable.");
+  const legacyReelPath = LEGACY_NATIONAL_AWARD_INTRO_REEL_PATH(userId);
+  const { data: legacyPost, error: legacyPostError } = await admin
+    .from("posts")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("kind", "reel")
+    .eq("media_url", legacyReelPath)
+    .maybeSingle();
+  if (legacyPostError) throw new Error(legacyPostError.message);
+  if (legacyPost?.id) {
+    const { error } = await admin
+      .from("posts")
+      .update({
+        media_url: reelPath,
+        caption,
+        title: "Sports Verification Intro",
+        is_deleted: false,
+      })
+      .eq("id", legacyPost.id);
+    if (error) throw new Error(error.message);
+    return legacyPost.id;
   }
-  const { error: uploadError } = await admin.storage.from("reels").upload(reelPath, source, {
-    cacheControl: "86400",
-    contentType: source.type || "video/mp4",
-    upsert: true,
-  });
-  if (uploadError) throw new Error(uploadError.message);
 
   const { data: created, error: insertError } = await admin
     .from("posts")
-    .insert({
-      user_id: userId,
-      kind: "reel",
-      is_reel: true,
-      media_url: reelPath,
-      media_type: "video",
-      thumbnail_url: null,
-      title: "Sports Verification Intro",
-      caption,
-      hashtags: [],
-      audio: null,
-      allow_download: true,
-      audience: "everyone",
-      tagged_user_ids: [],
-      viewer_user_ids: [],
-    })
+    .insert(buildPublicIntroductionReelPost(userId, reelPath, caption))
     .select("id")
     .single();
   if (insertError) {
     const { data: raced } = await admin
       .from("posts")
-      .select("id")
+      .select("id,caption,title,is_deleted")
       .eq("user_id", userId)
       .eq("kind", "reel")
       .eq("media_url", reelPath)
       .maybeSingle();
-    if (raced?.id) return raced.id;
+    if (raced?.id) {
+      const { error: racedUpdateError } = await admin
+        .from("posts")
+        .update({
+          caption,
+          title: "Sports Verification Intro",
+          is_deleted: false,
+        })
+        .eq("id", raced.id);
+      if (racedUpdateError) throw new Error(racedUpdateError.message);
+      return raced.id;
+    }
     throw new Error(insertError.message);
   }
   return created.id;
@@ -562,6 +665,11 @@ export const saveNationalAwardVerificationDraft = createServerFn({ method: "POST
       admin,
       context.userId,
       data,
+    );
+    await ensureNationalAwardIntroductionInReels(
+      admin,
+      context.userId,
+      data.introductionPath,
     );
     const { rpcArgs, identityProof } = await buildNationalAwardRpcArgs(
       admin,
@@ -590,6 +698,11 @@ export const submitNationalAwardVerification = createServerFn({ method: "POST" }
       admin,
       context.userId,
       submissionData,
+    );
+    await ensureNationalAwardIntroductionInReels(
+      admin,
+      context.userId,
+      submissionData.introductionPath,
     );
     const { rpcArgs, identityProof } = await buildNationalAwardRpcArgs(
       admin,
@@ -653,6 +766,23 @@ async function requireNationalAwardAdmin(userId: string, claims: unknown) {
   return admin;
 }
 
+async function createNationalAwardIntroductionReviewUrl(
+  admin: Awaited<ReturnType<typeof getAdminClient>>,
+  userId: string,
+  path: string,
+) {
+  if (!isNationalAwardIntroductionPath(userId, path)) {
+    throw new Error("The Award Introduction video path is invalid.");
+  }
+  for (const candidate of getNationalAwardIntroductionReviewCandidates(userId)) {
+    const { data, error } = await admin.storage
+      .from(candidate.bucket)
+      .createSignedUrl(candidate.path, 300);
+    if (!error && data?.signedUrl) return data.signedUrl;
+  }
+  throw new Error("Could not create a secure link for the Award Introduction video.");
+}
+
 export const listNationalAwardVerificationApplications = createServerFn({
   method: "POST",
 })
@@ -674,9 +804,11 @@ export const listNationalAwardVerificationApplications = createServerFn({
           admin.storage
             .from(evidenceBucket)
             .createSignedUrl(row.certificate_path, 300),
-          admin.storage
-            .from(evidenceBucket)
-            .createSignedUrl(row.introduction_path, 300),
+          createNationalAwardIntroductionReviewUrl(
+            admin,
+            row.user_id,
+            row.introduction_path,
+          ),
           row.indian_identity_proof_path
             ? admin.storage
                 .from(evidenceBucket)
@@ -685,7 +817,6 @@ export const listNationalAwardVerificationApplications = createServerFn({
         ]);
         if (
           certificateResult.error ||
-          introductionResult.error ||
           identityProofResult.error
         ) {
           throw new Error("Could not create secure links for the submitted evidence.");
@@ -710,7 +841,7 @@ export const listNationalAwardVerificationApplications = createServerFn({
           certificateName: row.certificate_file_name,
           certificateUrl: certificateResult.data.signedUrl,
           introductionName: row.introduction_file_name,
-          introductionUrl: introductionResult.data.signedUrl,
+          introductionUrl: introductionResult,
           indianIdentityProofType: row.indian_identity_proof_type,
           indianIdentityProofName: row.indian_identity_proof_file_name,
           indianIdentityProofUrl: identityProofResult.data?.signedUrl ?? null,
@@ -728,18 +859,84 @@ const reviewSchema = z.object({
   identityProofConfirmed: z.boolean().optional(),
 });
 
+async function cleanupRejectedNationalAwardIntroduction(
+  admin: Awaited<ReturnType<typeof getAdminClient>>,
+  userId: string,
+  path: string,
+) {
+  if (!isNationalAwardIntroductionPath(userId, path)) {
+    throw new Error("The Award Introduction video path is invalid.");
+  }
+  const reelPaths = [path, LEGACY_NATIONAL_AWARD_INTRO_REEL_PATH(userId)];
+  const { error: postError } = await admin
+    .from("posts")
+    .update(rejectedIntroductionPostPatch)
+    .eq("user_id", userId)
+    .eq("kind", "reel")
+    .in("media_url", reelPaths);
+  if (postError) throw new Error(`Could not hide the rejected Award Introduction Reel: ${postError.message}`);
+
+  const removals = await Promise.all(
+    getNationalAwardIntroductionRemovalTargets(userId).map(({ bucket, path: targetPath }) =>
+      admin.storage.from(bucket).remove([targetPath]),
+    ),
+  );
+  const removalError = removals.find((result) => result.error)?.error;
+  if (removalError) {
+    throw new Error(`Could not remove the rejected Award Introduction video: ${removalError.message}`);
+  }
+}
+
 export const reviewNationalAwardVerification = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data) => reviewSchema.parse(data))
   .handler(async ({ data, context }) => {
     const admin = await requireNationalAwardAdmin(context.userId, context.claims);
-    const reason = data.reason?.trim() || null;
+    const submittedReason = data.reason?.trim() || null;
+    const reason =
+      data.action === "reject"
+        ? appendIntroductionRemovalNote(submittedReason)
+        : submittedReason;
     let approvalProfileName = "";
     let approvalBadgeTitle = "";
     let approvalAvatarUrl: string | null = null;
     let approvalCountry: string | null = null;
-    if (data.action === "reject" && !reason) {
+    if (data.action === "reject" && !submittedReason) {
       throw new Error("A reason is required when rejecting an Award Verification request.");
+    }
+    let rejectionApplication: NationalAwardRow | null = null;
+    if (data.action === "reject") {
+      const { data: application, error: applicationError } = await admin
+        .from("national_award_verifications")
+        .select("*")
+        .eq("user_id", data.applicantUserId)
+        .maybeSingle();
+      if (applicationError) throw new Error(applicationError.message);
+      if (!application) throw new Error("This National Award Verification request was not found.");
+      rejectionApplication = application as NationalAwardRow;
+      if (!["pending", "pending_verification"].includes(rejectionApplication.review_status)) {
+        const cleanupWasRequested =
+          rejectionApplication.review_status === "rejected" &&
+          Boolean(
+            rejectionApplication.review_reason
+              ?.toLowerCase()
+              .includes("introduction video was removed after rejection"),
+          );
+        if (!cleanupWasRequested) {
+          throw new Error("This National Award Verification request is no longer pending.");
+        }
+        await cleanupRejectedNationalAwardIntroduction(
+          admin,
+          data.applicantUserId,
+          rejectionApplication.introduction_path,
+        );
+        return {
+          status: "rejected" as const,
+          reason: rejectionApplication.review_reason,
+          emailSent: false,
+          emailReason: "No new notification was sent during cleanup retry.",
+        };
+      }
     }
     if (data.action === "approve") {
       const { data: application, error: applicationError } = await admin
@@ -809,6 +1006,13 @@ export const reviewNationalAwardVerification = createServerFn({ method: "POST" }
     if (error) throw new Error(error.message);
     if (status !== "approved" && status !== "rejected") {
       throw new Error("The Award Verification request could not be reviewed.");
+    }
+    if (status === "rejected" && rejectionApplication) {
+      await cleanupRejectedNationalAwardIntroduction(
+        admin,
+        data.applicantUserId,
+        rejectionApplication.introduction_path,
+      );
     }
     let emailSent = false;
     let emailReason = "Applicant has no confirmed email address.";

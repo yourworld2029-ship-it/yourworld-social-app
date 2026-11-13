@@ -899,7 +899,7 @@ export async function uploadSportsIntroduction(
     file.name.replace(/\.[^.]+$/, ""),
   )}.${extension}`;
   const result = await uploadWithProgress(
-    STORAGE_BUCKETS.videos,
+    STORAGE_BUCKETS.reels,
     path,
     optimizedFile,
     optimizedFile.type || "video/mp4",
@@ -915,8 +915,13 @@ export async function deleteSportsIntroduction(ownerId: string, path: string) {
   if (!path.startsWith(`${ownerId}/sports-introduction/`) || path.includes("..")) {
     throw new Error("Invalid Sports Introduction path.");
   }
-  const { error } = await supabase.storage.from(STORAGE_BUCKETS.videos).remove([path]);
-  if (error) throw new Error(error.message);
+  const [reelResult, legacyResult] = await Promise.all([
+    supabase.storage.from(STORAGE_BUCKETS.reels).remove([path]),
+    supabase.storage.from(STORAGE_BUCKETS.videos).remove([path]),
+  ]);
+  if (reelResult.error || legacyResult.error) {
+    throw new Error(reelResult.error?.message ?? legacyResult.error?.message);
+  }
 }
 
 /** Real signed-in profile: row from the database plus the user's own media. */

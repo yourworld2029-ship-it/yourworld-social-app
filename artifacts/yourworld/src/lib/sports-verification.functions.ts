@@ -23,6 +23,14 @@ import {
   VERIFICATION_VIDEO_OUTPUT_MAX_BYTES,
   VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR,
 } from "@/lib/verification-upload-rules";
+import {
+  appendIntroductionRemovalNote,
+  buildPublicIntroductionReelPost,
+  getSportsIntroductionStoragePath,
+  getSportsIntroductionRemovalTargets,
+  rejectedIntroductionPostPatch,
+  removeSportsIntroductionLine,
+} from "@/lib/verification-intro-storage";
 
 export const SPORTS_VERIFICATION_DUPLICATE_MESSAGE =
   "Yeh sports account pehle se bana hua hai. Duplicate registration allowed nahi hai.";
@@ -267,67 +275,66 @@ async function ensurePublicSportsIntroductionReel(
   username: string | null,
   sourcePath: string,
 ) {
-  if (
-    !sourcePath.startsWith(`${ownerId}/sports-introduction/`) ||
-    sourcePath.includes("..")
-  ) {
-    throw new Error("The Sports Introduction video path is invalid.");
-  }
-
+  const reelPath = getSportsIntroductionStoragePath(ownerId, sourcePath);
   const fileName = sourcePath.split("/").at(-1) || "sports-introduction.mp4";
-  const reelPath = `${ownerId}/sports-introduction/${fileName}`;
+  const directory = sourcePath.slice(0, sourcePath.length - fileName.length - 1);
+  const { data: reelObjects, error: reelListError } = await admin.storage
+    .from("reels")
+    .list(directory, { limit: 100, search: fileName });
+  if (reelListError) throw new Error(`Could not verify the Sports Introduction Reel: ${reelListError.message}`);
+  const storedInReels = reelObjects?.some((entry) => entry.name === fileName) === true;
+  if (!storedInReels) {
+    // Migrate an older private upload once, then retire the old copy.
+    const { data: source, error: downloadError } = await admin.storage
+      .from("videos")
+      .download(sourcePath);
+    if (downloadError || !source) {
+      throw new Error(downloadError?.message ?? "The Sports Introduction video is unavailable.");
+    }
+
+    const { error: uploadError } = await admin.storage.from("reels").upload(reelPath, source, {
+      cacheControl: "86400",
+      contentType: source.type || "video/mp4",
+      upsert: true,
+    });
+    if (uploadError) throw new Error(uploadError.message);
+  }
+  const { error: legacyRemoveError } = await admin.storage
+    .from("videos")
+    .remove([sourcePath]);
+  if (legacyRemoveError) throw new Error(legacyRemoveError.message);
+
   const caption = `Sports Verification Intro • @${username?.trim() || "you"}`;
   const { data: existing, error: existingError } = await admin
     .from("posts")
-    .select("id,caption,title")
+    .select("id,caption,title,is_deleted")
     .eq("user_id", ownerId)
     .eq("kind", "reel")
     .eq("media_url", reelPath)
     .maybeSingle();
   if (existingError) throw new Error(existingError.message);
   if (existing?.id) {
-    if (existing.caption !== caption || existing.title !== "Sports Verification Intro") {
+    if (
+      existing.caption !== caption ||
+      existing.title !== "Sports Verification Intro" ||
+      existing.is_deleted
+    ) {
       const { error: updateError } = await admin
         .from("posts")
-        .update({ caption, title: "Sports Verification Intro" })
+        .update({
+          caption,
+          title: "Sports Verification Intro",
+          is_deleted: false,
+        })
         .eq("id", existing.id);
       if (updateError) throw new Error(updateError.message);
     }
     return existing.id;
   }
 
-  const { data: source, error: downloadError } = await admin.storage
-    .from("videos")
-    .download(sourcePath);
-  if (downloadError || !source) {
-    throw new Error(downloadError?.message ?? "The Sports Introduction video is unavailable.");
-  }
-
-  const { error: uploadError } = await admin.storage.from("reels").upload(reelPath, source, {
-    cacheControl: "86400",
-    contentType: source.type || "video/mp4",
-    upsert: true,
-  });
-  if (uploadError) throw new Error(uploadError.message);
-
   const { data: created, error: insertError } = await admin
     .from("posts")
-    .insert({
-      user_id: ownerId,
-      kind: "reel",
-      is_reel: true,
-      media_url: reelPath,
-      media_type: "video",
-      thumbnail_url: null,
-      title: "Sports Verification Intro",
-      caption,
-      hashtags: [],
-      audio: null,
-      allow_download: true,
-      audience: "everyone",
-      tagged_user_ids: [],
-      viewer_user_ids: [],
-    })
+    .insert(buildPublicIntroductionReelPost(ownerId, reelPath, caption))
     .select("id")
     .single();
   if (insertError) {
@@ -335,16 +342,24 @@ async function ensurePublicSportsIntroductionReel(
     // deterministic media path before surfacing a duplicate error.
     const { data: raced } = await admin
       .from("posts")
-      .select("id,caption,title")
+      .select("id,caption,title,is_deleted")
       .eq("user_id", ownerId)
       .eq("kind", "reel")
       .eq("media_url", reelPath)
       .maybeSingle();
     if (raced?.id) {
-      if (raced.caption !== caption || raced.title !== "Sports Verification Intro") {
+      if (
+        raced.caption !== caption ||
+        raced.title !== "Sports Verification Intro" ||
+        raced.is_deleted
+      ) {
         await admin
           .from("posts")
-          .update({ caption, title: "Sports Verification Intro" })
+          .update({
+            caption,
+            title: "Sports Verification Intro",
+            is_deleted: false,
+          })
           .eq("id", raced.id);
       }
       return raced.id;
@@ -352,6 +367,40 @@ async function ensurePublicSportsIntroductionReel(
     throw new Error(insertError.message);
   }
   return created.id;
+}
+
+async function cleanupRejectedSportsIntroduction(
+  admin: Awaited<ReturnType<typeof getAdminClient>>,
+  ownerId: string,
+  bio: string | null,
+) {
+  const path = extractSportsIntroductionPath(bio);
+  if (!path) return;
+  const safePath = getSportsIntroductionStoragePath(ownerId, path);
+  const { error: postError } = await admin
+    .from("posts")
+    .update(rejectedIntroductionPostPatch)
+    .eq("user_id", ownerId)
+    .eq("kind", "reel")
+    .eq("media_url", safePath);
+  if (postError) {
+    throw new Error(`Could not hide the rejected Sports Introduction Reel: ${postError.message}`);
+  }
+
+  for (const target of getSportsIntroductionRemovalTargets(ownerId, safePath)) {
+    const { error } = await admin.storage.from(target.bucket).remove([target.path]);
+    if (error) {
+      throw new Error(`Could not remove the rejected Sports Introduction video: ${error.message}`);
+    }
+  }
+
+  const nextBio = removeSportsIntroductionLine(bio);
+  if (nextBio !== bio) {
+    const { error } = await admin.from("profiles").update({ bio: nextBio }).eq("id", ownerId);
+    if (error) {
+      throw new Error(`Could not clear the removed Sports Introduction from the profile: ${error.message}`);
+    }
+  }
 }
 
 function documentName(path: string) {
@@ -450,28 +499,35 @@ async function verifyStoredSportsIntroduction(
   ownerId: string,
   path: string,
 ) {
+  const safePath = getSportsIntroductionStoragePath(ownerId, path);
   const prefix = `${ownerId}/sports-introduction/`;
-  if (!path.startsWith(prefix) || path.includes("..")) {
-    throw new Error("Upload a valid Sports Introduction video before submitting.");
-  }
   const fileName = path.slice(prefix.length).split("/").at(-1) ?? "";
   if (!fileName) throw new Error("The Sports Introduction video path is invalid.");
-  const { data, error } = await admin.storage
-    .from("videos")
-    .list(`${ownerId}/sports-introduction`, { limit: 100, search: fileName });
-  if (error) throw new Error(`Could not verify the Sports Introduction video: ${error.message}`);
-  const file = data?.find((entry) => entry.name === fileName);
-  const metadata = (file?.metadata ?? {}) as Record<string, unknown>;
-  const mimeType = String(metadata.mimetype ?? metadata.contentType ?? "").toLowerCase();
-  const size = Number(metadata.size ?? 0);
-  if (!file || !new Set(["video/mp4", "video/webm", "video/quicktime"]).has(mimeType) ||
-      !Number.isFinite(size) || size <= 0 || size > VERIFICATION_VIDEO_OUTPUT_MAX_BYTES) {
-    throw new Error(
+  for (const bucket of ["reels", "videos"]) {
+    const { data, error } = await admin.storage
+      .from(bucket)
+      .list(`${ownerId}/sports-introduction`, { limit: 100, search: fileName });
+    if (error) throw new Error(`Could not verify the Sports Introduction video: ${error.message}`);
+    const file = data?.find((entry) => entry.name === fileName);
+    if (!file) continue;
+    const metadata = (file.metadata ?? {}) as Record<string, unknown>;
+    const mimeType = String(metadata.mimetype ?? metadata.contentType ?? "").toLowerCase();
+    const size = Number(metadata.size ?? 0);
+    if (
+      !new Set(["video/mp4", "video/webm", "video/quicktime"]).has(mimeType) ||
+      !Number.isFinite(size) ||
+      size <= 0 ||
       size > VERIFICATION_VIDEO_OUTPUT_MAX_BYTES
-        ? VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR
-        : "Upload a valid MP4, WebM, or MOV Sports Introduction video.",
-    );
+    ) {
+      throw new Error(
+        size > VERIFICATION_VIDEO_OUTPUT_MAX_BYTES
+          ? VERIFICATION_VIDEO_OUTPUT_SIZE_ERROR
+          : "Upload a valid MP4, WebM, or MOV Sports Introduction video.",
+      );
+    }
+    return safePath;
   }
+  throw new Error("Upload a valid MP4, WebM, or MOV Sports Introduction video.");
 }
 
 async function buildDocuments(
@@ -569,7 +625,7 @@ export const listSportsVerificationApplications = createServerFn({ method: "POST
         const [sportsIntroductionUrl, documents] = await Promise.all([
           createPrivateSignedUrl(
             admin,
-            "videos",
+            "reels",
             profile.id,
             extractSportsIntroductionPath(profile.bio),
           ),
@@ -622,10 +678,14 @@ export const reviewSportsVerification = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const admin = await requireSportsVerificationAdmin(context.userId, context.claims);
     requireAdminStepUp(context.claims);
-    const reason = data.reason?.trim() || null;
-    if ((data.action === "reject" || data.action === "request_correction") && !reason) {
+    const submittedReason = data.reason?.trim() || null;
+    if ((data.action === "reject" || data.action === "request_correction") && !submittedReason) {
       throw new Error("A reason is required for rejection or correction requests.");
     }
+    const reason =
+      data.action === "reject"
+        ? appendIntroductionRemovalNote(submittedReason)
+        : submittedReason;
 
     const { data: profile, error: profileReadError } = await admin
       .from("profiles")
@@ -633,16 +693,31 @@ export const reviewSportsVerification = createServerFn({ method: "POST" })
       .eq("id", data.applicantUserId)
       .maybeSingle();
     if (profileReadError) throw new Error(profileReadError.message);
-    if (!profile?.verification_requested) {
-      throw new Error("This Sports Verification request is no longer pending.");
-    }
-
     const { data: requestDetails, error: requestDetailsError } = await admin
       .from("sports_verification_details")
       .select("*")
       .eq("user_id", data.applicantUserId)
       .maybeSingle();
     if (requestDetailsError) throw new Error(requestDetailsError.message);
+    if (!profile) throw new Error("This Sports Verification request was not found.");
+    if (!profile.verification_requested) {
+      if (
+        data.action === "reject" &&
+        (requestDetails?.review_status === "rejected" ||
+          requestDetails?.review_reason
+            ?.toLowerCase()
+            .includes("introduction video was removed after rejection"))
+      ) {
+        await cleanupRejectedSportsIntroduction(admin, profile.id, profile.bio);
+        return {
+          status: "rejected" as const,
+          reason: requestDetails.review_reason ?? reason,
+          emailSent: false,
+          emailReason: "No new notification was sent during cleanup retry.",
+        };
+      }
+      throw new Error("This Sports Verification request is no longer pending.");
+    }
     const isInternationalUpgrade = requestDetails?.upgrade_to_international === true;
     if (data.action === "approve" && !isInternationalUpgrade) {
       const countryCode = countryCodeForSportsCountry(profile.country);
@@ -720,6 +795,10 @@ export const reviewSportsVerification = createServerFn({ method: "POST" })
       reason,
     });
     if (auditError) throw new Error(auditError.message);
+
+    if (data.action === "reject") {
+      await cleanupRejectedSportsIntroduction(admin, data.applicantUserId, profile.bio);
+    }
 
     let emailSent = false;
     let emailReason = "Applicant has no confirmed email address.";

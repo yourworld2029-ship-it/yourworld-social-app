@@ -752,7 +752,7 @@ function ProfilePage() {
     }
 
     let cancelled = false;
-    void resolveMediaUrl(path, STORAGE_BUCKETS.videos).then((url) => {
+    void resolveMediaUrl(path, STORAGE_BUCKETS.reels).then((url) => {
       if (!cancelled) setSportsIntroductionUrl(url);
     });
     return () => {
@@ -813,7 +813,7 @@ function ProfilePage() {
         await deleteSportsIntroduction(userId, previousPath);
       }
       try {
-        const uploadedUrl = await resolveMediaUrl(nextPath, STORAGE_BUCKETS.videos);
+        const uploadedUrl = await resolveMediaUrl(nextPath, STORAGE_BUCKETS.reels);
         setSportsIntroductionUrl(uploadedUrl);
         URL.revokeObjectURL(previewUrl);
       } catch {
