@@ -128,6 +128,69 @@ public class VideoOptimizerPluginTest {
     }
 
     @Test
+    public void cappedSourceFallbackHonorsEachProfileSizeAndResolutionCeiling() {
+        assertTrue(VideoOptimizerPlugin.shouldReuseCappedVideoSource(
+                12_000_000L,
+                14_000_000L,
+                12_000_000L,
+                720,
+                720
+        ));
+        assertTrue(!VideoOptimizerPlugin.canFallbackToCappedSource(
+                12_000_001L,
+                12_000_000L,
+                720,
+                720
+        ));
+        assertTrue(VideoOptimizerPlugin.canFallbackToCappedSource(
+                19_000_000L,
+                20_000_000L,
+                1_080,
+                1_080
+        ));
+        assertTrue(VideoOptimizerPlugin.canFallbackToCappedSource(
+                25_000_000L,
+                25_000_000L,
+                1_080,
+                1_080
+        ));
+        assertTrue(!VideoOptimizerPlugin.canFallbackToCappedSource(
+                10_000_000L,
+                20_000_000L,
+                1_440,
+                1_080
+        ));
+    }
+
+    @Test
+    public void reelOptimizationIOExceptionFallsBackOnlyForSourceWithinReelCaps() {
+        IOException optimizationFailure =
+                new IOException("Could not produce a smaller Reel video.");
+
+        assertTrue(VideoOptimizerPlugin.shouldFallbackAfterOptimizationError(
+                optimizationFailure,
+                11_000_000L,
+                12_000_000L,
+                720,
+                720
+        ));
+        assertTrue(!VideoOptimizerPlugin.shouldFallbackAfterOptimizationError(
+                optimizationFailure,
+                13_000_000L,
+                12_000_000L,
+                720,
+                720
+        ));
+        assertTrue(!VideoOptimizerPlugin.shouldFallbackAfterOptimizationError(
+                optimizationFailure,
+                11_000_000L,
+                12_000_000L,
+                1_080,
+                720
+        ));
+    }
+
+    @Test
     public void lowResolutionLongVideosUseTierBitratesAndACompactOutputReserve() {
         assertEquals(1_500_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(720));
         assertEquals(650_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(480));

@@ -113,10 +113,12 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final int MIN_VERIFICATION_1080P_BITRATE = 1_200_000;
     private static final int MAX_REEL_VIDEO_BITRATE = 1_500_000;
     private static final int TRANSFER_CHUNK_MAX_BYTES = 1_048_576;
+    private static final long PREPARATION_IDLE_TIMEOUT_MS = 15L * 60L * 1_000L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Object transferLock = new Object();
     private volatile PluginCall activeCall;
+    private volatile PluginCall preparationWatchdogCall;
     private Transformer activeTransformer;
     private File activeOutput;
     private File activeInputFile;
@@ -125,6 +127,8 @@ public class VideoOptimizerPlugin extends Plugin {
     private String stagedTransferContentType;
     private String stagedTransferProfile;
     private String activeInputContentType;
+    private long activeSourceSizeBytes;
+    private int activeSourceShortSide;
     private long stagedTransferExpectedBytes;
     private long stagedTransferReceivedBytes;
     private String activeProfile = "reel";
@@ -137,6 +141,37 @@ public class VideoOptimizerPlugin extends Plugin {
     private boolean activeReelCompatibilityRetryUsed;
     private boolean activeReelSourceStagingRetryUsed;
     private boolean activeLongVideoSourceStagingRetryUsed;
+    private int lastOptimizerProgress = -1;
+    private final Runnable preparationWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            PluginCall stalledCall = preparationWatchdogCall;
+            if (stalledCall == null) return;
+            if (activeCall != stalledCall) {
+                clearPreparationWatchdog(stalledCall);
+                return;
+            }
+            if (activeCall != stalledCall) {
+                clearPreparationWatchdog(stalledCall);
+                return;
+            }
+
+            Transformer stalledTransformer = activeTransformer;
+            activeTransformer = null;
+            if (stalledTransformer != null) {
+                try {
+                    stalledTransformer.cancel();
+                } catch (Exception ignored) {
+                    // The exporter may already have released its codec.
+                }
+            }
+            failOptimization(
+                    stalledCall,
+                    "Video preparation timed out. Please select the video again.",
+                    null
+            );
+        }
+    };
     private final ProgressHolder progressHolder = new ProgressHolder();
     private final Runnable progressPoll = new Runnable() {
         @Override
@@ -145,7 +180,11 @@ public class VideoOptimizerPlugin extends Plugin {
             if (current == null) return;
             int state = current.getProgress(progressHolder);
             if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
-                notifyProgress(Math.min(99, progressHolder.progress));
+                int progress = Math.min(99, progressHolder.progress);
+                if (progress != lastOptimizerProgress) {
+                    lastOptimizerProgress = progress;
+                    notifyProgress(progress);
+                }
             }
             if (activeTransformer != null) {
                 mainHandler.postDelayed(this, 500);
@@ -160,7 +199,10 @@ public class VideoOptimizerPlugin extends Plugin {
             return;
         }
         activeCall = call;
+        schedulePreparationWatchdog(call);
         fallbackInProgress = false;
+        activeSourceSizeBytes = 0L;
+        activeSourceShortSide = 0;
         activeStorageFallback = false;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
@@ -337,7 +379,10 @@ public class VideoOptimizerPlugin extends Plugin {
             stagedTransferReceivedBytes = 0L;
         }
         activeCall = call;
+        schedulePreparationWatchdog(call);
         activeProfile = profile;
+        activeSourceSizeBytes = 0L;
+        activeSourceShortSide = 0;
         activeLongVideoFlow = false;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
@@ -349,7 +394,13 @@ public class VideoOptimizerPlugin extends Plugin {
         try {
             startOptimization(call, Uri.fromFile(source));
         } catch (Exception error) {
-            failOptimization(call, "Video optimization failed.", error);
+            if (!reuseCappedSourceAfterOptimizationFailure(
+                    call,
+                    Uri.fromFile(source),
+                    error
+            )) {
+                failOptimization(call, "Video optimization failed.", error);
+            }
         }
     }
 
@@ -385,7 +436,13 @@ public class VideoOptimizerPlugin extends Plugin {
         if (call == null || activeCall != call) return;
         if (result == null || result.getResultCode() != Activity.RESULT_OK ||
                 result.getData() == null || result.getData().getData() == null) {
+            clearPreparationWatchdog(call);
             activeCall = null;
+            activeSourceSizeBytes = 0L;
+            activeSourceShortSide = 0;
+            fallbackInProgress = false;
+            activeLongVideoFlow = false;
+            activeProfile = "reel";
             JSObject response = new JSObject();
             response.put("cancelled", true);
             call.resolve(response);
@@ -400,13 +457,15 @@ public class VideoOptimizerPlugin extends Plugin {
                 handleLongVideoOptimizationError(call, input, error);
             } else {
                 String message = error.getMessage();
-                failOptimization(
-                        call,
-                        message == null || message.trim().isEmpty()
-                                ? "Could not prepare this video for upload."
-                                : message,
-                        error
-                );
+                if (!reuseCappedSourceAfterOptimizationFailure(call, input, error)) {
+                    failOptimization(
+                            call,
+                            message == null || message.trim().isEmpty()
+                                    ? "Could not prepare this video for upload."
+                                    : message,
+                            error
+                    );
+                }
             }
         }
     }
@@ -417,11 +476,14 @@ public class VideoOptimizerPlugin extends Plugin {
         Transformer transformer = activeTransformer;
         File output = activeOutput;
         File inputFile = activeInputFile;
+        clearPreparationWatchdog(pending);
         activeCall = null;
         activeTransformer = null;
         activeOutput = null;
         activeInputFile = null;
         activeInputContentType = null;
+        activeSourceSizeBytes = 0L;
+        activeSourceShortSide = 0;
         fallbackInProgress = false;
         activeLongVideoFlow = false;
         activeReelCompatibilityMode = false;
@@ -462,7 +524,10 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private void startOptimization(PluginCall call, Uri input) throws Exception {
+        lastOptimizerProgress = -1;
         long inputSize = contentLength(input);
+        activeSourceSizeBytes = inputSize;
+        activeSourceShortSide = 0;
         if (!activeLongVideoFlow && "reel".equals(activeProfile) &&
                 inputSize > REEL_MAX_INPUT_BYTES) {
             throw new IOException("Reel video must be under 250 MB");
@@ -506,6 +571,7 @@ public class VideoOptimizerPlugin extends Plugin {
         final int sourceWidth = width;
         final int sourceHeight = height;
         int sourceShortSide = Math.min(width, height);
+        activeSourceShortSide = sourceShortSide;
         if (activeLongVideoFlow) {
             activeLongVideoSourceShortSide = sourceShortSide;
             activeLongVideoDurationMs = durationMs;
@@ -644,7 +710,11 @@ public class VideoOptimizerPlugin extends Plugin {
                                     inputSize,
                                     exportException
                             );
-                        } else {
+                        } else if (!reuseCappedSourceAfterOptimizationFailure(
+                                call,
+                                input,
+                                exportException
+                        )) {
                             failOptimization(call, "Video optimization failed.", exportException);
                         }
                     }
@@ -692,14 +762,12 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private void copyOriginalToCache(PluginCall call, Uri input, long expectedSize) {
-        final boolean longVideoCopy = activeLongVideoFlow;
-        final long copyLimit = longVideoCopy
-                ? MAX_LONG_VIDEO_OUTPUT_BYTES
-                : MAX_INPUT_BYTES;
-        final String copyLimitError = longVideoCopy
+        final long copyLimit = maxEncodedOutputBytes();
+        final String copyLimitError = activeLongVideoFlow
                 ? LONG_VIDEO_SIZE_LIMIT_MESSAGE
-                : "Videos must be 2 GB or smaller.";
-        String contentType = activeInputContentType;
+                : inputSizeError(activeProfile);
+        final String activeCopyContentType = activeInputContentType;
+        String contentType = activeCopyContentType;
         if (contentType == null || contentType.isEmpty()) {
             contentType = getContext().getContentResolver().getType(input);
         }
@@ -713,7 +781,7 @@ public class VideoOptimizerPlugin extends Plugin {
                 "yw-selected-" + System.currentTimeMillis() + "." + extension
         );
         if (expectedSize > 0 && getContext().getCacheDir().getUsableSpace() < expectedSize) {
-            if (longVideoCopy) {
+            if (activeLongVideoFlow) {
                 String message = getContext().getCacheDir().getUsableSpace() < MIN_FREE_STORAGE_BYTES
                         ? LOW_STORAGE_MESSAGE
                         : "There is not enough free device storage to prepare this video.";
@@ -730,6 +798,7 @@ public class VideoOptimizerPlugin extends Plugin {
                 byte[] buffer = new byte[1024 * 1024];
                 int read;
                 while ((read = source.read(buffer)) != -1) {
+                    schedulePreparationWatchdog(call);
                     copied += read;
                     if (copied > copyLimit) {
                         throw new IOException(copyLimitError);
@@ -767,31 +836,131 @@ public class VideoOptimizerPlugin extends Plugin {
             long optimizedSizeBytes,
             int sourceShortSide
     ) {
-        return sourceSizeBytes > 0L &&
-                sourceSizeBytes <= MAX_LONG_VIDEO_OUTPUT_BYTES &&
-                optimizedSizeBytes >= sourceSizeBytes &&
-                sourceShortSide > 0 &&
-                sourceShortSide <= MAX_SHORT_SIDE;
+        return shouldReuseCappedVideoSource(
+                sourceSizeBytes,
+                optimizedSizeBytes,
+                MAX_LONG_VIDEO_OUTPUT_BYTES,
+                sourceShortSide,
+                MAX_SHORT_SIDE
+        );
     }
 
-    private void reuseOriginalLongVideoWhenReencodeGrowsFile(
+    static boolean shouldReuseCappedVideoSource(
+            long sourceSizeBytes,
+            long optimizedSizeBytes,
+            long maxOutputBytes,
+            int sourceShortSide,
+            int maxShortSide
+    ) {
+        return canFallbackToCappedSource(
+                sourceSizeBytes,
+                maxOutputBytes,
+                sourceShortSide,
+                maxShortSide
+        ) && optimizedSizeBytes >= sourceSizeBytes;
+    }
+
+    static boolean canFallbackToCappedSource(
+            long sourceSizeBytes,
+            long maxOutputBytes,
+            int sourceShortSide,
+            int maxShortSide
+    ) {
+        return sourceSizeBytes > 0L &&
+                sourceSizeBytes <= maxOutputBytes &&
+                sourceShortSide > 0 &&
+                sourceShortSide <= maxShortSide;
+    }
+
+    static boolean shouldFallbackAfterOptimizationError(
+            Throwable failure,
+            long sourceSizeBytes,
+            long maxOutputBytes,
+            int sourceShortSide,
+            int maxShortSide
+    ) {
+        return failure != null && canFallbackToCappedSource(
+                sourceSizeBytes,
+                maxOutputBytes,
+                sourceShortSide,
+                maxShortSide
+        );
+    }
+
+    private boolean reuseCappedSourceAfterOptimizationFailure(
+            PluginCall call,
+            Uri input
+    ) {
+        return reuseCappedSourceAfterOptimizationFailure(call, input, null);
+    }
+
+    private boolean reuseCappedSourceAfterOptimizationFailure(
             PluginCall call,
             Uri input,
-            long sourceSizeBytes
+            @Nullable Throwable failure
     ) {
+        if (activeCall != call || fallbackInProgress) return activeCall == call;
+        boolean sourceIsSafe = failure == null
+                ? canFallbackToCappedSource(
+                        activeSourceSizeBytes,
+                        maxEncodedOutputBytes(),
+                        activeSourceShortSide,
+                        activeMaxShortSide()
+                )
+                : shouldFallbackAfterOptimizationError(
+                        failure,
+                        activeSourceSizeBytes,
+                        maxEncodedOutputBytes(),
+                        activeSourceShortSide,
+                        activeMaxShortSide()
+                );
+        if (!sourceIsSafe) return false;
+        if (activeLongVideoFlow &&
+                getContext().getCacheDir().getUsableSpace() < MIN_FREE_STORAGE_BYTES) return false;
+
+        fallbackInProgress = true;
+        mainHandler.removeCallbacks(progressPoll);
+        Transformer transformer = activeTransformer;
+        activeTransformer = null;
+        if (transformer != null) {
+            try {
+                transformer.cancel();
+            } catch (Exception ignored) {
+                // The failed export may already have released its codec.
+            }
+        }
         File optimized = activeOutput;
         activeOutput = null;
-        activeTransformer = null;
         if (optimized != null) optimized.delete();
         Log.i(
                 "VideoOptimizer",
-                "Keeping the capped Long Video source because re-encoding did not reduce its size."
+                "Keeping the source video because optimization failed or exceeded its profile size cap."
         );
         try {
-            copyOriginalToCache(call, input, sourceSizeBytes);
+            copyOriginalToCache(call, input, activeSourceSizeBytes);
         } catch (Exception error) {
-            failWithoutOriginalFallback(call, error);
+            failOptimization(
+                    call,
+                    error.getMessage() == null
+                            ? "Could not prepare the capped source video."
+                            : error.getMessage(),
+                    error
+            );
         }
+        return true;
+    }
+
+    private void schedulePreparationWatchdog(PluginCall call) {
+        if (call == null || activeCall != call) return;
+        preparationWatchdogCall = call;
+        mainHandler.removeCallbacks(preparationWatchdog);
+        mainHandler.postDelayed(preparationWatchdog, PREPARATION_IDLE_TIMEOUT_MS);
+    }
+
+    private void clearPreparationWatchdog(PluginCall call) {
+        if (call == null || preparationWatchdogCall != call) return;
+        preparationWatchdogCall = null;
+        mainHandler.removeCallbacks(preparationWatchdog);
     }
 
     private InputStream openInputStream(Uri input) throws IOException {
@@ -832,7 +1001,9 @@ public class VideoOptimizerPlugin extends Plugin {
                 // Nothing else holds this retriever.
             }
         }
+        clearPreparationWatchdog(call);
         activeCall = null;
+        activeTransformer = null;
         activeOutput = null;
         fallbackInProgress = false;
         activeLongVideoFlow = false;
@@ -843,6 +1014,8 @@ public class VideoOptimizerPlugin extends Plugin {
         File inputFile = activeInputFile;
         activeInputFile = null;
         activeInputContentType = null;
+        activeSourceSizeBytes = 0L;
+        activeSourceShortSide = 0;
         activeProfile = "reel";
         if (inputFile != null) inputFile.delete();
         notifyProgress(100);
@@ -953,15 +1126,17 @@ public class VideoOptimizerPlugin extends Plugin {
             return;
         }
         mainHandler.removeCallbacks(progressPoll);
-        if (activeLongVideoFlow && output.isFile() &&
-                shouldReuseOriginalLongVideo(
-                        sourceSizeBytes,
-                        output.length(),
-                        Math.min(sourceWidth, sourceHeight)
-                )) {
-            reuseOriginalLongVideoWhenReencodeGrowsFile(call, input, sourceSizeBytes);
-            return;
-        }
+        long maxOutputForSource = "reel".equals(activeProfile) && sourceSizeBytes > 0
+                ? targetOutputBytes(sourceSizeBytes)
+                : maxEncodedOutputBytes();
+        boolean validOptimizedOutput =
+                output.isFile() &&
+                        output.length() > 0 &&
+                        output.length() <= maxOutputForSource &&
+                        (sourceSizeBytes <= 0 || output.length() < sourceSizeBytes) &&
+                        hasFastStartLayout(output);
+        if (!validOptimizedOutput &&
+                reuseCappedSourceAfterOptimizationFailure(call, input)) return;
         if (activeLongVideoFlow && output.isFile() &&
                 output.length() > MAX_LONG_VIDEO_OUTPUT_BYTES) {
             failWithoutOriginalFallback(
@@ -970,16 +1145,7 @@ public class VideoOptimizerPlugin extends Plugin {
             );
             return;
         }
-        long maxOutputForSource = "reel".equals(activeProfile) && sourceSizeBytes > 0
-                ? targetOutputBytes(sourceSizeBytes)
-                : maxEncodedOutputBytes();
-        if (
-                !output.isFile() ||
-                        output.length() <= 0 ||
-                        output.length() > maxOutputForSource ||
-                        (sourceSizeBytes > 0 && output.length() >= sourceSizeBytes) ||
-                        !hasFastStartLayout(output)
-        ) {
+        if (!validOptimizedOutput) {
             if (activeLongVideoFlow) {
                 handleLongVideoOptimizationError(
                         call,
@@ -1009,6 +1175,7 @@ public class VideoOptimizerPlugin extends Plugin {
             }
             return;
         }
+        clearPreparationWatchdog(call);
         activeCall = null;
         activeTransformer = null;
         activeOutput = null;
@@ -1021,6 +1188,8 @@ public class VideoOptimizerPlugin extends Plugin {
         File inputFile = activeInputFile;
         activeInputFile = null;
         activeInputContentType = null;
+        activeSourceSizeBytes = 0L;
+        activeSourceShortSide = 0;
         activeProfile = "reel";
         if (inputFile != null) inputFile.delete();
         notifyProgress(100);
@@ -1045,6 +1214,7 @@ public class VideoOptimizerPlugin extends Plugin {
             Throwable cause
     ) {
         if (activeCall != call) return;
+        if (reuseCappedSourceAfterOptimizationFailure(call, input, cause)) return;
         if (!activeReelCompatibilityRetryUsed) {
             discardActiveOutput();
             activeReelCompatibilityRetryUsed = true;
@@ -1126,13 +1296,19 @@ public class VideoOptimizerPlugin extends Plugin {
                     startOptimization(call, Uri.fromFile(staged));
                 } catch (Exception error) {
                     String message = error.getMessage();
-                    failOptimization(
+                    if (!reuseCappedSourceAfterOptimizationFailure(
                             call,
-                            message == null || message.trim().isEmpty()
-                                    ? "Could not prepare this video for upload."
-                                    : message,
+                            Uri.fromFile(staged),
                             error
-                    );
+                    )) {
+                        failOptimization(
+                                call,
+                                message == null || message.trim().isEmpty()
+                                        ? "Could not prepare this video for upload."
+                                        : message,
+                                error
+                        );
+                    }
                 }
             });
         }, "YourWorld-reel-source-stage").start();
@@ -1219,6 +1395,7 @@ public class VideoOptimizerPlugin extends Plugin {
             Throwable cause
     ) {
         if (activeCall != call) return;
+        if (reuseCappedSourceAfterOptimizationFailure(call, input, cause)) return;
         String causeMessage = cause == null ? null : cause.getMessage();
         if (!activeLongVideoFlow ||
                 activeLongVideoSourceStagingRetryUsed ||
@@ -1262,6 +1439,7 @@ public class VideoOptimizerPlugin extends Plugin {
                     if (activeCall != call) {
                         throw new IOException("Video optimization was cancelled.");
                     }
+                    schedulePreparationWatchdog(call);
                     if (copied + read > MAX_INPUT_BYTES) {
                         throw new IOException(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
                     }
@@ -1301,6 +1479,7 @@ public class VideoOptimizerPlugin extends Plugin {
 
     private void failOptimization(PluginCall call, String message, @Nullable Throwable error) {
         if (activeCall != call) return;
+        clearPreparationWatchdog(call);
         mainHandler.removeCallbacks(progressPoll);
         File output = activeOutput;
         activeCall = null;
@@ -1309,6 +1488,8 @@ public class VideoOptimizerPlugin extends Plugin {
         File inputFile = activeInputFile;
         activeInputFile = null;
         activeInputContentType = null;
+        activeSourceSizeBytes = 0L;
+        activeSourceShortSide = 0;
         fallbackInProgress = false;
         activeStorageFallback = false;
         activeLongVideoFlow = false;
@@ -1327,6 +1508,8 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private void notifyProgress(int percent) {
+        PluginCall call = activeCall;
+        if (call != null) schedulePreparationWatchdog(call);
         JSObject event = new JSObject();
         event.put("progress", Math.max(0, Math.min(100, percent)));
         notifyListeners("optimizationProgress", event);

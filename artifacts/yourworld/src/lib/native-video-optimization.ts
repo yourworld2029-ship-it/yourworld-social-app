@@ -9,6 +9,7 @@ import {
   VERIFICATION_VIDEO_MAX_BYTES,
   VERIFICATION_VIDEO_SIZE_ERROR,
 } from "@/lib/verification-upload-rules";
+import { withNativeVideoPreparationLock } from "@/lib/native-video-preparation-lock";
 
 type VideoOptimizerPlugin = {
   pickAndOptimize(options?: { longVideo?: boolean; profile?: CompressionProfile }): Promise<{
@@ -67,46 +68,48 @@ export async function pickAndOptimizeNativeVideo(
     onStorageFallback?: (directPickerRequired: boolean) => void;
   },
 ): Promise<File | null> {
-  let progressListener: PluginListenerHandle | null = null;
-  let outputPath: string | null = null;
-  try {
-    progressListener = await VideoOptimizer.addListener(
-      "optimizationProgress",
-      ({ progress }) => onProgress(Math.max(0, Math.min(100, progress))),
-    );
-    const result = await VideoOptimizer.pickAndOptimize({
-      longVideo: options?.longVideo,
-      profile: options?.profile,
-    });
-    if (result.optimizationSkippedForStorage) {
-      options?.onStorageFallback?.(result.directUploadRequired === true);
-    }
-    if (result.cancelled) return null;
-    if (!result.path || !result.fileName) {
-      throw new Error("The optimized video could not be opened.");
-    }
-    outputPath = result.path;
-    const response = await fetch(Capacitor.convertFileSrc(outputPath));
-    if (!response.ok) throw new Error("Could not read the optimized video from this device.");
-    const blob = await response.blob();
-    if (!blob.size || (result.size && blob.size !== result.size)) {
-      throw new Error("The optimized video could not be read completely.");
-    }
-    const file = new File([blob], result.fileName, {
-      type: result.contentType || "video/mp4",
-      lastModified: Date.now(),
-    });
-    if (result.compressed) markVideoBlobAsOptimized(file);
-    else markVideoBlobAsUploadReady(file);
-    return file;
-  } finally {
-    await progressListener?.remove().catch(() => undefined);
-    if (outputPath) {
-      await VideoOptimizer.deleteOutput({ path: outputPath }).catch((error) => {
-        console.warn("Could not clean up the temporary optimized video", error);
+  return withNativeVideoPreparationLock(async () => {
+    let progressListener: PluginListenerHandle | null = null;
+    let outputPath: string | null = null;
+    try {
+      progressListener = await VideoOptimizer.addListener(
+        "optimizationProgress",
+        ({ progress }) => onProgress(Math.max(0, Math.min(100, progress))),
+      );
+      const result = await VideoOptimizer.pickAndOptimize({
+        longVideo: options?.longVideo,
+        profile: options?.profile,
       });
+      if (result.optimizationSkippedForStorage) {
+        options?.onStorageFallback?.(result.directUploadRequired === true);
+      }
+      if (result.cancelled) return null;
+      if (!result.path || !result.fileName) {
+        throw new Error("The optimized video could not be opened.");
+      }
+      outputPath = result.path;
+      const response = await fetch(Capacitor.convertFileSrc(outputPath));
+      if (!response.ok) throw new Error("Could not read the optimized video from this device.");
+      const blob = await response.blob();
+      if (!blob.size || (result.size && blob.size !== result.size)) {
+        throw new Error("The optimized video could not be read completely.");
+      }
+      const file = new File([blob], result.fileName, {
+        type: result.contentType || "video/mp4",
+        lastModified: Date.now(),
+      });
+      if (result.compressed) markVideoBlobAsOptimized(file);
+      else markVideoBlobAsUploadReady(file);
+      return file;
+    } finally {
+      await progressListener?.remove().catch(() => undefined);
+      if (outputPath) {
+        await VideoOptimizer.deleteOutput({ path: outputPath }).catch((error) => {
+          console.warn("Could not clean up the temporary optimized video", error);
+        });
+      }
     }
-  }
+  }, () => VideoOptimizer.cancel());
 }
 
 function encodeChunkBase64(bytes: Uint8Array) {
@@ -170,43 +173,45 @@ export async function compressNativeVideoBlob(
   if (inputSizeError) throw new Error(inputSizeError);
   const transferId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const chunkBytes = 768 * 1024;
-  let progressListener: PluginListenerHandle | null = null;
-  let outputPath: string | null = null;
-  try {
-    progressListener = await VideoOptimizer.addListener(
-      "optimizationProgress",
-      ({ progress }) => onProgress(20 + Math.round(Math.max(0, Math.min(100, progress)) * 0.8)),
-    );
-    await VideoOptimizer.beginVideoTransfer({
-      transferId,
-      size: source.size,
-      contentType: source.type || "video/mp4",
-      profile,
-    });
-    for (let offset = 0; offset < source.size; offset += chunkBytes) {
-      const bytes = new Uint8Array(
-        await source.slice(offset, Math.min(source.size, offset + chunkBytes)).arrayBuffer(),
+  return withNativeVideoPreparationLock(async () => {
+    let progressListener: PluginListenerHandle | null = null;
+    let outputPath: string | null = null;
+    try {
+      progressListener = await VideoOptimizer.addListener(
+        "optimizationProgress",
+        ({ progress }) => onProgress(20 + Math.round(Math.max(0, Math.min(100, progress)) * 0.8)),
       );
-      await VideoOptimizer.appendVideoTransferChunk({
+      await VideoOptimizer.beginVideoTransfer({
         transferId,
-        chunk: encodeChunkBase64(bytes),
+        size: source.size,
+        contentType: source.type || "video/mp4",
+        profile,
       });
-      onProgress(Math.min(19, Math.round(((offset + bytes.length) / source.size) * 19)));
+      for (let offset = 0; offset < source.size; offset += chunkBytes) {
+        const bytes = new Uint8Array(
+          await source.slice(offset, Math.min(source.size, offset + chunkBytes)).arrayBuffer(),
+        );
+        await VideoOptimizer.appendVideoTransferChunk({
+          transferId,
+          chunk: encodeChunkBase64(bytes),
+        });
+        onProgress(Math.min(19, Math.round(((offset + bytes.length) / source.size) * 19)));
+      }
+      const result = await VideoOptimizer.optimizeVideoTransfer({ transferId, profile });
+      outputPath = result.path ?? null;
+      const file = await readOptimizerOutput(result);
+      if (!file) throw new Error("Video optimization was cancelled.");
+      return file;
+    } finally {
+      await progressListener?.remove().catch(() => undefined);
+      if (outputPath) {
+        await VideoOptimizer.deleteOutput({ path: outputPath }).catch((error) => {
+          console.warn("Could not clean up the temporary optimized video", error);
+        });
+      }
+      await VideoOptimizer.cleanupVideoTransfer({ transferId }).catch(() => undefined);
     }
-    const result = await VideoOptimizer.optimizeVideoTransfer({ transferId, profile });
-    outputPath = result.path ?? null;
-    const file = await readOptimizerOutput(result);
-    if (!file) throw new Error("Video optimization was cancelled.");
-    return file;
-  } finally {
-    await progressListener?.remove().catch(() => undefined);
-    if (outputPath) {
-      await VideoOptimizer.deleteOutput({ path: outputPath }).catch((error) => {
-        console.warn("Could not clean up the temporary optimized video", error);
-      });
-    }
-    await VideoOptimizer.cleanupVideoTransfer({ transferId }).catch(() => undefined);
-  }
+  }, () => VideoOptimizer.cancel());
 }
 
 export async function cancelNativeVideoOptimization() {
