@@ -46,6 +46,19 @@ public class VideoOptimizerPluginTest {
     }
 
     @Test
+    public void optimizerDiagnosticsExposeTheNestedMedia3RuntimeCause() {
+        RuntimeException error = new RuntimeException(
+                "Unexpected runtime error",
+                new IllegalStateException("video encoder initialization failed")
+        );
+
+        String details = VideoOptimizerPlugin.describeOptimizationFailure(error);
+
+        assertTrue(details.contains("IllegalStateException"));
+        assertTrue(details.contains("video encoder initialization failed"));
+    }
+
+    @Test
     public void qualityTargetCanProduceSmall1080pOutputWithoutFillingTheCeiling() {
         long durationMs = 3L * 60L * 1_000L;
         int audioBitrate = 96_000;
