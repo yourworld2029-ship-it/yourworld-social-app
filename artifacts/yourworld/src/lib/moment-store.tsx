@@ -24,13 +24,11 @@ import {
 } from "@/lib/auto-delete";
 import { compressVideoBlobToBudget } from "@/lib/video-compression";
 import { getCompactVideoInputSizeError } from "@/lib/video-upload-limits";
-import { uploadOptimizedPhoto } from "@/lib/image-compress";
 import {
   compressNativeVideoBlob,
   supportsNativeVideoOptimization,
 } from "@/lib/native-video-optimization";
 import { registerUniqueView } from "@/lib/unique-views";
-import { canViewMomentForUser } from "@/lib/moment-audience";
 
 
 export type MomentKind = "photo" | "video" | "text";
@@ -466,10 +464,7 @@ export async function fetchMomentById(id: string): Promise<MyMoment | null> {
     .eq("id", id);
   const row = (data?.[0] ?? null) as DbMoment | null;
   if (error || !row) return null;
-  const { data: authData } = await supabase.auth.getUser();
-  const viewerId = authData.user?.id ?? null;
-  if (!canViewMomentForUser(row, viewerId)) return null;
-  const moment = rowToMoment(row, [], [], undefined, viewerId);
+  const moment = rowToMoment(row, [], [], undefined, null);
   const [signedMoment] = await signMomentMedia([moment]);
   return signedMoment ?? moment;
 }
@@ -536,43 +531,6 @@ async function uploadMomentMedia(
     hinted ||
     (mediaType === "video" ? "video/mp4" : mediaType === "audio" ? "audio/mpeg" : "image/jpeg");
   let uploadBlob = blob;
-  const uploadToStorage = async (candidate: Blob) => {
-    const uploadType = candidate.type || type;
-    const ext = uploadType.includes("audio")
-      ? type.includes("wav")
-        ? "wav"
-        : type.includes("mp4") || type.includes("m4a")
-          ? "m4a"
-          : "mp3"
-      : uploadType.includes("video")
-        ? uploadType.includes("webm")
-          ? "webm"
-          : "mp4"
-        : uploadType.includes("gif")
-          ? "gif"
-          : uploadType.includes("webp")
-            ? "webp"
-            : uploadType.includes("png")
-              ? "png"
-              : "jpg";
-    const path = `${uid}/${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    const { url, storagePath, error } = await uploadWithProgress(
-      STORAGE_BUCKETS.moments,
-      path,
-      candidate,
-      uploadType,
-      (percent) => onProgress?.(
-        type.startsWith("video/") ? 45 + Math.round(percent * 0.55) : percent,
-      ),
-      undefined,
-      { signal },
-    );
-    if (error && !url) throw new Error(error);
-    return storagePath ?? path;
-  };
-  if (type.startsWith("image/")) {
-    return uploadOptimizedPhoto(blob, "moment", uploadToStorage);
-  }
   if (type.startsWith("video/")) {
     const videoBlob = blob.type.startsWith("video/")
       ? blob
@@ -612,8 +570,35 @@ async function uploadMomentMedia(
       );
     }
   }
+  const uploadType = uploadBlob.type || type;
+  const ext = uploadType.includes("audio")
+    ? type.includes("wav")
+      ? "wav"
+      : type.includes("mp4") || type.includes("m4a")
+        ? "m4a"
+        : "mp3"
+    : uploadType.includes("video")
+    ? uploadType.includes("webm")
+      ? "webm"
+      : "mp4"
+    : uploadType.includes("png")
+      ? "png"
+      : "jpg";
+  const path = `${uid}/${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const { url, storagePath, error } = await uploadWithProgress(
+    STORAGE_BUCKETS.moments,
+    path,
+    uploadBlob,
+    uploadType,
+    (percent) => onProgress?.(
+      type.startsWith("video/") ? 45 + Math.round(percent * 0.55) : percent,
+    ),
+    undefined,
+    { signal },
+  );
+  if (error && !url) throw new Error(error);
   // Store the storage path; every viewer signs their own short-lived URL.
-  return uploadToStorage(uploadBlob);
+  return storagePath ?? path;
 }
 
 
@@ -899,7 +884,19 @@ export function MomentProvider({ children }: { children: ReactNode }) {
         }
       }
       const visibleList = list.filter((row) => {
-        return canViewMomentForUser(row, uid);
+        const payload = row.payload;
+        if (!payload || !Object.prototype.hasOwnProperty.call(payload, "recipientUserIds")) {
+          return true;
+        }
+        const recipients = payload.recipientUserIds;
+        if (
+          !Array.isArray(recipients) ||
+          recipients.length === 0 ||
+          !recipients.every((id): id is string => typeof id === "string")
+        ) {
+          return row.user_id === uid;
+        }
+        return row.user_id === uid || recipients.includes(uid);
       });
       if (!visibleList.length) {
         setMoments([]);

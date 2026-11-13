@@ -31,12 +31,10 @@ import {
 } from "@/lib/published-feed";
 import { generateVideoThumbnail } from "@/lib/video-frames";
 import {
-  cancelNativeVideoOptimization,
-  compressNativeVideoBlob,
+  pickAndOptimizeNativeVideo,
   supportsNativeVideoOptimization,
 } from "@/lib/native-video-optimization";
 import { compressVideoBlobToBudget } from "@/lib/video-compression";
-import { getReelPreviewFile, normalizeReelVideoFile } from "@/lib/reel-upload-utils";
 
 const MIN_REEL_SECONDS = 5;
 const MAX_REEL_SECONDS = 90;
@@ -64,8 +62,6 @@ function DirectReelUploadPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [previewSourceFile, setPreviewSourceFile] = useState<File | null>(null);
-  const [useOptimizedPreview, setUseOptimizedPreview] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewThumbnail, setPreviewThumbnail] = useState<Blob | null>(null);
   const [previewThumbnailUrl, setPreviewThumbnailUrl] = useState<string | null>(null);
@@ -85,28 +81,21 @@ function DirectReelUploadPage() {
   const [publishing, setPublishing] = useState(false);
   const [compressionPending, setCompressionPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const compressionOperationRef = useRef(0);
-
-  const previewFile = getReelPreviewFile(
-    previewSourceFile,
-    file,
-    useOptimizedPreview,
-  );
 
   useEffect(() => {
-    if (!previewFile) {
+    if (!file) {
       setPreviewUrl(null);
       setPreviewThumbnail(null);
       setPreviewThumbnailUrl(null);
       return;
     }
-    const url = URL.createObjectURL(previewFile);
+    const url = URL.createObjectURL(file);
     let cancelled = false;
     let thumbnailUrl: string | null = null;
     setPreviewUrl(url);
     setPreviewThumbnail(null);
     setPreviewThumbnailUrl(null);
-    void generateVideoThumbnail(previewFile, 1)
+    void generateVideoThumbnail(file, 1)
       .then((thumbnail) => {
         if (!thumbnail || cancelled) return;
         thumbnailUrl = URL.createObjectURL(thumbnail);
@@ -121,12 +110,7 @@ function DirectReelUploadPage() {
       URL.revokeObjectURL(url);
       if (thumbnailUrl) URL.revokeObjectURL(thumbnailUrl);
     };
-  }, [previewFile]);
-
-  useEffect(() => () => {
-    compressionOperationRef.current += 1;
-    void cancelNativeVideoOptimization();
-  }, []);
+  }, [file]);
 
   useEffect(() => {
     const term = collaboratorQuery.trim();
@@ -169,17 +153,12 @@ function DirectReelUploadPage() {
   }, [collaboratorQuery, selectedCollaborator, user?.id]);
 
   const resetVideo = () => {
-    compressionOperationRef.current += 1;
-    void cancelNativeVideoOptimization();
     setFile(null);
-    setPreviewSourceFile(null);
-    setUseOptimizedPreview(false);
     setDuration(null);
     setDimensions({ width: 0, height: 0 });
     setCurrentTime(0);
     setIsPlaying(false);
     setError(null);
-    setCompressionPending(false);
     setPreviewThumbnail(null);
     setPreviewThumbnailUrl(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
@@ -187,48 +166,31 @@ function DirectReelUploadPage() {
 
   const handleFileChange = async (
     pickedFile: File | undefined,
+    alreadyOptimized = false,
   ) => {
     if (!pickedFile) return;
-    const operationId = ++compressionOperationRef.current;
-    const sourceFile = normalizeReelVideoFile(pickedFile);
-    if (!sourceFile) {
-      setFile(null);
-      setPreviewSourceFile(null);
+    if (!pickedFile.type.startsWith("video/")) {
       setError("Choose a video file.");
       return;
     }
-    const sourceSizeError = getReelVideoSizeError(sourceFile.size);
+    const sourceSizeError = getReelVideoSizeError(pickedFile.size);
     if (sourceSizeError) {
       setFile(null);
-      setPreviewSourceFile(null);
       setDuration(null);
       setError(sourceSizeError);
       toast.error(sourceSizeError);
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
-    setError(null);
-    setFile(null);
-    setPreviewSourceFile(sourceFile);
-    setUseOptimizedPreview(false);
-    setDuration(null);
-    setDimensions({ width: 0, height: 0 });
-    setCurrentTime(0);
-    setIsPlaying(false);
-    setCompressionPending(true);
-
-    try {
-      let nextFile: File;
-      let maxOutputBytes: number;
-      if (supportsNativeVideoOptimization()) {
-        nextFile = await compressNativeVideoBlob(sourceFile, "reel");
-        maxOutputBytes = MAX_REEL_OUTPUT_BYTES;
-      } else {
-        const outputTargetBytes = getReelOutputTargetBytes(sourceFile.size);
-        const optimized = await compressVideoBlobToBudget(sourceFile, {
-          targetTier: "1080p",
+    let nextFile = pickedFile;
+    if (!alreadyOptimized) {
+      setCompressionPending(true);
+      try {
+        const outputTargetBytes = getReelOutputTargetBytes(pickedFile.size);
+        const optimized = await compressVideoBlobToBudget(pickedFile, {
+          targetTier: "720p",
           maxBytes: outputTargetBytes,
-          maxVideoBitrate: 3_000_000,
+          maxVideoBitrate: 1_500_000,
           audioBitrate: 96_000,
           minVideoBitrate: 150_000,
           force: true,
@@ -238,35 +200,65 @@ function DirectReelUploadPage() {
         const extension = optimized.type.toLowerCase().includes("webm") ? "webm" : "mp4";
         nextFile = new File(
           [optimized],
-          `${sourceFile.name.replace(/\.[^.]+$/, "")}.${extension}`,
+          `${pickedFile.name.replace(/\.[^.]+$/, "")}.${extension}`,
           { type: optimized.type || "video/mp4", lastModified: Date.now() },
         );
-        maxOutputBytes = outputTargetBytes;
-      }
-      if (operationId !== compressionOperationRef.current) return;
-      if (nextFile.size > maxOutputBytes) {
-        throw new Error("Compression could not meet the selected Reel size target.");
-      }
-      const sizeError = getReelVideoSizeError(nextFile.size);
-      if (sizeError) throw new Error(sizeError);
-      setFile(nextFile);
-    } catch (cause) {
-      if (operationId !== compressionOperationRef.current) return;
-      const message =
-        cause instanceof Error ? cause.message : "Could not optimize this video.";
-      setError(message);
-      toast.error(message);
-    } finally {
-      if (operationId === compressionOperationRef.current) {
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Could not optimize this video.";
+        setError(message);
+        toast.error(message);
+        return;
+      } finally {
         setCompressionPending(false);
       }
-      if (fileInputRef.current) fileInputRef.current.value = "";
     }
+    const maxOutputBytes = alreadyOptimized
+      ? MAX_REEL_OUTPUT_BYTES
+      : getReelOutputTargetBytes(pickedFile.size);
+    if (nextFile.size > maxOutputBytes) {
+      const message = "Compression could not meet the selected Reel size target.";
+      setFile(null);
+      setDuration(null);
+      setError(message);
+      toast.error(message);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    const sizeError = getReelVideoSizeError(nextFile.size);
+    if (sizeError) {
+      setFile(null);
+      setDuration(null);
+      setError(sizeError);
+      toast.error(sizeError);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
+    setError(null);
+    setDuration(null);
+    setDimensions({ width: 0, height: 0 });
+    setCurrentTime(0);
+    setIsPlaying(false);
+    setFile(nextFile);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   const chooseVideo = async () => {
     if (publishing || compressionPending) return;
     setError(null);
+    if (supportsNativeVideoOptimization()) {
+      try {
+        const nativeFile = await pickAndOptimizeNativeVideo(() => undefined, {
+          profile: "reel",
+        });
+        if (nativeFile) await handleFileChange(nativeFile, true);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Could not prepare this video.";
+        setError(message);
+        if (message === "Reel video must be under 250 MB") toast.error(message);
+      }
+      return;
+    }
     fileInputRef.current?.click();
   };
 
@@ -475,7 +467,7 @@ function DirectReelUploadPage() {
                 <img
                   src={previewThumbnailUrl}
                   alt=""
-                  className={`pointer-events-none absolute inset-0 z-[1] h-full w-full object-contain transition-opacity ${
+                  className={`pointer-events-none absolute inset-0 z-[1] h-full w-full object-cover transition-opacity ${
                     isPlaying ? "opacity-0" : "opacity-100"
                   }`}
                 />
@@ -483,14 +475,13 @@ function DirectReelUploadPage() {
               <video
                 ref={videoRef}
                 src={previewUrl}
-                className="absolute inset-0 h-full w-full object-contain"
+                className="absolute inset-0 h-full w-full object-cover"
                 controlsList="nodownload noplaybackrate nofullscreen"
                 disablePictureInPicture
                 disableRemotePlayback
                 playsInline
                 preload="metadata"
                 onLoadedMetadata={handleMetadata}
-                onError={() => setUseOptimizedPreview(true)}
                 onTimeUpdate={handleTimeUpdate}
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
@@ -499,7 +490,6 @@ function DirectReelUploadPage() {
               <button
                 type="button"
                 onClick={resetVideo}
-                disabled={compressionPending || publishing}
                 className="absolute right-3 top-3 z-[2] rounded-full border border-white/15 bg-black/60 px-3.5 py-1.5 text-xs font-medium text-white/90 backdrop-blur-md transition hover:bg-black/80"
               >
                 Replace
@@ -523,7 +513,7 @@ function DirectReelUploadPage() {
             <button
               type="button"
               onClick={() => void chooseVideo()}
-              disabled={publishing || compressionPending}
+              disabled={publishing}
               className="mx-auto flex aspect-[9/16] w-full max-w-sm flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-white/20 bg-zinc-900 text-center transition hover:border-pink-400/70 hover:bg-zinc-800"
             >
               <span className="grid h-14 w-14 place-items-center rounded-full bg-pink-500/15 text-pink-300">
@@ -532,12 +522,6 @@ function DirectReelUploadPage() {
               <span className="text-sm font-semibold">Choose a video</span>
               <span className="text-xs text-zinc-400">5–90 seconds</span>
             </button>
-          )}
-
-          {compressionPending && (
-            <p className="text-center text-xs text-zinc-400" role="status">
-              Preview ready · preparing upload
-            </p>
           )}
 
           {previewUrl && (

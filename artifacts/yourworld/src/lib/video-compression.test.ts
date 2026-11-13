@@ -65,18 +65,18 @@ test("upload optimization targets 2500 kbps video before audio overhead", () => 
 test("Reel, Moment, and chat budgets keep their profile-specific bitrates under output caps", () => {
   assert.equal(
     getVideoUploadBudgetBitrate(90, {
-      targetTier: "1080p",
-      maxBytes: 40_000_000,
-      maxVideoBitrate: 3_000_000,
+      targetTier: "720p",
+      maxBytes: 12_000_000,
+      maxVideoBitrate: 1_500_000,
       audioBitrate: 96_000,
     }),
-    3_000_000,
+    970_666,
   );
   assert.equal(
     getVideoUploadBudgetBitrate(30, {
-      targetTier: "1080p",
+      targetTier: "720p",
       maxBytes: 4_500_000,
-      maxVideoBitrate: 3_000_000,
+      maxVideoBitrate: 1_500_000,
       audioBitrate: 96_000,
     }),
     1_104_000,
@@ -126,9 +126,9 @@ test("forced Reel optimization never falls back to the unoptimized source", asyn
   const source = new Blob([new Uint8Array(10_000_000)], { type: "video/mp4" });
   await assert.rejects(
     compressVideoBlobToBudget(source, {
-      targetTier: "1080p",
+      targetTier: "720p",
       maxBytes: 5_000_000,
-      maxVideoBitrate: 3_000_000,
+      maxVideoBitrate: 1_500_000,
       audioBitrate: 96_000,
       force: true,
       mustReencode: true,

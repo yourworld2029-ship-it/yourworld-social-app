@@ -1,12 +1,4 @@
-/** Client-side image compression for photo uploads. */
-
-import {
-  getPhotoCompressionOptions,
-  getPhotoInputSizeError,
-  getPhotoOutputDimensions,
-  type PhotoCompressionOptions,
-  type PhotoUploadProfile,
-} from "@/lib/image-upload-limits";
+/** Client-side image compression for chat attachments and camera photos. */
 
 type Options = {
   maxDim?: number;
@@ -32,7 +24,7 @@ function canvasToBlob(
 }
 
 /**
- * Resizes to the selected maximum edge and targets the configured byte budget.
+ * Resizes an image to a 1080px maximum edge and targets at most 500 KB.
  * WebP is preferred; JPEG is used when WebP encoding is unavailable.
  */
 export async function compressImageBlob(
@@ -56,16 +48,12 @@ export async function compressImageBlob(
       image.onerror = () => reject(new Error("This image could not be compressed."));
     });
 
-    const dimensions = getPhotoOutputDimensions(
-      image.naturalWidth,
-      image.naturalHeight,
-      maxDim,
-    );
+    const scale = Math.min(1, maxDim / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement("canvas");
-    canvas.width = dimensions.width;
-    canvas.height = dimensions.height;
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("This image could not be optimized.");
+    if (!context) return source;
     context.imageSmoothingQuality = "high";
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
 
@@ -79,10 +67,7 @@ export async function compressImageBlob(
       }
       if (best?.size && best.size <= maxBytes) break;
     }
-    if (!best) throw new Error("This image could not be optimized.");
-    return dimensions.resized || source.size > maxBytes || best.size < source.size
-      ? best
-      : source;
+    return best && best.size < source.size ? best : source;
   } finally {
     URL.revokeObjectURL(sourceUrl);
   }
@@ -104,49 +89,4 @@ export async function compressImageDataUrl(
   if (!response.ok) return dataUrl;
   const compressed = await compressImageBlob(await response.blob(), options);
   return readAsDataUrl(compressed);
-}
-
-export async function preparePhotoBlobForUpload(
-  source: Blob,
-  profile: PhotoUploadProfile,
-  optimize: (
-    source: Blob,
-    options: PhotoCompressionOptions,
-  ) => Promise<Blob> = compressImageBlob,
-): Promise<Blob> {
-  const sizeError = getPhotoInputSizeError(profile, source.size);
-  if (sizeError) throw new Error(sizeError);
-  return optimize(source, getPhotoCompressionOptions(profile));
-}
-
-export async function compressPhotoFileForUpload(
-  file: File,
-  profile: PhotoUploadProfile,
-): Promise<string> {
-  return readAsDataUrl(await preparePhotoBlobForUpload(file, profile));
-}
-
-export async function compressPhotoDataUrlForUpload(
-  dataUrl: string,
-  profile: PhotoUploadProfile,
-): Promise<string> {
-  if (!dataUrl.startsWith("data:image/")) return dataUrl;
-  const response = await fetch(dataUrl);
-  if (!response.ok) throw new Error("This photo could not be prepared for upload.");
-  return readAsDataUrl(
-    await preparePhotoBlobForUpload(await response.blob(), profile),
-  );
-}
-
-export async function uploadOptimizedPhoto<T>(
-  source: Blob,
-  profile: PhotoUploadProfile,
-  upload: (optimized: Blob) => Promise<T>,
-  optimize: (
-    source: Blob,
-    options: PhotoCompressionOptions,
-  ) => Promise<Blob> = compressImageBlob,
-): Promise<T> {
-  const optimized = await preparePhotoBlobForUpload(source, profile, optimize);
-  return upload(optimized);
 }

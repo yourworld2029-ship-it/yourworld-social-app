@@ -1,72 +1,11 @@
 package com.yourworld.app;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.assertThrows;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import org.junit.Test;
 
 public class VideoOptimizerPluginTest {
-
-    @Test
-    public void reelCompatibilityCopyPreservesTheWholeSourceWithinItsInputLimit() throws Exception {
-        byte[] source = new byte[] { 1, 2, 3, 4, 5 };
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-
-        long copied = VideoOptimizerPlugin.copyBoundedInputStream(
-                new ByteArrayInputStream(source),
-                output,
-                source.length
-        );
-
-        assertEquals(source.length, copied);
-        assertEquals(source.length, output.size());
-        assertArrayEquals(source, output.toByteArray());
-    }
-
-    @Test
-    public void reelCompatibilityCopyRejectsAnInputThatExceedsTheLimit() {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-
-        IOException error = assertThrows(
-                IOException.class,
-                () -> VideoOptimizerPlugin.copyBoundedInputStream(
-                        new ByteArrayInputStream(new byte[] { 1, 2, 3 }),
-                        output,
-                        2
-                )
-        );
-
-        assertEquals("Reel video must be under 500 MB", error.getMessage());
-        assertEquals(0, output.size());
-    }
-
-    @Test
-    public void optimizerDiagnosticsExposeTheNestedMedia3RuntimeCause() {
-        RuntimeException error = new RuntimeException(
-                "Unexpected runtime error",
-                new IllegalStateException("video encoder initialization failed")
-        );
-
-        String details = VideoOptimizerPlugin.describeOptimizationFailure(error);
-
-        assertTrue(details.contains("IllegalStateException"));
-        assertTrue(details.contains("video encoder initialization failed"));
-    }
-
-    @Test
-    public void muxerOnlyDropsMetadataMarkedUnsupported() {
-        assertTrue(VideoOptimizerPlugin.isUnsupportedMuxerMetadataError(
-                new IllegalArgumentException("Unsupported metadata")
-        ));
-        assertTrue(!VideoOptimizerPlugin.isUnsupportedMuxerMetadataError(
-                new IllegalArgumentException("Invalid track format")
-        ));
-    }
 
     @Test
     public void qualityTargetCanProduceSmall1080pOutputWithoutFillingTheCeiling() {
@@ -96,114 +35,6 @@ public class VideoOptimizerPluginTest {
         assertEquals(1_080, VideoOptimizerPlugin.longVideoTargetShortSide(1_920));
         assertEquals(720, VideoOptimizerPlugin.longVideoTargetShortSide(720));
         assertEquals(240, VideoOptimizerPlugin.longVideoTargetShortSide(240));
-    }
-
-    @Test
-    public void longVideoKeepsCappedSourceWhenReencodingWouldIncreaseItsSize() {
-        assertTrue(VideoOptimizerPlugin.shouldReuseOriginalLongVideo(
-                8_000_000L,
-                12_000_000L,
-                480
-        ));
-        assertTrue(VideoOptimizerPlugin.shouldReuseOriginalLongVideo(
-                500_000_000L,
-                520_000_000L,
-                1_080
-        ));
-        assertTrue(!VideoOptimizerPlugin.shouldReuseOriginalLongVideo(
-                8_000_000L,
-                12_000_000L,
-                1_440
-        ));
-        assertTrue(!VideoOptimizerPlugin.shouldReuseOriginalLongVideo(
-                8_000_000L,
-                7_000_000L,
-                480
-        ));
-        assertTrue(!VideoOptimizerPlugin.shouldReuseOriginalLongVideo(
-                500_000_001L,
-                520_000_000L,
-                1_080
-        ));
-    }
-
-    @Test
-    public void cappedSourceFallbackHonorsEachProfileSizeAndResolutionCeiling() {
-        assertTrue(VideoOptimizerPlugin.shouldReuseCappedVideoSource(
-                12_000_000L,
-                14_000_000L,
-                12_000_000L,
-                720,
-                720
-        ));
-        assertTrue(!VideoOptimizerPlugin.canFallbackToCappedSource(
-                12_000_001L,
-                12_000_000L,
-                720,
-                720
-        ));
-        assertTrue(VideoOptimizerPlugin.canFallbackToCappedSource(
-                19_000_000L,
-                20_000_000L,
-                1_080,
-                1_080
-        ));
-        assertTrue(VideoOptimizerPlugin.canFallbackToCappedSource(
-                25_000_000L,
-                25_000_000L,
-                1_080,
-                1_080
-        ));
-        assertTrue(!VideoOptimizerPlugin.canFallbackToCappedSource(
-                10_000_000L,
-                20_000_000L,
-                1_440,
-                1_080
-        ));
-    }
-
-    @Test
-    public void reelOptimizationIOExceptionFallsBackOnlyForSourceWithinReelCaps() {
-        IOException optimizationFailure =
-                new IOException("Could not produce a smaller Reel video.");
-
-        assertTrue(VideoOptimizerPlugin.shouldFallbackAfterOptimizationError(
-                optimizationFailure,
-                11_000_000L,
-                40_000_000L,
-                720,
-                1_080
-        ));
-        assertTrue(!VideoOptimizerPlugin.shouldFallbackAfterOptimizationError(
-                optimizationFailure,
-                41_000_000L,
-                40_000_000L,
-                720,
-                1_080
-        ));
-        assertTrue(!VideoOptimizerPlugin.shouldFallbackAfterOptimizationError(
-                optimizationFailure,
-                11_000_000L,
-                40_000_000L,
-                1_440,
-                1_080
-        ));
-    }
-
-    @Test
-    public void reelCompatibilityOutputCanMissItsTargetButNeverItsHardCap() {
-        assertTrue(VideoOptimizerPlugin.canUseReelCompatibilityOutput(
-                39_500_000L,
-                40_000_000L
-        ));
-        assertTrue(!VideoOptimizerPlugin.canUseReelCompatibilityOutput(
-                40_000_001L,
-                40_000_000L
-        ));
-        assertTrue(!VideoOptimizerPlugin.canUseReelCompatibilityOutput(
-                0L,
-                40_000_000L
-        ));
     }
 
     @Test
