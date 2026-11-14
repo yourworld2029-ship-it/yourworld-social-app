@@ -93,6 +93,10 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final long MOMENT_MAX_OUTPUT_BYTES = 300_000_000L;
     private static final long CHAT_MAX_OUTPUT_BYTES = 20_000_000L;
     private static final long VERIFICATION_MAX_OUTPUT_BYTES = 25_000_000L;
+    private static final long SMALL_SOURCE_COMPRESSION_FALLBACK_BYTES = 40_000_000L;
+    private static final long MIN_LONG_VIDEO_DURATION_MS = 90_000L;
+    private static final String LONG_VIDEO_MIN_DURATION_MESSAGE =
+            "Long videos must be at least 90 seconds.";
     private static final int MIN_VIDEO_BITRATE = 150_000;
     private static final int MIN_REEL_VIDEO_BITRATE = 150_000;
     private static final int MIN_LONG_VIDEO_TRACK_BITRATE = 64_000;
@@ -155,6 +159,7 @@ public class VideoOptimizerPlugin extends Plugin {
     private boolean activeMomentCompatibilityRetryUsed;
     private boolean activeMomentSizeRetryUsed;
     private int activeMomentBitrateCeiling;
+    private boolean activeCompressionFallback;
     private final ProgressHolder progressHolder = new ProgressHolder();
     private final Runnable progressPoll = new Runnable() {
         @Override
@@ -180,6 +185,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeCall = call;
         fallbackInProgress = false;
         activeStorageFallback = false;
+        activeCompressionFallback = false;
         activeLongVideoCompatibilityRetryUsed = false;
         activeLongVideoMimeType = null;
         activeReelCompatibilityMode = false;
@@ -364,6 +370,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeCall = call;
         activeProfile = profile;
         activeLongVideoFlow = false;
+        activeCompressionFallback = false;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
         activeReelSizeRetryUsed = false;
@@ -434,7 +441,11 @@ public class VideoOptimizerPlugin extends Plugin {
         } catch (Exception error) {
             String message = error.getMessage();
             if (activeLongVideoFlow) {
-                handleLongVideoOptimizationError(call, input, error);
+                if (LONG_VIDEO_MIN_DURATION_MESSAGE.equals(message)) {
+                    failWithoutOriginalFallback(call, error);
+                } else {
+                    handleLongVideoOptimizationError(call, input, error);
+                }
             } else if ("moment".equals(activeProfile)) {
                 handleMomentOptimizationError(call, input, error);
             } else {
@@ -460,6 +471,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeOutput = null;
         activeInputFile = null;
         activeInputContentType = null;
+        activeCompressionFallback = false;
         fallbackInProgress = false;
         activeLongVideoFlow = false;
         activeReelCompatibilityMode = false;
@@ -545,6 +557,9 @@ public class VideoOptimizerPlugin extends Plugin {
             throw new IOException(activeLongVideoFlow
                     ? "The selected video could not be prepared."
                     : "Video dimensions or duration are unavailable.");
+        }
+        if (activeLongVideoFlow && !isValidLongVideoDuration(durationMs)) {
+            throw new IOException(LONG_VIDEO_MIN_DURATION_MESSAGE);
         }
         if (rotation == 90 || rotation == 270) {
             int swap = width;
@@ -916,6 +931,7 @@ public class VideoOptimizerPlugin extends Plugin {
                 // Nothing else holds this retriever.
             }
         }
+        boolean compressionFallback = activeCompressionFallback;
         activeCall = null;
         activeOutput = null;
         fallbackInProgress = false;
@@ -931,6 +947,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeMomentSizeRetryUsed = false;
         activeMomentBitrateCeiling = 0;
         activeMomentOutputBudgetBytes = 0L;
+        activeCompressionFallback = false;
         File inputFile = activeInputFile;
         activeInputFile = null;
         activeInputContentType = null;
@@ -950,6 +967,7 @@ public class VideoOptimizerPlugin extends Plugin {
         response.put("durationSeconds", durationMs / 1000d);
         response.put("compressed", false);
         response.put("optimizationSkippedForStorage", activeStorageFallback);
+        response.put("compressionFallback", compressionFallback);
         call.resolve(response);
     }
 
@@ -1067,6 +1085,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeMomentSizeRetryUsed = false;
         activeMomentBitrateCeiling = 0;
         activeMomentOutputBudgetBytes = 0L;
+        activeCompressionFallback = false;
         File inputFile = activeInputFile;
         activeInputFile = null;
         activeInputContentType = null;
@@ -1119,7 +1138,21 @@ public class VideoOptimizerPlugin extends Plugin {
             }
         }
 
-        failOptimization(call, "Video optimization failed.", cause);
+        if (shouldFallbackToOriginalAfterCompressionFailure(
+                activeProfile,
+                sourceSizeBytes,
+                activeLongVideoFlow
+        )) {
+            discardActiveOutput();
+            activeCompressionFallback = true;
+            try {
+                copyOriginalToCache(call, input, sourceSizeBytes);
+                return;
+            } catch (Exception fallbackError) {
+                cause = fallbackError;
+            }
+        }
+        failOptimization(call, compressionFailureMessage(cause), cause);
     }
 
     private void handleMomentOptimizationError(
@@ -1154,7 +1187,22 @@ public class VideoOptimizerPlugin extends Plugin {
             }
         }
 
-        failOptimization(call, "Video optimization failed.", cause);
+        long sourceSizeBytes = contentLength(input);
+        if (shouldFallbackToOriginalAfterCompressionFailure(
+                activeProfile,
+                sourceSizeBytes,
+                activeLongVideoFlow
+        )) {
+            discardActiveOutput();
+            activeCompressionFallback = true;
+            try {
+                copyOriginalToCache(call, input, sourceSizeBytes);
+                return;
+            } catch (Exception fallbackError) {
+                cause = fallbackError;
+            }
+        }
+        failOptimization(call, compressionFailureMessage(cause), cause);
     }
 
     private void handleLongVideoOptimizationError(
@@ -1221,6 +1269,29 @@ public class VideoOptimizerPlugin extends Plugin {
         failOptimization(call, message, cause);
     }
 
+    static boolean shouldFallbackToOriginalAfterCompressionFailure(
+            String profile,
+            long sourceSizeBytes,
+            boolean longVideoFlow
+    ) {
+        return !longVideoFlow &&
+                ("reel".equals(profile) || "moment".equals(profile)) &&
+                sourceSizeBytes > 0L &&
+                sourceSizeBytes <= SMALL_SOURCE_COMPRESSION_FALLBACK_BYTES;
+    }
+
+    static boolean isValidLongVideoDuration(long durationMs) {
+        return durationMs >= MIN_LONG_VIDEO_DURATION_MS;
+    }
+
+    private static String compressionFailureMessage(Throwable cause) {
+        if (cause != null && cause.getMessage() != null &&
+                !cause.getMessage().trim().isEmpty()) {
+            return cause.getMessage();
+        }
+        return "Video optimization failed. The original video was not uploaded.";
+    }
+
     private void failOptimization(PluginCall call, String message, @Nullable Throwable error) {
         if (activeCall != call) return;
         mainHandler.removeCallbacks(progressPoll);
@@ -1245,6 +1316,7 @@ public class VideoOptimizerPlugin extends Plugin {
         activeMomentSizeRetryUsed = false;
         activeMomentBitrateCeiling = 0;
         activeMomentOutputBudgetBytes = 0L;
+        activeCompressionFallback = false;
         activeProfile = "reel";
         activeMomentMimeType = MimeTypes.VIDEO_H264;
         if (output != null) output.delete();

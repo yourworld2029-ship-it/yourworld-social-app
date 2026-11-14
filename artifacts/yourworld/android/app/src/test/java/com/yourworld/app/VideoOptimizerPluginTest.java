@@ -1,6 +1,7 @@
 package com.yourworld.app;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -106,5 +107,35 @@ public class VideoOptimizerPluginTest {
                 480,
                 VideoOptimizerPlugin.longVideoTargetShortSide(480, 25L * 60L * 1_000L + 1)
         );
+    }
+
+    @Test
+    public void onlySmallReelsAndMomentsMayUseTheOriginalAfterCompressionFailure() {
+        assertTrue(VideoOptimizerPlugin.shouldFallbackToOriginalAfterCompressionFailure(
+                "reel",
+                28_993_815L,
+                false
+        ));
+        assertTrue(VideoOptimizerPlugin.shouldFallbackToOriginalAfterCompressionFailure(
+                "moment",
+                28_993_815L,
+                false
+        ));
+        assertFalse(VideoOptimizerPlugin.shouldFallbackToOriginalAfterCompressionFailure(
+                "moment",
+                40_000_001L,
+                false
+        ));
+        assertFalse(VideoOptimizerPlugin.shouldFallbackToOriginalAfterCompressionFailure(
+                "long",
+                28_993_815L,
+                true
+        ));
+    }
+
+    @Test
+    public void longVideosRejectSubNinetySecondClipsBeforeEncoding() {
+        assertFalse(VideoOptimizerPlugin.isValidLongVideoDuration(68_429L));
+        assertTrue(VideoOptimizerPlugin.isValidLongVideoDuration(90_000L));
     }
 }

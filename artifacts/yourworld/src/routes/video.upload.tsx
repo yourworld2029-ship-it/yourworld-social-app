@@ -30,6 +30,7 @@ import { cacheVideoPoster } from "@/lib/video-prefetch";
 import { generateVideoThumbnail } from "@/lib/video-frames";
 import {
   compressLongVideoByTier,
+  LONG_VIDEO_MIN_DURATION_MESSAGE,
   MAX_LONG_VIDEO_INPUT_BYTES,
   isVideoBlobUploadReady,
   isNativeOptimizedVideo,
@@ -221,14 +222,16 @@ function VideoUploadPage() {
     }).catch((error: unknown) => {
       if (controller.signal.aborted || selectedFileRef.current !== file) return;
       const message = error instanceof Error ? error.message : "";
-      if (message === LONG_VIDEO_SIZE_LIMIT_MESSAGE) {
+      if (message === LONG_VIDEO_MIN_DURATION_MESSAGE) {
+        toast.error(LONG_VIDEO_MIN_DURATION_MESSAGE);
+      } else if (message === LONG_VIDEO_SIZE_LIMIT_MESSAGE) {
         toast.error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
       } else if (message === LOW_STORAGE_MESSAGE) {
         toast.error(LOW_STORAGE_MESSAGE);
       } else {
         console.warn("Long-video compression failed; the original will not be uploaded.", error);
         if (!uploadSubmittedRef.current) {
-          toast.error("Could not prepare this video. Please try again.");
+          toast.error(message || "Could not prepare this video. Please try again.");
         }
       }
       compressionResultRef.current = null;
@@ -251,13 +254,15 @@ function VideoUploadPage() {
       if (nativeFile && mountedRef.current) pickVideo(nativeFile, true);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
-      toast.error(
-        message === LONG_VIDEO_SIZE_LIMIT_MESSAGE
-          ? LONG_VIDEO_SIZE_LIMIT_MESSAGE
-          : message === LOW_STORAGE_MESSAGE
-            ? LOW_STORAGE_MESSAGE
-            : "Could not prepare this video. Please try again.",
-      );
+      const messageToShow =
+        message === LONG_VIDEO_MIN_DURATION_MESSAGE
+          ? LONG_VIDEO_MIN_DURATION_MESSAGE
+          : message === LONG_VIDEO_SIZE_LIMIT_MESSAGE
+            ? LONG_VIDEO_SIZE_LIMIT_MESSAGE
+            : message === LOW_STORAGE_MESSAGE
+              ? LOW_STORAGE_MESSAGE
+              : message || "Could not prepare this video. Please try again.";
+      toast.error(messageToShow);
     } finally {
       if (mountedRef.current) setCompressionPending(false);
     }

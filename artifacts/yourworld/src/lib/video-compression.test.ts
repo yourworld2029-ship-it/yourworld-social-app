@@ -20,6 +20,7 @@ import {
   MAX_LONG_VIDEO_INPUT_BYTES,
   MAX_LONG_VIDEO_REQUIRED_COMPRESSION_BYTES,
   MAX_LONG_VIDEO_STORAGE_BYTES,
+  LONG_VIDEO_MIN_DURATION_MESSAGE,
   optimizeVideoBlob,
   outputSizeForQuality,
   qualityTierForOutput,
@@ -27,6 +28,7 @@ import {
   selectSupportedRecorderMimeType,
   shouldAttemptLongVideoLocalCompression,
   VIDEO_UPLOAD_BITRATE,
+  SMALL_VIDEO_SOURCE_FALLBACK_BYTES,
 } from "./video-compression";
 import { LONG_VIDEO_SIZE_LIMIT_MESSAGE } from "./video-upload-limits";
 
@@ -154,6 +156,21 @@ test("forced Reel optimization never falls back to the unoptimized source", asyn
   );
 });
 
+test("a small Reel can retain its source if browser encoding is unavailable", async () => {
+  const source = new Blob([new Uint8Array(28_993_815)], { type: "video/mp4" });
+  const result = await compressVideoBlobToBudget(source, {
+    targetTier: "1080p",
+    maxBytes: 20_000_000,
+    maxVideoBitrate: 2_600_000,
+    audioBitrate: 96_000,
+    force: true,
+    mustReencode: true,
+    requireMaxBytes: true,
+    smallSourceFallbackMaxBytes: SMALL_VIDEO_SOURCE_FALLBACK_BYTES,
+  });
+  assert.equal(result, source);
+});
+
 test("direct-upload fallback bypasses browser-side video re-encoding", async () => {
   const original = new Blob(["large source placeholder"], { type: "video/mp4" });
   markVideoBlobAsUploadReady(original);
@@ -194,6 +211,13 @@ test("long-video planning rejects files over the strict 2 GB input limit", () =>
   assert.throws(
     () => getLongVideoCompressionPlan(MAX_LONG_VIDEO_INPUT_BYTES + 1, 300),
     new RegExp(LONG_VIDEO_SIZE_LIMIT_MESSAGE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+  );
+});
+
+test("Long Video rejects clips shorter than 90 seconds before compression", () => {
+  assert.throws(
+    () => getLongVideoCompressionPlan(28_993_815, 68.429),
+    new RegExp(LONG_VIDEO_MIN_DURATION_MESSAGE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
   );
 });
 

@@ -23,7 +23,12 @@ import { parseSharedMomentContent, type SharedMomentContent } from "@/lib/moment
 import {
   normalizeAutoDeleteSetting,
 } from "@/lib/auto-delete";
-import { compressVideoBlobToBudget, readVideoMetadata } from "@/lib/video-compression";
+import {
+  compressVideoBlobToBudget,
+  readVideoMetadata,
+  SMALL_VIDEO_SOURCE_FALLBACK_BYTES,
+  type VideoUploadBudget,
+} from "@/lib/video-compression";
 import {
   MAX_MOMENT_PHOTO_INPUT_BYTES,
   MAX_MOMENT_PHOTO_LONG_EDGE,
@@ -601,6 +606,7 @@ type MomentNativeOptimizationResult = {
   fileName?: string;
   size?: number;
   contentType?: string;
+  compressionFallback?: boolean;
 };
 
 type MomentVideoOptimizerPlugin = {
@@ -645,6 +651,7 @@ function encodeMomentChunkBase64(bytes: Uint8Array) {
 async function compressMomentVideoOnAndroid(
   source: Blob,
   onProgress: (percent: number) => void,
+  budget: VideoUploadBudget,
   signal?: AbortSignal,
 ) {
   if (!MomentVideoOptimizer) {
@@ -709,10 +716,29 @@ async function compressMomentVideoOnAndroid(
     if (!optimized.size || (result.size && optimized.size !== result.size)) {
       throw new Error("The optimized Moment video could not be read completely.");
     }
-    return new File([optimized], result.fileName, {
+    const nativeFile = new File([optimized], result.fileName, {
       type: result.contentType || "video/mp4",
       lastModified: Date.now(),
     });
+    if (result.compressionFallback) {
+      const browserOptimized = await compressVideoBlobToBudget(
+        nativeFile,
+        budget,
+        (percent) => onProgress(percent),
+      );
+      const extension = browserOptimized.type.toLowerCase().includes("webm")
+        ? "webm"
+        : "mp4";
+      return new File(
+        [browserOptimized],
+        `${result.fileName.replace(/\.[^.]+$/, "")}.${extension}`,
+        {
+          type: browserOptimized.type || "video/mp4",
+          lastModified: Date.now(),
+        },
+      );
+    }
+    return nativeFile;
   } finally {
     await progressListener?.remove().catch(() => undefined);
     if (outputPath) {
@@ -798,13 +824,15 @@ async function uploadMomentMedia(
       ensureFastStart: true,
       variableBitrate: true,
       highQualityScaling: true,
-      sizeRetryCount: 2,
+      sizeRetryCount: supportsNativeVideoOptimization() ? 0 : 1,
+      smallSourceFallbackMaxBytes: SMALL_VIDEO_SOURCE_FALLBACK_BYTES,
     };
     if (supportsNativeVideoOptimization()) {
       try {
         uploadBlob = await compressMomentVideoOnAndroid(
           videoBlob,
           reportCompressionProgress,
+          budget,
           signal,
         );
       } catch (error) {

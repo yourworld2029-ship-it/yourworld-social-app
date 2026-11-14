@@ -447,7 +447,13 @@ export type VideoUploadBudget = {
   variableBitrate?: boolean;
   highQualityScaling?: boolean;
   sizeRetryCount?: number;
+  smallSourceFallbackMaxBytes?: number;
 };
+
+export const SMALL_VIDEO_SOURCE_FALLBACK_BYTES = 40_000_000;
+export const MIN_LONG_VIDEO_DURATION_SECONDS = 90;
+export const LONG_VIDEO_MIN_DURATION_MESSAGE =
+  "Long videos must be at least 90 seconds.";
 
 export function getVideoUploadBudgetBitrate(
   durationSeconds: number,
@@ -520,6 +526,11 @@ export async function compressVideoBlobToBudget(
   }
 
   let sourceUrl: string | null = null;
+  const mayUseSmallSourceFallback =
+    budget.smallSourceFallbackMaxBytes !== undefined &&
+    source.size <= budget.smallSourceFallbackMaxBytes &&
+    (!budget.mp4Only || source.type.toLowerCase().includes("mp4"));
+  let bestSmallEncoded: Blob | null = null;
   const sourceNeedsFastStart =
     budget.ensureFastStart && source.type.toLowerCase().includes("mp4");
   let sourceHasFastStart: boolean | null = null;
@@ -595,6 +606,17 @@ export async function compressVideoBlobToBudget(
         onProgress?.(100, "Optimized video ready");
         return encoded;
       }
+      if (
+        mayUseSmallSourceFallback &&
+        encoded.size > 0 &&
+        encoded.size < source.size &&
+        encoded.size <= budget.smallSourceFallbackMaxBytes! &&
+        (!budget.mp4Only || encodedIsMp4) &&
+        encodedHasFastStart &&
+        (!bestSmallEncoded || encoded.size < bestSmallEncoded.size)
+      ) {
+        bestSmallEncoded = encoded;
+      }
 
       const missedSizeTarget =
         encoded.size >= budget.maxBytes || encoded.size >= source.size;
@@ -614,7 +636,11 @@ export async function compressVideoBlobToBudget(
       if (nextVideoBitrate >= currentVideoBitrate) break;
       currentVideoBitrate = nextVideoBitrate;
     }
-    if (budget.mustReencode) {
+    if (bestSmallEncoded) {
+      onProgress?.(100, "Optimized video ready");
+      return bestSmallEncoded;
+    }
+    if (budget.mustReencode && !mayUseSmallSourceFallback) {
       throw new Error("Could not produce a smaller optimized Reel video.");
     }
     if (
@@ -624,8 +650,21 @@ export async function compressVideoBlobToBudget(
     ) {
       return source;
     }
+    if (mayUseSmallSourceFallback) {
+      onProgress?.(100, "Keeping this small source video");
+      return source;
+    }
     throw new Error("Compression could not meet the selected video size target.");
   } catch (error) {
+    if (bestSmallEncoded) {
+      onProgress?.(100, "Optimized video ready");
+      return bestSmallEncoded;
+    }
+    if (mayUseSmallSourceFallback) {
+      console.warn("Keeping a small source video after local optimization failed.", error);
+      onProgress?.(100, "Keeping this small source video");
+      return source;
+    }
     if (
       budget.mustReencode ||
       (budget.mp4Only && !source.type.toLowerCase().includes("mp4")) ||
@@ -717,6 +756,7 @@ export async function compressReelVideoBlob(
         ? REEL_1080P_MIN_BITRATE
         : REEL_720P_MIN_BITRATE,
       sizeRetryCount: 2,
+      smallSourceFallbackMaxBytes: SMALL_VIDEO_SOURCE_FALLBACK_BYTES,
       mustReencode: true,
       requireMaxBytes: true,
       ensureFastStart: true,
@@ -887,6 +927,9 @@ export function getLongVideoCompressionPlan(
   }
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
     throw new Error("The selected video could not be prepared.");
+  }
+  if (durationSeconds < MIN_LONG_VIDEO_DURATION_SECONDS) {
+    throw new Error(LONG_VIDEO_MIN_DURATION_MESSAGE);
   }
   if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
     throw new Error("The selected video dimensions are invalid.");

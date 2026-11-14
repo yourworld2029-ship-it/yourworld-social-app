@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import type { PluginListenerHandle } from "@capacitor/core";
 import {
+  compressReelVideoBlob,
   markVideoBlobAsOptimized,
   markVideoBlobAsUploadReady,
 } from "@/lib/video-compression";
@@ -18,6 +19,7 @@ type VideoOptimizerPlugin = {
     size?: number;
     contentType?: string;
     compressed?: boolean;
+    compressionFallback?: boolean;
     optimizationSkippedForStorage?: boolean;
     directUploadRequired?: boolean;
   }>;
@@ -96,6 +98,25 @@ export async function pickAndOptimizeNativeVideo(
       type: result.contentType || "video/mp4",
       lastModified: Date.now(),
     });
+    if (result.compressionFallback && options?.profile === "reel") {
+      const browserOptimized = await compressReelVideoBlob(file, (percent) =>
+        onProgress(Math.max(0, Math.min(100, percent))),
+      );
+      const extension = browserOptimized.type.toLowerCase().includes("webm")
+        ? "webm"
+        : "mp4";
+      const finalFile = new File(
+        [browserOptimized],
+        `${result.fileName.replace(/\.[^.]+$/, "")}.${extension}`,
+        {
+          type: browserOptimized.type || "video/mp4",
+          lastModified: Date.now(),
+        },
+      );
+      if (browserOptimized !== file) markVideoBlobAsOptimized(finalFile);
+      else markVideoBlobAsUploadReady(finalFile);
+      return finalFile;
+    }
     if (result.compressed) markVideoBlobAsOptimized(file);
     else markVideoBlobAsUploadReady(file);
     return file;
