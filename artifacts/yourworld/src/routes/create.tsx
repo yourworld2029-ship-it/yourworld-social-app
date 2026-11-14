@@ -16,11 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { publishDirectReel } from "@/lib/social-data";
-import {
-  getReelOutputTargetBytes,
-  getReelVideoSizeError,
-  MAX_REEL_OUTPUT_BYTES,
-} from "@/lib/video-upload-limits";
+import { getReelVideoSizeError } from "@/lib/video-upload-limits";
 import { useUploadActions } from "@/lib/upload-progress";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/lib/auth-store";
@@ -34,7 +30,7 @@ import {
   pickAndOptimizeNativeVideo,
   supportsNativeVideoOptimization,
 } from "@/lib/native-video-optimization";
-import { compressVideoBlobToBudget } from "@/lib/video-compression";
+import { compressReelVideoBlob } from "@/lib/video-compression";
 
 const MIN_REEL_SECONDS = 5;
 const MAX_REEL_SECONDS = 90;
@@ -186,17 +182,7 @@ function DirectReelUploadPage() {
     if (!alreadyOptimized) {
       setCompressionPending(true);
       try {
-        const outputTargetBytes = getReelOutputTargetBytes(pickedFile.size);
-        const optimized = await compressVideoBlobToBudget(pickedFile, {
-          targetTier: "720p",
-          maxBytes: outputTargetBytes,
-          maxVideoBitrate: 1_500_000,
-          audioBitrate: 96_000,
-          minVideoBitrate: 150_000,
-          force: true,
-          mustReencode: true,
-          requireMaxBytes: true,
-        });
+        const optimized = await compressReelVideoBlob(pickedFile);
         const extension = optimized.type.toLowerCase().includes("webm") ? "webm" : "mp4";
         nextFile = new File(
           [optimized],
@@ -212,18 +198,6 @@ function DirectReelUploadPage() {
       } finally {
         setCompressionPending(false);
       }
-    }
-    const maxOutputBytes = alreadyOptimized
-      ? MAX_REEL_OUTPUT_BYTES
-      : getReelOutputTargetBytes(pickedFile.size);
-    if (nextFile.size > maxOutputBytes) {
-      const message = "Compression could not meet the selected Reel size target.";
-      setFile(null);
-      setDuration(null);
-      setError(message);
-      toast.error(message);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      return;
     }
     const sizeError = getReelVideoSizeError(nextFile.size);
     if (sizeError) {
@@ -255,7 +229,9 @@ function DirectReelUploadPage() {
       } catch (error) {
         const message = error instanceof Error ? error.message : "Could not prepare this video.";
         setError(message);
-        if (message === "Reel video must be under 250 MB") toast.error(message);
+        if (message === "Reel video must be under 500 MB. Please select a smaller video.") {
+          toast.error(message);
+        }
       }
       return;
     }
@@ -311,12 +287,6 @@ function DirectReelUploadPage() {
     if (sizeError) {
       setError(sizeError);
       toast.error(sizeError);
-      return;
-    }
-    if (file.size > MAX_REEL_OUTPUT_BYTES) {
-      const message = "Reel optimization must finish before upload.";
-      setError(message);
-      toast.error(message);
       return;
     }
     if (duration < MIN_REEL_SECONDS || duration > MAX_REEL_SECONDS) {

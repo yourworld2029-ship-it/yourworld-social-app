@@ -1753,7 +1753,7 @@ export async function publishReel(opts: {
   return { error: error?.message ?? null };
 }
 
-/** Publishes the selected Reel through Stream while retaining its Storage source. */
+/** Publishes the selected Reel directly to Stream without a Supabase video copy. */
 export async function publishDirectReel(opts: {
   file: File;
   title: string;
@@ -1812,7 +1812,6 @@ export async function publishDirectReel(opts: {
   const path = `${uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
   const {
     url: mediaUrl,
-    storagePath,
     streamUid,
     durationSeconds,
     error: uploadError,
@@ -1826,14 +1825,15 @@ export async function publishDirectReel(opts: {
     IMMUTABLE_MEDIA_CACHE_CONTROL,
     {
       cloudflareStream: true,
-      fallbackToStorage: true,
+      cloudflareStreamOnly: true,
+      fallbackToStorage: false,
       requireSignedURLs: false,
       signal: opts.signal,
     },
   );
   if (opts.signal?.aborted) return { error: "Upload cancelled" };
-  if (uploadError || !mediaUrl || !storagePath) {
-    console.error("Direct reel storage upload failed", uploadError);
+  if (uploadError || !mediaUrl || !streamUid) {
+    console.error("Direct Reel Stream upload failed", uploadError);
     return { error: uploadError ?? "Upload failed" };
   }
 
@@ -1860,8 +1860,7 @@ export async function publishDirectReel(opts: {
       kind: "reel",
       is_reel: true,
       media_url: mediaUrl,
-      cloudflare_stream_uid: streamUid ?? null,
-      video_url: `${STORAGE_BUCKETS.reels}/${storagePath}`,
+      cloudflare_stream_uid: streamUid,
       media_type: "video",
       thumbnail_url: thumbnailUrl,
       title: opts.title.trim(),
@@ -1875,18 +1874,11 @@ export async function publishDirectReel(opts: {
       duration_seconds: Math.round(durationSeconds ?? opts.durationSeconds),
       original_width: uploadedWidth,
       original_height: uploadedHeight,
-      source_quality_tier: sourceQualityTierFromDimensions(
-        uploadedWidth,
-        uploadedHeight,
-      ),
     },
     { kind: "type" },
-    ["video_url"],
+    [],
   );
-  const error =
-    missingColumn(result.error) === "video_url"
-      ? { message: "The video source could not be saved for offline downloads. Please update the video schema and try again." }
-      : result.error;
+  const error = result.error;
   if (error) console.error("Direct reel database insert failed", error);
   let collaborationError: string | null = null;
   if (!error && opts.collaboratorUserId) {

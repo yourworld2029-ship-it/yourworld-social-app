@@ -86,9 +86,7 @@ public class VideoOptimizerPlugin extends Plugin {
             "This video is larger than 2 GB. Please select a video under 2 GB.";
     private static final String LOW_STORAGE_MESSAGE =
             "Please free up device storage and try again.";
-    private static final long REEL_MAX_OUTPUT_BYTES = 12_000_000L;
-    private static final long REEL_MIN_OUTPUT_TARGET_BYTES = 4_000_000L;
-    private static final long REEL_MAX_INPUT_BYTES = 250L * 1024L * 1024L;
+    private static final long REEL_MAX_INPUT_BYTES = 500_000_000L;
     private static final long MOMENT_MAX_INPUT_BYTES = 200_000_000L;
     private static final long CHAT_MAX_INPUT_BYTES = 200_000_000L;
     private static final long VERIFICATION_MAX_INPUT_BYTES = 200_000_000L;
@@ -109,7 +107,12 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final int MAX_MOMENT_VIDEO_BITRATE = 4_000_000;
     private static final int MAX_VERIFICATION_VIDEO_BITRATE = 3_600_000;
     private static final int MIN_VERIFICATION_1080P_BITRATE = 1_200_000;
-    private static final int MAX_REEL_VIDEO_BITRATE = 1_500_000;
+    private static final int REEL_1080P_HEVC_MAX_BITRATE = 1_900_000;
+    private static final int REEL_1080P_H264_MAX_BITRATE = 2_600_000;
+    private static final int REEL_1080P_HEVC_MIN_BITRATE = 1_500_000;
+    private static final int REEL_1080P_H264_MIN_BITRATE = 2_200_000;
+    private static final int REEL_720P_MAX_BITRATE = 1_400_000;
+    private static final int REEL_720P_MIN_BITRATE = 1_100_000;
     private static final int TRANSFER_CHUNK_MAX_BYTES = 1_048_576;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -129,6 +132,8 @@ public class VideoOptimizerPlugin extends Plugin {
     private int activeLongVideoSourceShortSide;
     private long activeLongVideoDurationMs;
     private String activeLongVideoMimeType;
+    private long activeReelOutputBudgetBytes;
+    private String activeReelMimeType = MimeTypes.VIDEO_H264;
     private boolean fallbackInProgress;
     private boolean activeLongVideoFlow;
     private boolean activeStorageFallback;
@@ -452,7 +457,9 @@ public class VideoOptimizerPlugin extends Plugin {
         long inputSize = contentLength(input);
         if (!activeLongVideoFlow && "reel".equals(activeProfile) &&
                 inputSize > REEL_MAX_INPUT_BYTES) {
-            throw new IOException("Reel video must be under 250 MB");
+            throw new IOException(
+                    "Reel video must be under 500 MB. Please select a smaller video."
+            );
         }
         if (!activeLongVideoFlow && inputSize > maxInputBytesForProfile(activeProfile)) {
             throw new IOException(inputSizeError(activeProfile));
@@ -497,13 +504,30 @@ public class VideoOptimizerPlugin extends Plugin {
             activeLongVideoSourceShortSide = sourceShortSide;
             activeLongVideoDurationMs = durationMs;
             activeLongVideoMimeType = selectLongVideoMimeType();
+        } else if ("reel".equals(activeProfile)) {
+            activeReelMimeType = activeReelCompatibilityMode
+                    ? MimeTypes.VIDEO_H264
+                    : selectReelVideoMimeType();
         }
         int maxShortSide = activeLongVideoFlow
                 ? longVideoTargetShortSide(sourceShortSide, durationMs)
                 : activeMaxShortSide();
-        int maxVideoBitrate = activeMaxVideoBitrate(Math.min(sourceShortSide, maxShortSide));
-        long desiredOutputBytes = targetOutputBytes(inputSize);
-        int audioBitrate = activeAudioBitrate(durationMs, desiredOutputBytes);
+        int outputShortSide = Math.min(sourceShortSide, maxShortSide);
+        int maxVideoBitrate = activeMaxVideoBitrate(outputShortSide);
+        int audioBitrate;
+        long desiredOutputBytes;
+        if (!activeLongVideoFlow && "reel".equals(activeProfile)) {
+            audioBitrate = activeAudioBitrate(durationMs, 0L);
+            activeReelOutputBudgetBytes = reelOutputBudgetBytes(
+                    durationMs,
+                    maxVideoBitrate,
+                    audioBitrate
+            );
+            desiredOutputBytes = targetOutputBytes(inputSize);
+        } else {
+            desiredOutputBytes = targetOutputBytes(inputSize);
+            audioBitrate = activeAudioBitrate(durationMs, desiredOutputBytes);
+        }
         int minimumVideoBitrate = activeMinimumVideoBitrate(
                 durationMs,
                 desiredOutputBytes,
@@ -581,7 +605,7 @@ public class VideoOptimizerPlugin extends Plugin {
         VideoEncoderSettings.Builder videoSettingsBuilder = new VideoEncoderSettings.Builder()
                 .setBitrate(targetBitrate)
                 .setiFrameIntervalSeconds(2f);
-        if (activeLongVideoFlow) {
+        if (activeLongVideoFlow || "reel".equals(activeProfile)) {
             videoSettingsBuilder.setBitrateMode(
                     MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
             );
@@ -599,7 +623,9 @@ public class VideoOptimizerPlugin extends Plugin {
         Transformer transformer = new Transformer.Builder(getContext())
                 .setVideoMimeType(activeLongVideoFlow
                         ? activeLongVideoMimeType
-                        : MimeTypes.VIDEO_H264)
+                        : "reel".equals(activeProfile)
+                                ? activeReelMimeType
+                                : MimeTypes.VIDEO_H264)
                 .setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .setEncoderFactory(encoderFactory)
                 .setMuxerFactory(fastStartMuxerFactory())
@@ -869,7 +895,9 @@ public class VideoOptimizerPlugin extends Plugin {
                 !output.isFile() ||
                         output.length() <= 0 ||
                         output.length() > maxOutputForSource ||
-                        (sourceSizeBytes > 0 && output.length() >= sourceSizeBytes) ||
+                        (!"reel".equals(activeProfile) &&
+                                sourceSizeBytes > 0 &&
+                                output.length() >= sourceSizeBytes) ||
                         !hasFastStartLayout(output)
         ) {
             if (activeLongVideoFlow) {
@@ -934,7 +962,8 @@ public class VideoOptimizerPlugin extends Plugin {
             Throwable cause
     ) {
         if (activeCall != call) return;
-        if (!activeReelCompatibilityRetryUsed) {
+        if (!activeReelCompatibilityRetryUsed &&
+                MimeTypes.VIDEO_H265.equals(activeReelMimeType)) {
             discardActiveOutput();
             activeReelCompatibilityRetryUsed = true;
             activeReelCompatibilityMode = true;
@@ -1035,10 +1064,9 @@ public class VideoOptimizerPlugin extends Plugin {
             return MAX_LONG_VIDEO_OUTPUT_BYTES;
         }
         if ("reel".equals(activeProfile)) {
-            return Math.min(
-                    maxTargetBytes,
-                    Math.min(inputSize, Math.max(REEL_MIN_OUTPUT_TARGET_BYTES, inputSize / 2L))
-            );
+            return activeReelOutputBudgetBytes > 0L
+                    ? activeReelOutputBudgetBytes
+                    : inputSize;
         }
         if ("moment".equals(activeProfile) || "chat".equals(activeProfile)) {
             return Math.min(maxTargetBytes, Math.max(15_000_000L, inputSize / 2L));
@@ -1054,7 +1082,7 @@ public class VideoOptimizerPlugin extends Plugin {
         if ("moment".equals(activeProfile)) return MOMENT_MAX_OUTPUT_BYTES;
         if ("chat".equals(activeProfile)) return CHAT_MAX_OUTPUT_BYTES;
         if ("verification".equals(activeProfile)) return VERIFICATION_MAX_OUTPUT_BYTES;
-        if ("reel".equals(activeProfile)) return REEL_MAX_OUTPUT_BYTES;
+        if ("reel".equals(activeProfile)) return REEL_MAX_INPUT_BYTES;
         return MAX_LARGE_OUTPUT_BYTES;
     }
 
@@ -1064,7 +1092,7 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private int activeMaxShortSide() {
-        if ("reel".equals(activeProfile)) return 720;
+        if ("reel".equals(activeProfile)) return 1080;
         return "chat".equals(activeProfile) ? CHAT_MAX_SHORT_SIDE : MAX_SHORT_SIDE;
     }
 
@@ -1083,7 +1111,11 @@ public class VideoOptimizerPlugin extends Plugin {
     ) {
         if (!activeLongVideoFlow) {
             return "reel".equals(activeProfile)
-                    ? MIN_REEL_VIDEO_BITRATE
+                    ? outputShortSide > 720
+                            ? MimeTypes.VIDEO_H265.equals(activeReelMimeType)
+                                    ? REEL_1080P_HEVC_MIN_BITRATE
+                                    : REEL_1080P_H264_MIN_BITRATE
+                            : REEL_720P_MIN_BITRATE
                     : "verification".equals(activeProfile)
                             ? verificationMinimumVideoBitrate(outputShortSide)
                             : MIN_COMPACT_VIDEO_BITRATE;
@@ -1116,6 +1148,29 @@ public class VideoOptimizerPlugin extends Plugin {
             }
         }
         return MimeTypes.VIDEO_H264;
+    }
+
+    private String selectReelVideoMimeType() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return MimeTypes.VIDEO_H264;
+        for (MediaCodecInfo codecInfo : new MediaCodecList(MediaCodecList.ALL_CODECS).getCodecInfos()) {
+            if (!codecInfo.isEncoder() || !codecInfo.isHardwareAccelerated()) continue;
+            for (String supportedType : codecInfo.getSupportedTypes()) {
+                if (MimeTypes.VIDEO_H265.equalsIgnoreCase(supportedType)) {
+                    return MimeTypes.VIDEO_H265;
+                }
+            }
+        }
+        return MimeTypes.VIDEO_H264;
+    }
+
+    private static long reelOutputBudgetBytes(
+            long durationMs,
+            int videoBitrate,
+            int audioBitrate
+    ) {
+        double mediaBytes =
+                (durationMs / 1_000d) * (videoBitrate + (double) audioBitrate) / 8d;
+        return (long) Math.ceil(mediaBytes * 1.2d + 1_000_000d);
     }
 
     static int longVideoTargetBitrateForShortSide(int sourceShortSide) {
@@ -1189,7 +1244,10 @@ public class VideoOptimizerPlugin extends Plugin {
             return longVideoTargetBitrateForShortSide(shortSide, activeLongVideoMimeType);
         }
         if ("reel".equals(activeProfile)) {
-            return activeReelCompatibilityMode ? 1_000_000 : MAX_REEL_VIDEO_BITRATE;
+            if (shortSide <= 720) return REEL_720P_MAX_BITRATE;
+            return MimeTypes.VIDEO_H265.equals(activeReelMimeType)
+                    ? REEL_1080P_HEVC_MAX_BITRATE
+                    : REEL_1080P_H264_MAX_BITRATE;
         }
         if ("moment".equals(activeProfile)) return MAX_MOMENT_VIDEO_BITRATE;
         if ("chat".equals(activeProfile)) return MAX_CHAT_VIDEO_BITRATE;
@@ -1245,7 +1303,9 @@ public class VideoOptimizerPlugin extends Plugin {
     }
 
     private static String inputSizeError(String profile) {
-        if ("reel".equals(profile)) return "Reel video must be under 250 MB";
+        if ("reel".equals(profile)) {
+            return "Reel video must be under 500 MB. Please select a smaller video.";
+        }
         if ("moment".equals(profile)) return "Moment videos must be 200 MB or smaller.";
         if ("chat".equals(profile)) return "Chat videos must be 200 MB or smaller.";
         if ("verification".equals(profile)) return "Maximum video upload limit is 200 MB.";

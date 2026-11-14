@@ -176,7 +176,7 @@ export async function uploadWithProgress(
   const cloudflareStreamOnly =
     options.cloudflareStreamOnly === true &&
     options.cloudflareStream === true &&
-    bucket === STORAGE_BUCKETS.videos &&
+    (bucket === STORAGE_BUCKETS.videos || bucket === STORAGE_BUCKETS.reels) &&
     contentType.toLowerCase().startsWith("video/");
   const sizeError = cloudflareStreamOnly
     ? null

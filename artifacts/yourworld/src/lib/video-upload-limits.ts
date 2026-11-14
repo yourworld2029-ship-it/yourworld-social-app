@@ -1,6 +1,9 @@
-export const MAX_REEL_VIDEO_BYTES = 250 * 1024 * 1024;
-export const MAX_REEL_OUTPUT_BYTES = 12_000_000;
-const MIN_REEL_OUTPUT_TARGET_BYTES = 4_000_000;
+export const MAX_REEL_VIDEO_BYTES = 500_000_000;
+/**
+ * Deprecated compatibility export. Reel output size is now determined by
+ * resolution, duration, and encoding bitrate; there is no fixed output cap.
+ */
+export const MAX_REEL_OUTPUT_BYTES = Number.MAX_SAFE_INTEGER;
 export const MAX_LONG_VIDEO_BYTES = 2_000_000_000;
 export const LONG_VIDEO_SIZE_LIMIT_MESSAGE =
   "This video is larger than 2 GB. Please select a video under 2 GB.";
@@ -29,7 +32,7 @@ export function getVideoUploadSizeError(
   if (!contentType.toLowerCase().startsWith("video/")) return null;
 
   if (bucket === "reels" && sizeBytes > MAX_REEL_VIDEO_BYTES) {
-    return "Reel video must be under 250 MB";
+    return "Reel video must be under 500 MB. Please select a smaller video.";
   }
   if (bucket === "videos" && sizeBytes > MAX_LONG_VIDEO_BYTES) {
     return LONG_VIDEO_SIZE_LIMIT_MESSAGE;
@@ -45,11 +48,5 @@ export function getReelOutputTargetBytes(inputSizeBytes: number) {
   if (!Number.isFinite(inputSizeBytes) || inputSizeBytes <= 0) {
     throw new Error("The selected Reel size is invalid.");
   }
-  return Math.min(
-    MAX_REEL_OUTPUT_BYTES,
-    Math.min(
-      inputSizeBytes,
-      Math.max(MIN_REEL_OUTPUT_TARGET_BYTES, Math.floor(inputSizeBytes / 2)),
-    ),
-  );
+  return inputSizeBytes;
 }
