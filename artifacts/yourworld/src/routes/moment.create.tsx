@@ -57,11 +57,13 @@ import {
 import { useMoments } from "@/lib/moment-context";
 import { useUploadActions } from "@/lib/upload-progress";
 import {
+  MAX_MOMENT_PHOTO_INPUT_BYTES,
+  MAX_MOMENT_PHOTO_LONG_EDGE,
+  MAX_MOMENT_VIDEO_INPUT_BYTES,
   MAX_MOMENT_PART_SECONDS,
   splitMomentIntoParts,
 } from "@/lib/moment-parts";
 import { adaptiveCameraCaptureAttempts } from "@/lib/adaptive-performance";
-import { MAX_MOMENT_VIDEO_INPUT_BYTES } from "@/lib/video-upload-limits";
 import { useAuth } from "@/lib/auth-store";
 import { useFollowList } from "@/lib/follow-data";
 import { resolveMediaUrl } from "@/lib/social-data";
@@ -1265,11 +1267,17 @@ function MomentCreatePage() {
 
     if (!video) return;
 
-    const width =
+    const sourceWidth =
       video.videoWidth || 1280;
 
-    const height =
+    const sourceHeight =
       video.videoHeight || 720;
+    const captureScale = Math.min(
+      1,
+      MAX_MOMENT_PHOTO_LONG_EDGE / Math.max(sourceWidth, sourceHeight),
+    );
+    const width = Math.max(1, Math.round(sourceWidth * captureScale));
+    const height = Math.max(1, Math.round(sourceHeight * captureScale));
 
     // Reused offscreen canvas + desynchronized 2D context:
     // no per-shot allocation, GPU-friendly, zero shutter lag.
@@ -1322,6 +1330,10 @@ function MomentCreatePage() {
     canvas.toBlob(
       (blob: Blob | null) => {
         if (!blob) return;
+        if (blob.size > MAX_MOMENT_PHOTO_INPUT_BYTES) {
+          toast.error("Moment photo must be under 20 MB.");
+          return;
+        }
 
         const url =
           URL.createObjectURL(blob);
@@ -1334,7 +1346,7 @@ function MomentCreatePage() {
         setStep(1);
       },
       "image/jpeg",
-      0.92
+      0.84
     );
   };
 
@@ -1442,7 +1454,7 @@ function MomentCreatePage() {
           recordedBytesRef.current = 0;
           setIsRecording(false);
           setRecordingSeconds(0);
-          toast.error("Moment videos must be 200 MB or smaller.");
+          toast.error("Moment video must be under 300 MB.");
           return;
         }
         const blob =
@@ -1558,7 +1570,15 @@ function MomentCreatePage() {
       file.type.startsWith("video/") &&
       file.size > MAX_MOMENT_VIDEO_INPUT_BYTES
     ) {
-      toast.error("Moment videos must be 200 MB or smaller.");
+      toast.error("Moment video must be under 300 MB.");
+      event.target.value = "";
+      return;
+    }
+    if (
+      file.type.startsWith("image/") &&
+      file.size > MAX_MOMENT_PHOTO_INPUT_BYTES
+    ) {
+      toast.error("Moment photo must be under 20 MB.");
       event.target.value = "";
       return;
     }
@@ -2257,8 +2277,8 @@ function MomentCreatePage() {
         ? crypto.randomUUID()
         : `${Date.now()}-${suffix}`;
 
-    // Keep one uploaded source and expose contiguous 30-second trim windows.
-    // The viewer seeks these windows directly, so the source is not re-encoded.
+    // Optimize and upload one shared source, then expose contiguous 30-second
+    // trim windows so each part does not repeat the video transfer.
     const sourceDuration = isVideo ? await readVideoDuration(mediaUrl) : 0;
     if (isVideo && !sharedContent && sourceDuration <= 0) {
       toast.error("Couldn't read this video's duration. Please select it again.");
@@ -2410,13 +2430,14 @@ function MomentCreatePage() {
         isVideo,
       },
       async (onProgress, signal) => {
+        let uploadedMomentMedia = publishMediaUrl;
         for (const [index, part] of newMoments.entries()) {
           if (signal.aborted) return { error: null, cancelled: true };
           const result = await addMoment({
         kind: isVideo
           ? "video"
           : "photo",
-        media: publishMediaUrl,
+        media: uploadedMomentMedia,
         mediaType: part.mediaType,
         partGroupId: part.partGroupId,
         partIndex: part.partIndex,
@@ -2489,6 +2510,8 @@ function MomentCreatePage() {
           }, signal);
           if (signal.aborted) return { error: null, cancelled: true };
           if (result?.error) return { error: result.error };
+          if (result?.mediaPath) uploadedMomentMedia = result.mediaPath;
+          onProgress(((index + 1) / newMoments.length) * 100);
         }
 
         return { error: null };

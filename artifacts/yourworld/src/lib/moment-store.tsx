@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { MomentContext } from "@/lib/moment-context";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -22,10 +23,17 @@ import { parseSharedMomentContent, type SharedMomentContent } from "@/lib/moment
 import {
   normalizeAutoDeleteSetting,
 } from "@/lib/auto-delete";
-import { compressVideoBlobToBudget } from "@/lib/video-compression";
-import { getCompactVideoInputSizeError } from "@/lib/video-upload-limits";
+import { compressVideoBlobToBudget, readVideoMetadata } from "@/lib/video-compression";
 import {
-  compressNativeVideoBlob,
+  MAX_MOMENT_PHOTO_INPUT_BYTES,
+  MAX_MOMENT_PHOTO_LONG_EDGE,
+  MAX_MOMENT_VIDEO_INPUT_BYTES,
+  MOMENT_VIDEO_AUDIO_BITRATE,
+  momentVideoMinimumBitrate,
+  momentVideoOutputBudgetBytes,
+  momentVideoTargetBitrate,
+} from "@/lib/moment-parts";
+import {
   supportsNativeVideoOptimization,
 } from "@/lib/native-video-optimization";
 import { registerUniqueView } from "@/lib/unique-views";
@@ -153,7 +161,10 @@ export type Store = {
   moments: MyMoment[];
   archive: MyMoment[];
   loading: boolean;
-  addMoment: (m: NewMoment, signal?: AbortSignal) => Promise<{ error: string | null }>;
+  addMoment: (
+    m: NewMoment,
+    signal?: AbortSignal,
+  ) => Promise<{ error: string | null; mediaPath?: string }>;
   deleteMoment: (id: string) => Promise<{ error: string | null }>;
   archiveMoment: (id: string) => void;
   restoreMoment: (id: string) => void;
@@ -213,6 +224,7 @@ type MomentDbQuery = {
   delete: () => MomentDbQuery;
   eq: (column: string, value: string) => MomentDbQuery;
   in: (column: string, values: string[]) => MomentDbQuery;
+  limit: (count: number) => MomentDbQuery;
   then: PromiseLike<MomentDbResult>["then"];
 };
 
@@ -505,6 +517,213 @@ function payloadOf(m: NewMoment) {
   };
 }
 
+async function compressMomentPhotoBlob(blob: Blob, signal?: AbortSignal) {
+  if (blob.size > MAX_MOMENT_PHOTO_INPUT_BYTES) {
+    throw new Error("Moment photo must be under 20 MB.");
+  }
+  if (signal?.aborted) {
+    throw new DOMException("Moment upload was cancelled.", "AbortError");
+  }
+  if (typeof document === "undefined") {
+    throw new Error("This device cannot optimize the selected Moment photo.");
+  }
+
+  const sourceUrl = URL.createObjectURL(blob);
+  const image = new Image();
+  image.decoding = "async";
+  image.src = sourceUrl;
+  let canvas: HTMLCanvasElement | null = null;
+  try {
+    await image.decode();
+    if (!image.naturalWidth || !image.naturalHeight) {
+      throw new Error("The selected Moment photo could not be read.");
+    }
+    if (signal?.aborted) {
+      throw new DOMException("Moment upload was cancelled.", "AbortError");
+    }
+
+    canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) {
+      throw new Error("This device cannot optimize the selected Moment photo.");
+    }
+    let best: Blob | null = null;
+    const dimensions = [MAX_MOMENT_PHOTO_LONG_EDGE, 1_280, 1_152, 1_024];
+    const toBlob = (mimeType: string, quality: number) =>
+      new Promise<Blob | null>((resolve) => {
+        canvas?.toBlob(resolve, mimeType, quality);
+      });
+
+    for (const maxEdge of dimensions) {
+      const scale = Math.min(
+        1,
+        maxEdge / Math.max(image.naturalWidth, image.naturalHeight),
+      );
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+      for (const quality of [0.85, 0.82]) {
+        let optimized = await toBlob("image/webp", quality);
+        if (!optimized || optimized.type !== "image/webp") {
+          optimized = await toBlob("image/jpeg", quality);
+        }
+        if (optimized && (!best || optimized.size < best.size)) best = optimized;
+        if (optimized && optimized.size <= 600_000) {
+          best = optimized;
+          break;
+        }
+      }
+      if (best?.size && best.size <= 600_000) break;
+    }
+
+    if (!best || best.size <= 0) {
+      throw new Error("The selected Moment photo could not be optimized.");
+    }
+    const sourceNeedsOptimization =
+      image.naturalWidth > MAX_MOMENT_PHOTO_LONG_EDGE ||
+      image.naturalHeight > MAX_MOMENT_PHOTO_LONG_EDGE ||
+      blob.size > 600_000;
+    // Keep a smaller in-spec source when converting it would only add bytes.
+    return best.size < blob.size || sourceNeedsOptimization ? best : blob;
+  } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    URL.revokeObjectURL(sourceUrl);
+  }
+}
+
+type MomentNativeOptimizationResult = {
+  cancelled: boolean;
+  path?: string;
+  fileName?: string;
+  size?: number;
+  contentType?: string;
+};
+
+type MomentVideoOptimizerPlugin = {
+  beginVideoTransfer(options: {
+    transferId: string;
+    size: number;
+    contentType: string;
+    profile: "moment";
+  }): Promise<void>;
+  appendVideoTransferChunk(options: {
+    transferId: string;
+    chunk: string;
+  }): Promise<void>;
+  optimizeVideoTransfer(options: {
+    transferId: string;
+    profile: "moment";
+  }): Promise<MomentNativeOptimizationResult>;
+  cleanupVideoTransfer(options: { transferId: string }): Promise<void>;
+  cancel(): Promise<void>;
+  deleteOutput(options: { path: string }): Promise<void>;
+  addListener(
+    eventName: "optimizationProgress",
+    listener: (event: { progress: number }) => void,
+  ): Promise<PluginListenerHandle>;
+};
+
+const MomentVideoOptimizer = (
+  Capacitor as unknown as {
+    Plugins?: Record<string, MomentVideoOptimizerPlugin>;
+  }
+).Plugins?.VideoOptimizer;
+
+function encodeMomentChunkBase64(bytes: Uint8Array) {
+  let binary = "";
+  const sliceSize = 32_768;
+  for (let offset = 0; offset < bytes.length; offset += sliceSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + sliceSize));
+  }
+  return btoa(binary);
+}
+
+async function compressMomentVideoOnAndroid(
+  source: Blob,
+  onProgress: (percent: number) => void,
+  signal?: AbortSignal,
+) {
+  if (!MomentVideoOptimizer) {
+    throw new Error("Native Moment video optimization is unavailable.");
+  }
+  const transferId = `moment-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  const chunkBytes = 768 * 1024;
+  let progressListener: PluginListenerHandle | null = null;
+  let outputPath: string | null = null;
+  const throwIfAborted = async () => {
+    if (!signal?.aborted) return;
+    await MomentVideoOptimizer.cancel().catch(() => undefined);
+    throw new DOMException("Moment video compression was cancelled.", "AbortError");
+  };
+
+  try {
+    progressListener = await MomentVideoOptimizer.addListener(
+      "optimizationProgress",
+      ({ progress }) => onProgress(
+        20 + Math.round(Math.max(0, Math.min(100, progress)) * 0.8),
+      ),
+    );
+    await throwIfAborted();
+    await MomentVideoOptimizer.beginVideoTransfer({
+      transferId,
+      size: source.size,
+      contentType: source.type || "video/mp4",
+      profile: "moment",
+    });
+    for (let offset = 0; offset < source.size; offset += chunkBytes) {
+      await throwIfAborted();
+      const bytes = new Uint8Array(
+        await source
+          .slice(offset, Math.min(source.size, offset + chunkBytes))
+          .arrayBuffer(),
+      );
+      await MomentVideoOptimizer.appendVideoTransferChunk({
+        transferId,
+        chunk: encodeMomentChunkBase64(bytes),
+      });
+      onProgress(Math.min(19, Math.round(((offset + bytes.length) / source.size) * 19)));
+    }
+    await throwIfAborted();
+    const result = await MomentVideoOptimizer.optimizeVideoTransfer({
+      transferId,
+      profile: "moment",
+    });
+    if (result.cancelled) {
+      throw new DOMException("Moment video compression was cancelled.", "AbortError");
+    }
+    if (!result.path || !result.fileName) {
+      throw new Error("The optimized Moment video could not be opened.");
+    }
+    outputPath = result.path;
+    const response = await fetch(Capacitor.convertFileSrc(result.path), {
+      signal,
+    });
+    if (!response.ok) {
+      throw new Error("Could not read the optimized Moment video from this device.");
+    }
+    const optimized = await response.blob();
+    if (!optimized.size || (result.size && optimized.size !== result.size)) {
+      throw new Error("The optimized Moment video could not be read completely.");
+    }
+    return new File([optimized], result.fileName, {
+      type: result.contentType || "video/mp4",
+      lastModified: Date.now(),
+    });
+  } finally {
+    await progressListener?.remove().catch(() => undefined);
+    if (outputPath) {
+      await MomentVideoOptimizer.deleteOutput({ path: outputPath }).catch((error) => {
+        console.warn("Could not clean up the temporary Moment video", error);
+      });
+    }
+    await MomentVideoOptimizer.cleanupVideoTransfer({ transferId }).catch(() => undefined);
+  }
+}
+
 /** Uploads a blob/data url to the private moments bucket; returns the storage path. */
 async function uploadMomentMedia(
   uid: string,
@@ -531,31 +750,61 @@ async function uploadMomentMedia(
     hinted ||
     (mediaType === "video" ? "video/mp4" : mediaType === "audio" ? "audio/mpeg" : "image/jpeg");
   let uploadBlob = blob;
+  if (type.startsWith("image/")) {
+    if (blob.size > MAX_MOMENT_PHOTO_INPUT_BYTES) {
+      throw new Error("Moment photo must be under 20 MB.");
+    }
+    onProgress?.(5, "Optimizing Moment photo");
+    uploadBlob = await compressMomentPhotoBlob(blob, signal);
+    if (signal?.aborted) {
+      throw new DOMException("Moment upload was cancelled.", "AbortError");
+    }
+  }
   if (type.startsWith("video/")) {
     const videoBlob = blob.type.startsWith("video/")
       ? blob
       : new Blob([blob], { type });
-    const inputSizeError = getCompactVideoInputSizeError(
-      "moment",
-      videoBlob.size,
+    if (videoBlob.size > MAX_MOMENT_VIDEO_INPUT_BYTES) {
+      throw new Error("Moment video must be under 300 MB.");
+    }
+    const sourceUrl = URL.createObjectURL(videoBlob);
+    let metadata: Awaited<ReturnType<typeof readVideoMetadata>> = null;
+    try {
+      metadata = await readVideoMetadata(sourceUrl);
+    } finally {
+      URL.revokeObjectURL(sourceUrl);
+    }
+    if (!metadata) throw new Error("Video details could not be read for compression.");
+    const shortSide = Math.min(1_080, Math.min(metadata.width, metadata.height));
+    const qualityCeiling = momentVideoTargetBitrate(shortSide, "h264");
+    const sourceAverageBitrate = (videoBlob.size * 8) / metadata.duration;
+    const sourceVideoBitrate = Math.max(
+      100_000,
+      Math.floor(sourceAverageBitrate - MOMENT_VIDEO_AUDIO_BITRATE),
     );
-    if (inputSizeError) throw new Error(inputSizeError);
+    const targetVideoBitrate = Math.min(qualityCeiling, sourceVideoBitrate);
+    const minVideoBitrate = Math.min(
+      momentVideoMinimumBitrate(shortSide),
+      targetVideoBitrate,
+    );
     const reportCompressionProgress = (percent: number) =>
       onProgress?.(Math.min(45, Math.round(percent * 0.45)), "Optimizing Moment video");
     const budget = {
       targetTier: "1080p" as const,
-      maxBytes: 20_000_000,
-      maxVideoBitrate: 4_000_000,
-      minVideoBitrate: 300_000,
+      maxBytes: momentVideoOutputBudgetBytes(metadata.duration, targetVideoBitrate),
+      maxVideoBitrate: targetVideoBitrate,
+      minVideoBitrate,
       requireMaxBytes: true,
       ensureFastStart: true,
+      variableBitrate: true,
+      highQualityScaling: true,
     };
     if (supportsNativeVideoOptimization()) {
       try {
-        uploadBlob = await compressNativeVideoBlob(
+        uploadBlob = await compressMomentVideoOnAndroid(
           videoBlob,
-          "moment",
           reportCompressionProgress,
+          signal,
         );
       } catch (error) {
         if (signal?.aborted) throw error;
@@ -581,9 +830,11 @@ async function uploadMomentMedia(
     ? uploadType.includes("webm")
       ? "webm"
       : "mp4"
-    : uploadType.includes("png")
-      ? "png"
-      : "jpg";
+      : uploadType.includes("webp")
+        ? "webp"
+        : uploadType.includes("png")
+          ? "png"
+          : "jpg";
   const path = `${uid}/${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const { url, storagePath, error } = await uploadWithProgress(
     STORAGE_BUCKETS.moments,
@@ -591,7 +842,11 @@ async function uploadMomentMedia(
     uploadBlob,
     uploadType,
     (percent) => onProgress?.(
-      type.startsWith("video/") ? 45 + Math.round(percent * 0.55) : percent,
+      type.startsWith("video/")
+        ? 45 + Math.round(percent * 0.55)
+        : type.startsWith("image/")
+          ? 10 + Math.round(percent * 0.9)
+          : percent,
     ),
     undefined,
     { signal },
@@ -1199,8 +1454,24 @@ export function MomentProvider({ children }: { children: ReactNode }) {
         setMoments((p) => [optimistic, ...p]);
 
         return (async () => {
-          const cancelMoment = () => {
+          let mediaUploadedByThisCall = false;
+          let uploadedMediaPath: string | null = null;
+          const removeUncommittedMedia = async () => {
+            if (!mediaUploadedByThisCall || !uploadedMediaPath) return;
+            const path = storagePathFromMomentValue(uploadedMediaPath);
+            if (!path) return;
+            const { error } = await supabase.storage
+              .from(STORAGE_BUCKETS.moments)
+              .remove([path]);
+            if (error) {
+              console.warn("Uncommitted Moment media cleanup failed", error);
+            }
+            mediaUploadedByThisCall = false;
+            uploadedMediaPath = null;
+          };
+          const cancelMoment = async () => {
             setMoments((p) => p.filter((x) => x.id !== tempId));
+            await removeUncommittedMedia();
             return { error: "Upload cancelled" };
           };
           const uid = uidRef.current ?? (await supabase.auth.getUser()).data.user?.id ?? null;
@@ -1226,6 +1497,9 @@ export function MomentProvider({ children }: { children: ReactNode }) {
                   : m.onUploadProgress,
                 signal,
               );
+              mediaUploadedByThisCall =
+                m.media.startsWith("blob:") || m.media.startsWith("data:");
+              uploadedMediaPath = mediaUploadedByThisCall ? media : null;
             } catch (e) {
               if (signal?.aborted) return cancelMoment();
               console.error("Moment media upload failed", e);
@@ -1333,10 +1607,12 @@ export function MomentProvider({ children }: { children: ReactNode }) {
           if (error) {
             console.error("Moment database insert failed", error);
             toast.error(error.message);
+            await removeUncommittedMedia();
             return { error: error.message };
           }
+          mediaUploadedByThisCall = false;
           await load();
-          return { error: null };
+          return { error: null, mediaPath: media || undefined };
         })().catch((e) => {
           console.error("Moment publish failed unexpectedly", e);
           const message = e instanceof Error ? e.message : "Couldn't publish this moment";
@@ -1381,8 +1657,9 @@ export function MomentProvider({ children }: { children: ReactNode }) {
             row.payload && typeof row.payload === "object"
               ? (row.payload as Record<string, unknown>)
               : {};
+          const momentMediaPath = storagePathFromMomentValue(row.media_url);
           const mediaPaths = [
-            storagePathFromMomentValue(row.media_url),
+            momentMediaPath,
             storagePathFromMomentValue(payload.musicUrl),
             storagePathFromMomentValue(row.audio),
           ].filter((path): path is string => !!path);
@@ -1418,11 +1695,43 @@ export function MomentProvider({ children }: { children: ReactNode }) {
           }
 
           if (mediaPaths.length) {
+            let canRemoveSharedMedia = true;
+            const storedMediaUrl =
+              typeof row.media_url === "string" ? row.media_url : null;
+            if (momentMediaPath && storedMediaUrl) {
+              const remainingReference = usesPostsFallback
+                ? await momentDb
+                    .from("posts")
+                    .select("id")
+                    .eq("user_id", uid)
+                    .eq("media_url", storedMediaUrl)
+                    .limit(1)
+                : await momentDb
+                    .from("moments")
+                    .select("id")
+                    .eq("user_id", uid)
+                    .eq("media_url", storedMediaUrl)
+                    .limit(1);
+              if (remainingReference.error) {
+                canRemoveSharedMedia = false;
+                console.warn(
+                  "Shared Moment media cleanup skipped because references could not be checked",
+                  remainingReference.error,
+                );
+              } else {
+                canRemoveSharedMedia = !remainingReference.data?.length;
+              }
+            }
+            const pathsToRemove = mediaPaths.filter(
+              (path) => path !== momentMediaPath || canRemoveSharedMedia,
+            );
+            if (pathsToRemove.length) {
             const { error: storageError } = await supabase.storage
               .from(STORAGE_BUCKETS.moments)
-              .remove([...new Set(mediaPaths)]);
+              .remove([...new Set(pathsToRemove)]);
             if (storageError) {
               throw new Error(storageError.message ?? "Couldn't delete this moment's media.");
+            }
             }
           }
 
