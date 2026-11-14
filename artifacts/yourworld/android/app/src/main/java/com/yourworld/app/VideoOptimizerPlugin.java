@@ -1263,6 +1263,22 @@ public class VideoOptimizerPlugin extends Plugin {
                 cause = retryError;
             }
         }
+        long sourceSizeBytes = contentLength(input);
+        if (isLongVideoEncodingFailure(cause) &&
+                shouldFallbackToOriginalAfterCompressionFailure(
+                        activeProfile,
+                        sourceSizeBytes,
+                        activeLongVideoFlow
+                )) {
+            discardActiveOutput();
+            activeCompressionFallback = true;
+            try {
+                copyOriginalToCache(call, input, sourceSizeBytes);
+                return;
+            } catch (Exception fallbackError) {
+                cause = fallbackError;
+            }
+        }
         failWithoutOriginalFallback(call, cause);
     }
 
@@ -1300,8 +1316,7 @@ public class VideoOptimizerPlugin extends Plugin {
         } else if (activeLongVideoFlow &&
                 getContext().getCacheDir().getUsableSpace() < MIN_FREE_STORAGE_BYTES) {
             message = LOW_STORAGE_MESSAGE;
-        } else if (cause != null && cause.getMessage() != null &&
-                cause.getMessage().toLowerCase(Locale.ROOT).contains("unexpected runtime error")) {
+        } else if (activeLongVideoFlow && isLongVideoEncodingFailure(cause)) {
             message = "This video could not be encoded on this phone. Please try another video file.";
         } else if (cause != null && cause.getMessage() != null &&
                 !cause.getMessage().trim().isEmpty()) {
@@ -1317,10 +1332,28 @@ public class VideoOptimizerPlugin extends Plugin {
             long sourceSizeBytes,
             boolean longVideoFlow
     ) {
-        return !longVideoFlow &&
-                ("reel".equals(profile) || "moment".equals(profile)) &&
+        if (longVideoFlow) {
+            return "longVideo".equals(profile) &&
+                    sourceSizeBytes >= -1L &&
+                    sourceSizeBytes != 0L &&
+                    sourceSizeBytes <= MAX_INPUT_BYTES;
+        }
+        return ("reel".equals(profile) || "moment".equals(profile)) &&
                 sourceSizeBytes > 0L &&
                 sourceSizeBytes <= SMALL_SOURCE_COMPRESSION_FALLBACK_BYTES;
+    }
+
+    static boolean isLongVideoEncodingFailure(Throwable cause) {
+        for (Throwable current = cause; current != null; current = current.getCause()) {
+            String message = current.getMessage();
+            if (message == null) continue;
+            String normalized = message.toLowerCase(Locale.ROOT);
+            if (normalized.contains("unexpected runtime error") ||
+                    normalized.contains("this video could not be encoded on this phone")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean isValidLongVideoDuration(long durationMs) {

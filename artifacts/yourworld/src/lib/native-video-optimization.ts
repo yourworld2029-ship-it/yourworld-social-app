@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import type { PluginListenerHandle } from "@capacitor/core";
 import {
   canUseSmallNativeReelFallback,
+  markLongVideoStorageFallback,
   markVideoBlobAsOptimized,
   markVideoBlobAsUploadReady,
 } from "@/lib/video-compression";
@@ -98,6 +99,10 @@ export async function pickAndOptimizeNativeVideo(
       type: result.contentType || "video/mp4",
       lastModified: Date.now(),
     });
+    if (options?.longVideo && result.compressionFallback) {
+      markLongVideoStorageFallback(file);
+      return file;
+    }
     if (result.compressionFallback && options?.profile === "reel") {
       if (!canUseSmallNativeReelFallback(file.size)) {
         throw new Error("The Reel could not be optimized. Please choose another video.");

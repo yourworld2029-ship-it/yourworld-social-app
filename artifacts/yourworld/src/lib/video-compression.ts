@@ -12,6 +12,7 @@ const LONG_VIDEO_720P_DURATION_SECONDS = 25 * 60;
 export const VIDEO_UPLOAD_BITRATE = 2_500_000;
 const uploadReadyVideoBlobs = new WeakSet<Blob>();
 const optimizedVideoBlobs = new WeakSet<Blob>();
+const longVideoStorageFallbackBlobs = new WeakSet<Blob>();
 const LARGE_SOURCE_COMPRESSION_REQUIRED_BYTES = 250 * 1_000_000;
 
 export function markVideoBlobAsUploadReady(blob: Blob) {
@@ -29,6 +30,15 @@ export function isVideoBlobOptimized(blob: Blob) {
 
 export function isVideoBlobUploadReady(blob: Blob) {
   return uploadReadyVideoBlobs.has(blob);
+}
+
+export function markLongVideoStorageFallback(blob: Blob) {
+  markVideoBlobAsUploadReady(blob);
+  longVideoStorageFallbackBlobs.add(blob);
+}
+
+export function isLongVideoStorageFallback(blob: Blob) {
+  return longVideoStorageFallbackBlobs.has(blob);
 }
 
 export function isNativeOptimizedVideo(blob: Blob) {

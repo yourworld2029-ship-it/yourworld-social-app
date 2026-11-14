@@ -29,6 +29,8 @@ export type VideoStreamUploadOptions = {
   requireSignedURLs?: boolean;
   /** Allows public videos and Reels to use their uploaded Storage copy if Stream fails. */
   fallbackToStorage?: boolean;
+  /** Bypasses server re-encoding for an intentional raw Long Video fallback. */
+  skipServerFastStart?: boolean;
   /** Exposes real TUS byte counts for Long Video uploads only. */
   reportByteProgress?: boolean;
   signal?: AbortSignal;
@@ -186,11 +188,13 @@ export async function uploadWithProgress(
     return { url: null, storagePath: null, error: sizeError };
   }
 
-  const needsFastStart = shouldRunServerFastStart({
-    bucket,
-    contentType,
-    cloudflareStream: options.cloudflareStream === true,
-  });
+  const needsFastStart =
+    !options.skipServerFastStart &&
+    shouldRunServerFastStart({
+      bucket,
+      contentType,
+      cloudflareStream: options.cloudflareStream === true,
+    });
   const needsCloudflareStream =
     options.cloudflareStream === true &&
     contentType.toLowerCase().startsWith("video/") &&

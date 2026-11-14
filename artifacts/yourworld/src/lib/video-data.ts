@@ -32,6 +32,7 @@ import { readableUploadError } from "@/lib/storage-upload-request";
 import {
   MAX_LONG_VIDEO_INPUT_BYTES,
   compressLongVideoByTier,
+  isLongVideoStorageFallback,
   optimizeVideoBlob,
 } from "@/lib/video-compression";
 import { LONG_VIDEO_SIZE_LIMIT_MESSAGE } from "@/lib/video-upload-limits";
@@ -277,6 +278,7 @@ async function uploadToStorage(
   requireSignedURLs = false,
   signal?: AbortSignal,
   cloudflareStreamOnly = false,
+  directStorageOnly = false,
 ): Promise<{
   url: string | null;
   storagePath: string | null;
@@ -294,7 +296,7 @@ async function uploadToStorage(
       ? await (await fetch(source, { signal })).blob()
       : source;
     if (signal?.aborted) throw new Error("Upload cancelled");
-    const uploadBlob = blob.type.startsWith("video/")
+    const uploadBlob = !directStorageOnly && blob.type.startsWith("video/")
       ? await optimizeVideoBlob(blob, (percent, detail) =>
           onProgress?.(Math.round(percent * 0.1), detail),
           (dimensions) => {
@@ -322,11 +324,13 @@ async function uploadToStorage(
       ),
       IMMUTABLE_MEDIA_CACHE_CONTROL,
       {
-        cloudflareStream: true,
-        cloudflareStreamOnly,
+        cloudflareStream: !directStorageOnly,
+        cloudflareStreamOnly: !directStorageOnly && cloudflareStreamOnly,
         requireSignedURLs,
         reportByteProgress: true,
-        fallbackToStorage: !requireSignedURLs && !cloudflareStreamOnly,
+        fallbackToStorage:
+          !directStorageOnly && !requireSignedURLs && !cloudflareStreamOnly,
+        skipServerFastStart: directStorageOnly,
         signal,
       },
     );
@@ -368,6 +372,7 @@ async function uploadLongVideoWithStorageRetry(
   requireSignedURLs: boolean,
   signal?: AbortSignal,
 ) {
+  const directStorageOnly = isLongVideoStorageFallback(source);
   const upload = (file: Blob) =>
     uploadToStorage(
       file,
@@ -378,6 +383,7 @@ async function uploadLongVideoWithStorageRetry(
       requireSignedURLs,
       signal,
       true,
+      directStorageOnly,
     );
   const initialResult = await upload(source);
   const retry = await retryLongVideoUploadWithCompression({
