@@ -25,9 +25,9 @@ public class VideoOptimizerPluginTest {
         );
 
         assertEquals(VideoOptimizerPlugin.LONG_VIDEO_QUALITY_TARGET_BITRATE, videoBitrate);
-        assertTrue(estimatedBytes >= 80_000_000L);
-        assertTrue(estimatedBytes <= 150_000_000L);
-        assertEquals(500_000_000L, VideoOptimizerPlugin.MAX_LONG_VIDEO_OUTPUT_BYTES);
+        assertTrue(estimatedBytes >= 70_000_000L);
+        assertTrue(estimatedBytes <= 80_000_000L);
+        assertEquals(2_000_000_000L, VideoOptimizerPlugin.MAX_LONG_VIDEO_OUTPUT_BYTES);
     }
 
     @Test
@@ -39,7 +39,13 @@ public class VideoOptimizerPluginTest {
 
     @Test
     public void lowResolutionLongVideosUseTierBitratesAndACompactOutputReserve() {
-        assertEquals(1_500_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(720));
+        assertEquals(1_200_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(720));
+        assertEquals(1_800_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(
+                1_080, androidx.media3.common.MimeTypes.VIDEO_H265
+        ));
+        assertEquals(2_400_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(
+                1_080, androidx.media3.common.MimeTypes.VIDEO_H264
+        ));
         assertEquals(650_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(480));
         assertEquals(450_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(360));
         assertEquals(300_000, VideoOptimizerPlugin.longVideoTargetBitrateForShortSide(240));
@@ -71,7 +77,7 @@ public class VideoOptimizerPluginTest {
     }
 
     @Test
-    public void largeQualityTargetIsRejectedInsteadOfLoweringQualityToFit500Mb() {
+    public void longVideosCanUseQualityTargetsAboveTheOld500MbCeiling() {
         long durationMs = 15L * 60L * 1_000L;
         int videoBitrate = VideoOptimizerPlugin.longVideoQualityTargetBitrate(
                 2_000_000_000L,
@@ -87,6 +93,18 @@ public class VideoOptimizerPluginTest {
         );
 
         assertEquals(VideoOptimizerPlugin.LONG_VIDEO_QUALITY_TARGET_BITRATE, videoBitrate);
-        assertTrue(estimatedBytes > VideoOptimizerPlugin.MAX_LONG_VIDEO_OUTPUT_BYTES);
+        assertTrue(estimatedBytes < VideoOptimizerPlugin.MAX_LONG_VIDEO_OUTPUT_BYTES);
+    }
+
+    @Test
+    public void videosLongerThan25MinutesUse720pOnlyWhenTheSourceIsAbove720p() {
+        assertEquals(
+                720,
+                VideoOptimizerPlugin.longVideoTargetShortSide(1_080, 25L * 60L * 1_000L + 1)
+        );
+        assertEquals(
+                480,
+                VideoOptimizerPlugin.longVideoTargetShortSide(480, 25L * 60L * 1_000L + 1)
+        );
     }
 }

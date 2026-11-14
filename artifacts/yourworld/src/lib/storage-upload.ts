@@ -23,6 +23,8 @@ import { shouldRunServerFastStart } from "@/lib/video-upload-processing";
 export type ProgressFn = UploadRequestProgress;
 export type VideoStreamUploadOptions = {
   cloudflareStream?: boolean;
+  /** Long Videos can stream directly to Cloudflare without storing an MP4 copy. */
+  cloudflareStreamOnly?: boolean;
   requireSignedURLs?: boolean;
   /** Allows public videos and Reels to use their uploaded Storage copy if Stream fails. */
   fallbackToStorage?: boolean;
@@ -171,7 +173,14 @@ export async function uploadWithProgress(
   posterUrl?: string | null;
   durationSeconds?: number | null;
 }> {
-  const sizeError = getVideoUploadSizeError(bucket, contentType, blob.size);
+  const cloudflareStreamOnly =
+    options.cloudflareStreamOnly === true &&
+    options.cloudflareStream === true &&
+    bucket === STORAGE_BUCKETS.videos &&
+    contentType.toLowerCase().startsWith("video/");
+  const sizeError = cloudflareStreamOnly
+    ? null
+    : getVideoUploadSizeError(bucket, contentType, blob.size);
   if (sizeError) {
     return { url: null, storagePath: null, error: sizeError };
   }
@@ -209,23 +218,27 @@ export async function uploadWithProgress(
 
   let upload: { error: string | null };
   try {
-    const getChunkSize = () => getTusChunkSize(getAdaptivePerformanceSnapshot());
-    const sourceProgress = needsCloudflareStream && onProgress
-      ? (percent: number, detail?: string, byteProgress?: UploadByteProgress | null) =>
-          onProgress(Math.round(percent * 0.45), detail, byteProgress)
-      : onProgress;
-    upload = await uploadDirect(
-      bucket,
-      path,
-      blob,
-      contentType,
-      sourceProgress,
-      cacheControl,
-      options.signal,
-      token,
-      options.reportByteProgress,
-      getChunkSize,
-    );
+    if (cloudflareStreamOnly) {
+      upload = { error: null };
+    } else {
+      const getChunkSize = () => getTusChunkSize(getAdaptivePerformanceSnapshot());
+      const sourceProgress = needsCloudflareStream && onProgress
+        ? (percent: number, detail?: string, byteProgress?: UploadByteProgress | null) =>
+            onProgress(Math.round(percent * 0.45), detail, byteProgress)
+        : onProgress;
+      upload = await uploadDirect(
+        bucket,
+        path,
+        blob,
+        contentType,
+        sourceProgress,
+        cacheControl,
+        options.signal,
+        token,
+        options.reportByteProgress,
+        getChunkSize,
+      );
+    }
   } catch (error) {
     const message = readableUploadError(error);
     console.error(`Storage upload failed for ${bucket}/${path}: ${message}`, error);
@@ -236,7 +249,7 @@ export async function uploadWithProgress(
     return { url: null, storagePath: null, error: upload.error };
   }
   if (options.signal?.aborted) {
-    await removeCanceledStorageObjects(bucket, [path]);
+    if (!cloudflareStreamOnly) await removeCanceledStorageObjects(bucket, [path]);
     return { url: null, storagePath: null, error: "Upload cancelled" };
   }
 
@@ -246,7 +259,7 @@ export async function uploadWithProgress(
   let streamPosterUrl: string | null = null;
   let streamDurationSeconds: number | null = null;
   let useStoragePlaybackFallback = false;
-  if (needsFastStart) {
+  if (needsFastStart && !cloudflareStreamOnly) {
     onProgress?.(needsCloudflareStream ? 48 : 97, "Preparing video for playback");
     let response: Response;
     try {
@@ -297,7 +310,7 @@ export async function uploadWithProgress(
   if (needsCloudflareStream) {
     const canFallbackToStorage = shouldUseStoragePlaybackFallback({
       bucket,
-      fallbackToStorage: options.fallbackToStorage,
+      fallbackToStorage: cloudflareStreamOnly ? false : options.fallbackToStorage,
       requireSignedURLs: options.requireSignedURLs,
     });
     const selectStoragePlaybackFallback = () => {
@@ -312,8 +325,10 @@ export async function uploadWithProgress(
     };
 
     const reportByteProgress = options.reportByteProgress === true;
+    const cloudflareProgressStart = cloudflareStreamOnly ? 0 : 65;
+    const cloudflareProgressScale = cloudflareStreamOnly ? 0.97 : 0.28;
     onProgress?.(
-      65,
+      cloudflareProgressStart,
       reportByteProgress ? "Connecting to Cloudflare Stream" : "Uploading video to Cloudflare Stream",
       reportByteProgress ? null : undefined,
     );
@@ -324,10 +339,11 @@ export async function uploadWithProgress(
       path: finalPath,
       file: blob,
       contentType,
+      streamOnly: cloudflareStreamOnly,
       requireSignedURLs: options.requireSignedURLs ?? true,
       onProgress: (percent, detail, byteProgress) =>
         onProgress?.(
-          65 + Math.round(percent * 0.28),
+          cloudflareProgressStart + Math.round(percent * cloudflareProgressScale),
           reportByteProgress ? detail ?? "Uploading video to Cloudflare Stream" : undefined,
           reportByteProgress ? byteProgress : undefined,
         ),
@@ -336,7 +352,7 @@ export async function uploadWithProgress(
       getChunkSize: () => getTusChunkSize(getAdaptivePerformanceSnapshot()),
     });
     if (options.signal?.aborted) {
-      await removeCanceledStorageObjects(bucket, [path, finalPath]);
+      if (!cloudflareStreamOnly) await removeCanceledStorageObjects(bucket, [path, finalPath]);
       return { url: null, storagePath: null, error: "Upload cancelled" };
     }
     if (tusResult.error || !tusResult.streamUid) {
@@ -418,11 +434,11 @@ export async function uploadWithProgress(
   }
 
   if (options.signal?.aborted) {
-    await removeCanceledStorageObjects(bucket, [path, finalPath]);
+    if (!cloudflareStreamOnly) await removeCanceledStorageObjects(bucket, [path, finalPath]);
     return { url: null, storagePath: null, error: "Upload cancelled" };
   }
   let signedUrl: string | null = null;
-  if (!needsCloudflareStream || useStoragePlaybackFallback) {
+  if ((!needsCloudflareStream || useStoragePlaybackFallback) && !cloudflareStreamOnly) {
     const { data: signed, error: signError } = await supabase.storage
       .from(bucket)
       .createSignedUrl(finalPath, 60 * 60 * 24 * 365);
@@ -435,10 +451,10 @@ export async function uploadWithProgress(
     signedUrl = signed.signedUrl;
   }
   if (options.signal?.aborted) {
-    await removeCanceledStorageObjects(bucket, [path, finalPath]);
+    if (!cloudflareStreamOnly) await removeCanceledStorageObjects(bucket, [path, finalPath]);
     return { url: null, storagePath: null, error: "Upload cancelled" };
   }
-  if (finalPath !== path) {
+  if (!cloudflareStreamOnly && finalPath !== path) {
     const { error: removeError } = await supabase.storage.from(bucket).remove([path]);
     if (removeError) {
       console.warn(`Could not remove unprocessed source video from ${bucket}`, removeError);
@@ -447,7 +463,7 @@ export async function uploadWithProgress(
   onProgress?.(100);
   return {
     url: streamPlaybackUrl ?? signedUrl,
-    storagePath: finalPath,
+    storagePath: cloudflareStreamOnly ? null : finalPath,
     error: null,
     streamUid,
     posterUrl: streamPosterUrl,

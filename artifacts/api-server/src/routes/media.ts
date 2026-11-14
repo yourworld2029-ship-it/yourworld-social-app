@@ -1108,6 +1108,7 @@ router.post("/media/cloudflare-tus-upload", async (req, res): Promise<void> => {
   const path = metadata?.objectname;
   const contentType = metadata?.contenttype;
   const filename = metadata?.name;
+  const streamOnly = metadata?.streamonly === "true";
   const requiresSignedUrls = metadata?.requiresignedurls === "true";
   const uploadMaxBytes =
     bucket === "reels" ? MAX_REEL_VIDEO_BYTES : MAX_VIDEO_BYTES;
@@ -1117,6 +1118,7 @@ router.post("/media/cloudflare-tus-upload", async (req, res): Promise<void> => {
     uploadLength > uploadMaxBytes ||
     !metadata ||
     (bucket !== "videos" && bucket !== "reels") ||
+    (streamOnly && bucket !== "videos") ||
     !path ||
     !contentType?.toLowerCase().startsWith("video/") ||
     !filename
@@ -1156,16 +1158,22 @@ router.post("/media/cloudflare-tus-upload", async (req, res): Promise<void> => {
   }
 
   try {
-    // Confirm the owner-scoped Supabase source exists before creating a second copy.
-    await signStorageObject(config.url, config.serviceRoleKey, bucket, path);
+    if (!streamOnly) {
+      // Existing Reel and fallback uploads still require their stored source.
+      await signStorageObject(config.url, config.serviceRoleKey, bucket, path);
+    }
     const requestMetadata: Record<string, string> = {
       name: filename.slice(0, 200),
       filetype: contentType.slice(0, 128),
       requiresignedurls: String(requiresSignedUrls),
       ownerid: userId,
-      sourcebucket: bucket,
-      sourcepath: path,
     };
+    if (streamOnly) {
+      requestMetadata.streamonly = "true";
+    } else {
+      requestMetadata.sourcebucket = bucket;
+      requestMetadata.sourcepath = path;
+    }
     const requestOrigin = req.get("origin");
     if (requestOrigin) {
       try {
@@ -1326,13 +1334,15 @@ router.post("/media/cloudflare-stream-asset", async (req, res): Promise<void> =>
         : {};
     const sourceBucket = meta.sourcebucket ?? meta.sourceBucket;
     const sourcePath = meta.sourcepath ?? meta.sourcePath;
+    const streamOnly = (meta.streamonly ?? meta.streamOnly) === "true";
     const ownerId = meta.ownerid ?? meta.ownerId;
     const creator = result?.creator;
     const ownerMatches = creator === userId || ownerId === userId;
-    const sourceMatches =
-      (sourceBucket === "videos" || sourceBucket === "reels") &&
-      typeof sourcePath === "string" &&
-      isOwnedStoragePath(userId, sourcePath);
+    const sourceMatches = streamOnly
+      ? ownerId === userId
+      : (sourceBucket === "videos" || sourceBucket === "reels") &&
+        typeof sourcePath === "string" &&
+        isOwnedStoragePath(userId, sourcePath);
     if (!response.ok || !result) {
       req.log.warn({ status: response.status }, "Cloudflare Stream asset lookup failed");
       res.status(502).json({ error: "Cloudflare Stream metadata is unavailable." });

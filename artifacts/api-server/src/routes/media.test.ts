@@ -202,6 +202,68 @@ test("Cloudflare TUS creation exposes protocol headers to native WebViews", asyn
   assert.equal(response.headers.get("stream-media-id"), "stream-video-id");
 });
 
+test("Long Video direct Stream TUS creation does not require or publish a Storage source", async (t) => {
+  setTestEnvironment(t);
+  const cloudflareMetadata: string[] = [];
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/auth/v1/user") {
+        return jsonResponse({ id: "user-1" });
+      }
+      if (url.pathname === "/client/v4/accounts/test-account/stream") {
+        const metadataHeader = new Headers(init?.headers).get("Upload-Metadata");
+        if (metadataHeader) cloudflareMetadata.push(metadataHeader);
+        return new Response(null, {
+          status: 201,
+          headers: {
+            Location: "https://upload.videodelivery.net/tus/long-video-session",
+            "Stream-Media-Id": "long-stream-video-id",
+          },
+        });
+      }
+      return jsonResponse({ error: `Unexpected mocked request: ${url.pathname}` }, 500);
+    },
+  );
+
+  const baseUrl = await startServer(t);
+  const encode = (value: string) => Buffer.from(value, "utf8").toString("base64");
+  const metadata = [
+    ["bucketName", "videos"],
+    ["objectName", "user-1/video.mp4"],
+    ["contentType", "video/mp4"],
+    ["name", "video.mp4"],
+    ["streamOnly", "true"],
+    ["requiresSignedUrls", "true"],
+  ]
+    .map(([key, value]) => `${key} ${encode(value)}`)
+    .join(",");
+  const response = await nativeFetch(`${baseUrl}/api/media/cloudflare-tus-upload`, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer test-user-access-token",
+      "Tus-Resumable": "1.0.0",
+      "Upload-Length": "1024",
+      "Upload-Metadata": metadata,
+    },
+  });
+
+  assert.equal(response.status, 201);
+  assert.equal(cloudflareMetadata.length, 1);
+  const uploadedMetadata = Object.fromEntries(
+    cloudflareMetadata[0].split(",").map((entry) => {
+      const [key, value] = entry.split(" ");
+      return [key, Buffer.from(value, "base64").toString("utf8")];
+    }),
+  );
+  assert.equal(uploadedMetadata.ownerid, "user-1");
+  assert.equal(uploadedMetadata.streamonly, "true");
+  assert.equal(uploadedMetadata.sourcebucket, undefined);
+  assert.equal(uploadedMetadata.sourcepath, undefined);
+});
+
 test("Long Videos allow more than the separate 500 MiB Reels cap", async (t) => {
   setTestEnvironment(t);
   const longVideoBytes = 600 * 1024 * 1024;

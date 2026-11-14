@@ -25,6 +25,7 @@ export async function uploadCloudflareStreamWithTus(options: {
   path: string;
   file: Blob;
   contentType: string;
+  streamOnly?: boolean;
   requireSignedURLs: boolean;
   onProgress?: UploadRequestProgress;
   reportByteProgress?: boolean;
@@ -155,6 +156,7 @@ export async function uploadCloudflareStreamWithTus(options: {
           objectName: options.path,
           contentType: options.contentType,
           name: filename,
+          streamOnly: String(options.streamOnly === true),
           requiresSignedUrls: String(options.requireSignedURLs),
         },
         onBeforeRequest: async (request) => {

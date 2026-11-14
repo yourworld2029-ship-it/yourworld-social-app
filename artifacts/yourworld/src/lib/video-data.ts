@@ -31,7 +31,6 @@ import { retryLongVideoUploadWithCompression } from "@/lib/long-video-storage-re
 import { readableUploadError } from "@/lib/storage-upload-request";
 import {
   MAX_LONG_VIDEO_INPUT_BYTES,
-  MAX_LONG_VIDEO_STORAGE_BYTES,
   compressLongVideoByTier,
   optimizeVideoBlob,
 } from "@/lib/video-compression";
@@ -277,6 +276,7 @@ async function uploadToStorage(
   onProgress?: ProgressFn,
   requireSignedURLs = false,
   signal?: AbortSignal,
+  cloudflareStreamOnly = false,
 ): Promise<{
   url: string | null;
   storagePath: string | null;
@@ -323,9 +323,10 @@ async function uploadToStorage(
       IMMUTABLE_MEDIA_CACHE_CONTROL,
       {
         cloudflareStream: true,
+        cloudflareStreamOnly,
         requireSignedURLs,
         reportByteProgress: true,
-        fallbackToStorage: !requireSignedURLs,
+        fallbackToStorage: !requireSignedURLs && !cloudflareStreamOnly,
         signal,
       },
     );
@@ -339,7 +340,7 @@ async function uploadToStorage(
       durationSeconds: durationSeconds ?? null,
       error:
         error ??
-        (!url || !storagePath
+        (!url || (cloudflareStreamOnly ? !streamUid : !storagePath)
           ? "The video upload did not return a playable media URL."
           : null),
     };
@@ -376,12 +377,13 @@ async function uploadLongVideoWithStorageRetry(
       onProgress,
       requireSignedURLs,
       signal,
+      true,
     );
   const initialResult = await upload(source);
   const retry = await retryLongVideoUploadWithCompression({
     source,
     initialResult,
-    maxBytes: MAX_LONG_VIDEO_STORAGE_BYTES,
+    maxBytes: MAX_LONG_VIDEO_INPUT_BYTES,
     onProgress,
     signal,
     compress: (file) =>
@@ -488,10 +490,7 @@ export async function publishLongVideo(opts: {
   const uid = sessionData.session?.user.id;
   if (!uid) return { error: "You need to sign in to publish a video." };
   if (opts.signal?.aborted) return { error: "Upload cancelled" };
-  if (
-    (opts.sourceSizeBytes ?? 0) > MAX_LONG_VIDEO_INPUT_BYTES ||
-    (opts.file?.size ?? 0) > MAX_LONG_VIDEO_INPUT_BYTES
-  ) {
+  if ((opts.sourceSizeBytes ?? opts.file?.size ?? 0) > MAX_LONG_VIDEO_INPUT_BYTES) {
     return { error: LONG_VIDEO_SIZE_LIMIT_MESSAGE };
   }
 
@@ -524,9 +523,6 @@ export async function publishLongVideo(opts: {
       console.warn("Could not read the local video for its thumbnail", error);
     }
   }
-  if (sourceBlob && sourceBlob.size > MAX_LONG_VIDEO_INPUT_BYTES) {
-    return { error: LONG_VIDEO_SIZE_LIMIT_MESSAGE };
-  }
   let mediaUrl = opts.fileUrl;
   let uploadedSourcePath: string | null = null;
   let uploadedWidth = opts.originalWidth ?? null;
@@ -554,19 +550,20 @@ export async function publishLongVideo(opts: {
           opts.signal,
         )
       : uploadToStorage(
-      mediaUrl,
-      uid,
-      "mp4",
-      "video/mp4",
-      (percent, detail, byteProgress) =>
-        opts.onProgress?.(
-          Math.min(97, Math.round(percent * 0.97)),
-          detail,
-          byteProgress,
-        ),
-      (opts.access ?? "public") !== "public",
-      opts.signal,
-    );
+          mediaUrl,
+          uid,
+          "mp4",
+          "video/mp4",
+          (percent, detail, byteProgress) =>
+            opts.onProgress?.(
+              Math.min(97, Math.round(percent * 0.97)),
+              detail,
+              byteProgress,
+            ),
+          (opts.access ?? "public") !== "public",
+          opts.signal,
+          true,
+        );
   }
 
   let generatedThumbnail: Blob | null = null;
@@ -589,7 +586,11 @@ export async function publishLongVideo(opts: {
   const uploadedMedia = mediaUploadPromise ? await mediaUploadPromise : null;
   if (opts.signal?.aborted) return { error: "Upload cancelled" };
   if (uploadedMedia) {
-    if (uploadedMedia.error || !uploadedMedia.url || !uploadedMedia.storagePath) {
+    if (
+      uploadedMedia.error ||
+      !uploadedMedia.url ||
+      (!uploadedMedia.storagePath && !uploadedMedia.streamUid)
+    ) {
       return {
         error:
           uploadedMedia.error ??

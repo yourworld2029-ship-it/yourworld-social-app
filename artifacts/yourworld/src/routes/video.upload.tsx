@@ -31,8 +31,6 @@ import { generateVideoThumbnail } from "@/lib/video-frames";
 import {
   compressLongVideoByTier,
   MAX_LONG_VIDEO_INPUT_BYTES,
-  MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES,
-  MAX_LONG_VIDEO_STORAGE_BYTES,
   isVideoBlobUploadReady,
   isNativeOptimizedVideo,
   markVideoBlobAsUploadReady,
@@ -174,9 +172,7 @@ function VideoUploadPage() {
     setDimensions(null);
     if (
       isNativeOptimizedVideo(file) ||
-      (nativePrepared &&
-        isVideoBlobUploadReady(file) &&
-        file.size <= MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES)
+      (nativePrepared && isVideoBlobUploadReady(file))
     ) {
       const original: LongVideoCompressionResult = {
         blob: file,
@@ -213,9 +209,6 @@ function VideoUploadPage() {
       });
       if (controller.signal.aborted) {
         throw new DOMException("Video compression was cancelled.", "AbortError");
-      }
-      if (optimized.blob === file && file.size > MAX_LONG_VIDEO_STORAGE_BYTES) {
-        throw new Error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
       }
       return optimized;
     })();
@@ -439,10 +432,6 @@ function VideoUploadPage() {
     const readyVideo = compressionResultRef.current;
     const pendingCompression = compressionPromiseRef.current;
     const needsCompression = !readyVideo;
-    if (readyVideo && readyVideo.blob.size > MAX_LONG_VIDEO_STORAGE_BYTES) {
-      toast.error(LONG_VIDEO_SIZE_LIMIT_MESSAGE);
-      return;
-    }
     if (needsCompression && !pendingCompression) {
       toast.error("Could not prepare this video. Please choose it again and try.");
       return;
@@ -525,11 +514,6 @@ function VideoUploadPage() {
             }
           }
           if (signal.aborted) return { error: "Upload cancelled" };
-          if (finalVideo.blob.size > MAX_LONG_VIDEO_STORAGE_BYTES) {
-            return {
-              error: LONG_VIDEO_SIZE_LIMIT_MESSAGE,
-            };
-          }
         }
 
         const reportUploadProgress: ProgressFn = (percent, detail, byteProgress) =>
