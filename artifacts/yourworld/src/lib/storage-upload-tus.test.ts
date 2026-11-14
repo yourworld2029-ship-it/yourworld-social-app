@@ -4,9 +4,12 @@ import {
   createTusFileFingerprint,
   getStorageResumableUploadEndpoint,
   CLOUDFLARE_TUS_CHUNK_SIZE,
+  CLOUDFLARE_TUS_FAST_CHUNK_SIZE,
   CLOUDFLARE_TUS_MAX_CHUNK_SIZE,
   CLOUDFLARE_TUS_MIN_CHUNK_SIZE,
+  CLOUDFLARE_TUS_NORMAL_CHUNK_SIZE,
   getCloudflareTusChunkSize,
+  getCloudflareTusChunkSizeForNetwork,
   getTusChunkSize,
   getTusRetryDelayMs,
   isRetryableTusError,
@@ -73,6 +76,43 @@ test("weak 4G and slower links use 1 MiB resumable chunks", () => {
   }), false);
   assert.equal(getTusChunkSize({ networkQuality: "weak" }), WEAK_NETWORK_TUS_CHUNK_SIZE);
   assert.equal(getTusChunkSize({ networkQuality: "normal" }), RESUMABLE_UPLOAD_CHUNK_SIZE);
+});
+
+test("Cloudflare video uploads use larger TUS chunks only on normal and fast links", () => {
+  assert.equal(
+    getCloudflareTusChunkSizeForNetwork({
+      networkQuality: "weak",
+      effectiveType: "4g",
+      downlinkMbps: 1.1,
+      rttMs: 220,
+    }),
+    CLOUDFLARE_TUS_MIN_CHUNK_SIZE,
+  );
+  assert.equal(
+    getCloudflareTusChunkSizeForNetwork({
+      networkQuality: "normal",
+      effectiveType: "4g",
+      downlinkMbps: 5,
+      rttMs: 120,
+    }),
+    CLOUDFLARE_TUS_NORMAL_CHUNK_SIZE,
+  );
+  assert.equal(
+    getCloudflareTusChunkSizeForNetwork({
+      networkQuality: "fast",
+      effectiveType: "5g",
+      downlinkMbps: 20,
+      rttMs: 60,
+    }),
+    CLOUDFLARE_TUS_FAST_CHUNK_SIZE,
+  );
+  assert.equal(
+    getCloudflareTusChunkSizeForNetwork({
+      networkQuality: "normal",
+      saveData: true,
+    }),
+    CLOUDFLARE_TUS_MIN_CHUNK_SIZE,
+  );
 });
 
 test("weak connections use resumable storage for files above one micro-chunk", () => {

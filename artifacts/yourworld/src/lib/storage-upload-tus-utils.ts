@@ -8,6 +8,8 @@ export const RESUMABLE_UPLOAD_THRESHOLD = 6 * 1024 * 1024;
 export const CLOUDFLARE_TUS_MIN_CHUNK_SIZE = 5 * 1024 * 1024;
 export const CLOUDFLARE_TUS_MAX_CHUNK_SIZE = 200 * 1024 * 1024;
 export const CLOUDFLARE_TUS_CHUNK_SIZE = CLOUDFLARE_TUS_MIN_CHUNK_SIZE;
+export const CLOUDFLARE_TUS_NORMAL_CHUNK_SIZE = 10 * 1024 * 1024;
+export const CLOUDFLARE_TUS_FAST_CHUNK_SIZE = 20 * 1024 * 1024;
 export const WEAK_NETWORK_TUS_CHUNK_SIZE = 1 * 1024 * 1024;
 const CLOUDFLARE_TUS_CHUNK_MULTIPLE = 256 * 1024;
 export const TUS_RETRY_DELAYS = [0, 1000, 3000, 5000, 10000];
@@ -22,6 +24,19 @@ export function getCloudflareTusChunkSize(preferredChunkSize?: number) {
   return Math.max(
     CLOUDFLARE_TUS_MIN_CHUNK_SIZE,
     Math.min(CLOUDFLARE_TUS_MAX_CHUNK_SIZE, rounded),
+  );
+}
+
+export function getCloudflareTusChunkSizeForNetwork(
+  network: Parameters<typeof shouldUseMicroTusChunks>[0],
+) {
+  if (shouldUseMicroTusChunks(network)) {
+    return getCloudflareTusChunkSize(CLOUDFLARE_TUS_MIN_CHUNK_SIZE);
+  }
+  return getCloudflareTusChunkSize(
+    network.networkQuality === "fast"
+      ? CLOUDFLARE_TUS_FAST_CHUNK_SIZE
+      : CLOUDFLARE_TUS_NORMAL_CHUNK_SIZE,
   );
 }
 

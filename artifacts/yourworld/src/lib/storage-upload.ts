@@ -12,6 +12,7 @@ import { uploadCloudflareStreamWithTus } from "@/lib/storage-upload-cloudflare-t
 import { uploadLargeStorageObjectWithTus } from "@/lib/storage-upload-tus";
 import { getVideoUploadSizeError } from "@/lib/video-upload-limits";
 import {
+  getCloudflareTusChunkSizeForNetwork,
   getTusChunkSize,
   RESUMABLE_UPLOAD_CHUNK_SIZE,
   shouldUseResumableStorageUpload,
@@ -349,7 +350,8 @@ export async function uploadWithProgress(
         ),
       reportByteProgress,
       signal: options.signal,
-      getChunkSize: () => getTusChunkSize(getAdaptivePerformanceSnapshot()),
+      getChunkSize: () =>
+        getCloudflareTusChunkSizeForNetwork(getAdaptivePerformanceSnapshot()),
     });
     if (options.signal?.aborted) {
       if (!cloudflareStreamOnly) await removeCanceledStorageObjects(bucket, [path, finalPath]);
