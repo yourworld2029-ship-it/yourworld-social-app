@@ -446,6 +446,7 @@ export type VideoUploadBudget = {
   mp4Only?: boolean;
   variableBitrate?: boolean;
   highQualityScaling?: boolean;
+  sizeRetryCount?: number;
 };
 
 export function getVideoUploadBudgetBitrate(
@@ -473,6 +474,35 @@ export function getVideoUploadBudgetBitrate(
     throw new Error("This video is too long to fit the selected upload size target.");
   }
   return videoBitrate;
+}
+
+export function getVideoSizeRetryBitrate(
+  currentVideoBitrate: number,
+  targetBytes: number,
+  actualBytes: number,
+  minimumVideoBitrate: number,
+) {
+  if (
+    !Number.isFinite(currentVideoBitrate) ||
+    !Number.isFinite(targetBytes) ||
+    !Number.isFinite(actualBytes) ||
+    !Number.isFinite(minimumVideoBitrate) ||
+    currentVideoBitrate <= 0 ||
+    targetBytes <= 0 ||
+    actualBytes <= 0 ||
+    minimumVideoBitrate <= 0
+  ) {
+    return currentVideoBitrate;
+  }
+  const nextVideoBitrate = Math.max(
+    minimumVideoBitrate,
+    Math.floor(
+      currentVideoBitrate * Math.min(0.92, (targetBytes / actualBytes) * 0.9),
+    ),
+  );
+  return nextVideoBitrate < currentVideoBitrate
+    ? nextVideoBitrate
+    : currentVideoBitrate;
 }
 
 /**
@@ -529,34 +559,60 @@ export async function compressVideoBlobToBudget(
 
     const mimeType = supportedMimeType(budget.mp4Only);
     if (!mimeType) throw new Error("This device cannot encode the selected video.");
-    const encoded = await encodeVideo(
-      sourceUrl,
-      metadata,
-      targetTier,
-      mimeType,
-      1,
-      outputSize,
-      onProgress,
-      videoBitrate,
-      undefined,
-      budget.audioBitrate,
-      budget.highQualityScaling === true,
-      budget.variableBitrate === true,
-    );
-    const encodedIsMp4 = encoded.type.toLowerCase().includes("mp4");
-    const encodedNeedsFastStart =
-      budget.ensureFastStart && encodedIsMp4;
-    const encodedHasFastStart =
-      !encodedNeedsFastStart || (await hasFastStartMp4Layout(encoded));
-    if (
-      encoded.size > 0 &&
-      encoded.size <= budget.maxBytes &&
-      encoded.size < source.size &&
-      (!budget.mp4Only || encodedIsMp4) &&
-      encodedHasFastStart
-    ) {
-      onProgress?.(100, "Optimized video ready");
-      return encoded;
+    const sizeRetryCount = Math.max(0, Math.min(2, budget.sizeRetryCount ?? 0));
+    const minVideoBitrate = budget.minVideoBitrate ?? 300_000;
+    let currentVideoBitrate = videoBitrate;
+    let encoded: Blob | null = null;
+    for (let attempt = 0; attempt <= sizeRetryCount; attempt += 1) {
+      encoded = await encodeVideo(
+        sourceUrl,
+        metadata,
+        targetTier,
+        mimeType,
+        1,
+        outputSize,
+        (percent, detail) => onProgress?.(
+          Math.round(((attempt + percent / 100) / (sizeRetryCount + 1)) * 100),
+          detail,
+        ),
+        currentVideoBitrate,
+        undefined,
+        budget.audioBitrate,
+        budget.highQualityScaling === true,
+        budget.variableBitrate === true,
+      );
+      const encodedIsMp4 = encoded.type.toLowerCase().includes("mp4");
+      const encodedNeedsFastStart = budget.ensureFastStart && encodedIsMp4;
+      const encodedHasFastStart =
+        !encodedNeedsFastStart || (await hasFastStartMp4Layout(encoded));
+      if (
+        encoded.size > 0 &&
+        encoded.size <= budget.maxBytes &&
+        encoded.size < source.size &&
+        (!budget.mp4Only || encodedIsMp4) &&
+        encodedHasFastStart
+      ) {
+        onProgress?.(100, "Optimized video ready");
+        return encoded;
+      }
+
+      const missedSizeTarget =
+        encoded.size >= budget.maxBytes || encoded.size >= source.size;
+      if (
+        !missedSizeTarget ||
+        attempt >= sizeRetryCount ||
+        currentVideoBitrate <= minVideoBitrate
+      ) {
+        break;
+      }
+      const nextVideoBitrate = getVideoSizeRetryBitrate(
+        currentVideoBitrate,
+        budget.maxBytes,
+        encoded.size,
+        minVideoBitrate,
+      );
+      if (nextVideoBitrate >= currentVideoBitrate) break;
+      currentVideoBitrate = nextVideoBitrate;
     }
     if (budget.mustReencode) {
       throw new Error("Could not produce a smaller optimized Reel video.");
@@ -660,6 +716,7 @@ export async function compressReelVideoBlob(
       minVideoBitrate: is1080p
         ? REEL_1080P_MIN_BITRATE
         : REEL_720P_MIN_BITRATE,
+      sizeRetryCount: 2,
       mustReencode: true,
       requireMaxBytes: true,
       ensureFastStart: true,
@@ -945,6 +1002,14 @@ function selectLongVideoRecorderMimeType() {
   );
 }
 
+function longVideoMinimumBitrateForTier(tier: VideoQualityTier) {
+  if (tier === "1080p") return LONG_VIDEO_HEVC_TARGET_BITRATE;
+  if (tier === "720p") return LONG_VIDEO_720P_MIN_OUTPUT_BITRATE;
+  if (tier === "480p") return LONG_VIDEO_480P_MIN_OUTPUT_BITRATE;
+  if (tier === "360p") return LONG_VIDEO_360P_MIN_OUTPUT_BITRATE;
+  return LONG_VIDEO_240P_MIN_OUTPUT_BITRATE;
+}
+
 export async function compressLongVideoByTier(
   source: Blob,
   options: { signal?: AbortSignal; onProgress?: ProgressFn; force?: boolean } = {},
@@ -1011,27 +1076,58 @@ export async function compressLongVideoByTier(
       1,
       Math.min(plan.videoBitrate, codecBitrateCeiling),
     );
-    const encoded = await encodeVideo(
-      sourceUrl,
-      metadata,
-      plan.qualityTier,
-      mimeType,
-      1,
-      outputSize,
-      options.onProgress,
-      selectedVideoBitrate,
-      options.signal,
-      LONG_VIDEO_AUDIO_BITRATE,
-      true,
-    );
-    if (options.signal?.aborted) {
-      throw new DOMException("Video compression was cancelled.", "AbortError");
+    const minimumBitrate = longVideoMinimumBitrateForTier(plan.qualityTier);
+    let currentVideoBitrate = selectedVideoBitrate;
+    let encoded: Blob | null = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      encoded = await encodeVideo(
+        sourceUrl,
+        metadata,
+        plan.qualityTier,
+        mimeType,
+        1,
+        outputSize,
+        (percent, detail) => options.onProgress?.(
+          Math.round(((attempt + percent / 100) / 2) * 100),
+          detail,
+        ),
+        currentVideoBitrate,
+        options.signal,
+        LONG_VIDEO_AUDIO_BITRATE,
+        true,
+      );
+      if (options.signal?.aborted) {
+        throw new DOMException("Video compression was cancelled.", "AbortError");
+      }
+      if (
+        encoded.size > 0 &&
+        encoded.size < source.size &&
+        await hasFastStartMp4Layout(encoded)
+      ) {
+        break;
+      }
+      if (
+        attempt > 0 ||
+        encoded.size < source.size ||
+        currentVideoBitrate <= minimumBitrate
+      ) {
+        break;
+      }
+      const nextVideoBitrate = getVideoSizeRetryBitrate(
+        currentVideoBitrate,
+        source.size,
+        encoded.size,
+        minimumBitrate,
+      );
+      if (nextVideoBitrate >= currentVideoBitrate) break;
+      currentVideoBitrate = nextVideoBitrate;
     }
     const isUsableCompressedFile =
+      encoded !== null &&
       encoded.size > 0 &&
       encoded.size < source.size &&
       await hasFastStartMp4Layout(encoded);
-    if (!isUsableCompressedFile) {
+    if (!isUsableCompressedFile || encoded === null) {
       throw new Error("Could not produce an optimized video within the HD size target.");
     }
 

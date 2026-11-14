@@ -138,6 +138,7 @@ public class VideoOptimizerPlugin extends Plugin {
     private int activeLongVideoSourceShortSide;
     private long activeLongVideoDurationMs;
     private String activeLongVideoMimeType;
+    private int activeReelSourceShortSide;
     private long activeReelOutputBudgetBytes;
     private String activeReelMimeType = MimeTypes.VIDEO_H264;
     private String activeMomentMimeType = MimeTypes.VIDEO_H264;
@@ -145,10 +146,15 @@ public class VideoOptimizerPlugin extends Plugin {
     private int activeMomentMinimumVideoBitrate = 100_000;
     private boolean fallbackInProgress;
     private boolean activeLongVideoFlow;
+    private boolean activeLongVideoCompatibilityRetryUsed;
     private boolean activeStorageFallback;
     private boolean activeReelCompatibilityMode;
     private boolean activeReelCompatibilityRetryUsed;
+    private boolean activeReelSizeRetryUsed;
+    private int activeReelBitrateCeiling;
     private boolean activeMomentCompatibilityRetryUsed;
+    private boolean activeMomentSizeRetryUsed;
+    private int activeMomentBitrateCeiling;
     private final ProgressHolder progressHolder = new ProgressHolder();
     private final Runnable progressPoll = new Runnable() {
         @Override
@@ -174,9 +180,16 @@ public class VideoOptimizerPlugin extends Plugin {
         activeCall = call;
         fallbackInProgress = false;
         activeStorageFallback = false;
+        activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoMimeType = null;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSizeRetryUsed = false;
+        activeReelBitrateCeiling = 0;
+        activeReelSourceShortSide = 0;
         activeMomentCompatibilityRetryUsed = false;
+        activeMomentSizeRetryUsed = false;
+        activeMomentBitrateCeiling = 0;
         activeMomentOutputBudgetBytes = 0L;
         activeLongVideoFlow = Boolean.TRUE.equals(call.getBoolean("longVideo"));
         activeProfile = activeLongVideoFlow
@@ -353,7 +366,14 @@ public class VideoOptimizerPlugin extends Plugin {
         activeLongVideoFlow = false;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSizeRetryUsed = false;
+        activeReelBitrateCeiling = 0;
+        activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoMimeType = null;
+        activeReelSourceShortSide = 0;
         activeMomentCompatibilityRetryUsed = false;
+        activeMomentSizeRetryUsed = false;
+        activeMomentBitrateCeiling = 0;
         activeMomentOutputBudgetBytes = 0L;
         activeInputFile = source;
         activeInputContentType = contentType;
@@ -413,7 +433,9 @@ public class VideoOptimizerPlugin extends Plugin {
             startOptimization(call, input);
         } catch (Exception error) {
             String message = error.getMessage();
-            if ("moment".equals(activeProfile)) {
+            if (activeLongVideoFlow) {
+                handleLongVideoOptimizationError(call, input, error);
+            } else if ("moment".equals(activeProfile)) {
                 handleMomentOptimizationError(call, input, error);
             } else {
                 failOptimization(
@@ -442,7 +464,14 @@ public class VideoOptimizerPlugin extends Plugin {
         activeLongVideoFlow = false;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSizeRetryUsed = false;
+        activeReelBitrateCeiling = 0;
+        activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoMimeType = null;
+        activeReelSourceShortSide = 0;
         activeMomentCompatibilityRetryUsed = false;
+        activeMomentSizeRetryUsed = false;
+        activeMomentBitrateCeiling = 0;
         activeMomentOutputBudgetBytes = 0L;
         activeProfile = "reel";
         activeMomentMimeType = MimeTypes.VIDEO_H264;
@@ -525,10 +554,15 @@ public class VideoOptimizerPlugin extends Plugin {
         final int sourceWidth = width;
         final int sourceHeight = height;
         int sourceShortSide = Math.min(width, height);
+        if (!activeLongVideoFlow && "reel".equals(activeProfile)) {
+            activeReelSourceShortSide = sourceShortSide;
+        }
         if (activeLongVideoFlow) {
             activeLongVideoSourceShortSide = sourceShortSide;
             activeLongVideoDurationMs = durationMs;
-            activeLongVideoMimeType = selectLongVideoMimeType();
+            activeLongVideoMimeType = activeLongVideoCompatibilityRetryUsed
+                    ? MimeTypes.VIDEO_H264
+                    : selectLongVideoMimeType();
         } else if ("reel".equals(activeProfile)) {
             activeReelMimeType = activeReelCompatibilityMode
                     ? MimeTypes.VIDEO_H264
@@ -720,7 +754,7 @@ public class VideoOptimizerPlugin extends Plugin {
                             ExportException exportException
                     ) {
                         if (activeLongVideoFlow) {
-                            failWithoutOriginalFallback(call, exportException);
+                            handleLongVideoOptimizationError(call, input, exportException);
                         } else if ("reel".equals(activeProfile)) {
                             handleReelOptimizationError(
                                     call,
@@ -886,9 +920,16 @@ public class VideoOptimizerPlugin extends Plugin {
         activeOutput = null;
         fallbackInProgress = false;
         activeLongVideoFlow = false;
+        activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoMimeType = null;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSizeRetryUsed = false;
+        activeReelBitrateCeiling = 0;
+        activeReelSourceShortSide = 0;
         activeMomentCompatibilityRetryUsed = false;
+        activeMomentSizeRetryUsed = false;
+        activeMomentBitrateCeiling = 0;
         activeMomentOutputBudgetBytes = 0L;
         File inputFile = activeInputFile;
         activeInputFile = null;
@@ -976,8 +1017,9 @@ public class VideoOptimizerPlugin extends Plugin {
                         !hasFastStartLayout(output)
         ) {
             if (activeLongVideoFlow) {
-                failWithoutOriginalFallback(
+                handleLongVideoOptimizationError(
                         call,
+                        input,
                         new IOException("Could not produce a smaller fast-start MP4.")
                 );
             } else if ("reel".equals(activeProfile)) {
@@ -1014,9 +1056,16 @@ public class VideoOptimizerPlugin extends Plugin {
         activeOutput = null;
         fallbackInProgress = false;
         activeLongVideoFlow = false;
+        activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoMimeType = null;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSizeRetryUsed = false;
+        activeReelBitrateCeiling = 0;
+        activeReelSourceShortSide = 0;
         activeMomentCompatibilityRetryUsed = false;
+        activeMomentSizeRetryUsed = false;
+        activeMomentBitrateCeiling = 0;
         activeMomentOutputBudgetBytes = 0L;
         File inputFile = activeInputFile;
         activeInputFile = null;
@@ -1058,6 +1107,17 @@ public class VideoOptimizerPlugin extends Plugin {
                 cause = retryError;
             }
         }
+        if (!activeReelSizeRetryUsed && durationMs > 0 && sourceSizeBytes > 0) {
+            discardActiveOutput();
+            activeReelSizeRetryUsed = true;
+            activeReelBitrateCeiling = activeReelMinimumVideoBitrate();
+            try {
+                startOptimization(call, input);
+                return;
+            } catch (Exception retryError) {
+                cause = retryError;
+            }
+        }
 
         failOptimization(call, "Video optimization failed.", cause);
     }
@@ -1080,8 +1140,51 @@ public class VideoOptimizerPlugin extends Plugin {
                 cause = retryError;
             }
         }
+        if (!activeMomentSizeRetryUsed &&
+                activeMomentOutputBudgetBytes > 0L &&
+                activeMomentMinimumVideoBitrate > 0) {
+            discardActiveOutput();
+            activeMomentSizeRetryUsed = true;
+            activeMomentBitrateCeiling = activeMomentMinimumVideoBitrate;
+            try {
+                startOptimization(call, input);
+                return;
+            } catch (Exception retryError) {
+                cause = retryError;
+            }
+        }
 
         failOptimization(call, "Video optimization failed.", cause);
+    }
+
+    private void handleLongVideoOptimizationError(
+            PluginCall call,
+            Uri input,
+            Throwable cause
+    ) {
+        if (activeCall != call) return;
+        if (!activeLongVideoCompatibilityRetryUsed &&
+                MimeTypes.VIDEO_H265.equals(activeLongVideoMimeType)) {
+            discardActiveOutput();
+            activeLongVideoCompatibilityRetryUsed = true;
+            activeLongVideoMimeType = MimeTypes.VIDEO_H264;
+            try {
+                startOptimization(call, input);
+                return;
+            } catch (Exception retryError) {
+                cause = retryError;
+            }
+        }
+        failWithoutOriginalFallback(call, cause);
+    }
+
+    private int activeReelMinimumVideoBitrate() {
+        if (activeReelSourceShortSide > 0 && activeReelSourceShortSide <= 720) {
+            return REEL_720P_MIN_BITRATE;
+        }
+        return MimeTypes.VIDEO_H265.equals(activeReelMimeType)
+                ? REEL_1080P_HEVC_MIN_BITRATE
+                : REEL_1080P_H264_MIN_BITRATE;
     }
 
     private void discardActiveOutput() {
@@ -1131,9 +1234,16 @@ public class VideoOptimizerPlugin extends Plugin {
         fallbackInProgress = false;
         activeStorageFallback = false;
         activeLongVideoFlow = false;
+        activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoMimeType = null;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
+        activeReelSizeRetryUsed = false;
+        activeReelBitrateCeiling = 0;
+        activeReelSourceShortSide = 0;
         activeMomentCompatibilityRetryUsed = false;
+        activeMomentSizeRetryUsed = false;
+        activeMomentBitrateCeiling = 0;
         activeMomentOutputBudgetBytes = 0L;
         activeProfile = "reel";
         activeMomentMimeType = MimeTypes.VIDEO_H264;
@@ -1384,25 +1494,33 @@ public class VideoOptimizerPlugin extends Plugin {
             return longVideoTargetBitrateForShortSide(shortSide, activeLongVideoMimeType);
         }
         if ("reel".equals(activeProfile)) {
-            if (shortSide <= 720) return REEL_720P_MAX_BITRATE;
-            return MimeTypes.VIDEO_H265.equals(activeReelMimeType)
+            int maxBitrate = shortSide <= 720
+                    ? REEL_720P_MAX_BITRATE
+                    : MimeTypes.VIDEO_H265.equals(activeReelMimeType)
                     ? REEL_1080P_HEVC_MAX_BITRATE
                     : REEL_1080P_H264_MAX_BITRATE;
+            return activeReelBitrateCeiling > 0
+                    ? Math.min(maxBitrate, activeReelBitrateCeiling)
+                    : maxBitrate;
         }
         if ("moment".equals(activeProfile)) {
+            int maxBitrate;
             if (shortSide <= 480) {
-                return MimeTypes.VIDEO_H265.equals(activeMomentMimeType)
+                maxBitrate = MimeTypes.VIDEO_H265.equals(activeMomentMimeType)
                         ? MOMENT_LOW_RES_HEVC_MAX_BITRATE
                         : MOMENT_LOW_RES_H264_MAX_BITRATE;
-            }
-            if (shortSide <= 720) {
-                return MimeTypes.VIDEO_H265.equals(activeMomentMimeType)
+            } else if (shortSide <= 720) {
+                maxBitrate = MimeTypes.VIDEO_H265.equals(activeMomentMimeType)
                         ? MOMENT_720P_HEVC_MAX_BITRATE
                         : MOMENT_720P_H264_MAX_BITRATE;
+            } else {
+                maxBitrate = MimeTypes.VIDEO_H265.equals(activeMomentMimeType)
+                        ? MOMENT_1080P_HEVC_MAX_BITRATE
+                        : MOMENT_1080P_H264_MAX_BITRATE;
             }
-            return MimeTypes.VIDEO_H265.equals(activeMomentMimeType)
-                    ? MOMENT_1080P_HEVC_MAX_BITRATE
-                    : MOMENT_1080P_H264_MAX_BITRATE;
+            return activeMomentBitrateCeiling > 0
+                    ? Math.min(maxBitrate, activeMomentBitrateCeiling)
+                    : maxBitrate;
         }
         if ("chat".equals(activeProfile)) return MAX_CHAT_VIDEO_BITRATE;
         if ("verification".equals(activeProfile)) return verificationMaxVideoBitrate(shortSide);

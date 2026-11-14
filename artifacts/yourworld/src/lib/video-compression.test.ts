@@ -4,6 +4,7 @@ import {
   compressLongVideoByTier,
   compressVideoBlobToBudget,
   getLongVideoCompressionPlan,
+  getVideoSizeRetryBitrate,
   getVideoUploadBudgetBitrate,
   hasFastStartMp4Layout,
   LONG_VIDEO_AUDIO_BITRATE,
@@ -60,6 +61,21 @@ test("quality conversion downsizes without upscaling the source", () => {
 
 test("upload optimization targets 2500 kbps video before audio overhead", () => {
   assert.equal(VIDEO_UPLOAD_BITRATE, 2_500_000);
+});
+
+test("compression size retries lower bitrate but never cross the quality floor", () => {
+  assert.equal(
+    getVideoSizeRetryBitrate(2_600_000, 20_000_000, 30_000_000, 2_200_000),
+    2_200_000,
+  );
+  assert.equal(
+    getVideoSizeRetryBitrate(2_600_000, 24_000_000, 30_000_000, 1_800_000),
+    1_872_000,
+  );
+  assert.equal(
+    getVideoSizeRetryBitrate(1_100_000, 10_000_000, 30_000_000, 1_100_000),
+    1_100_000,
+  );
 });
 
 test("Reel, Moment, and chat budgets keep their profile-specific bitrates under output caps", () => {

@@ -798,6 +798,7 @@ async function uploadMomentMedia(
       ensureFastStart: true,
       variableBitrate: true,
       highQualityScaling: true,
+      sizeRetryCount: 2,
     };
     if (supportsNativeVideoOptimization()) {
       try {
