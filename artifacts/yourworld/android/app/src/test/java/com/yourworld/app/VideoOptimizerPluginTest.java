@@ -138,4 +138,12 @@ public class VideoOptimizerPluginTest {
         assertFalse(VideoOptimizerPlugin.isValidLongVideoDuration(68_429L));
         assertTrue(VideoOptimizerPlugin.isValidLongVideoDuration(90_000L));
     }
+
+    @Test
+    public void longVideoFailureRetryStaysAtTheResolutionQualityFloor() {
+        assertTrue(VideoOptimizerPlugin.shouldRetryLongVideoAtQualityFloor(2_400_000, 1_080));
+        assertFalse(VideoOptimizerPlugin.shouldRetryLongVideoAtQualityFloor(1_800_000, 1_080));
+        assertTrue(VideoOptimizerPlugin.shouldRetryLongVideoAtQualityFloor(650_000, 480));
+        assertFalse(VideoOptimizerPlugin.shouldRetryLongVideoAtQualityFloor(500_000, 480));
+    }
 }

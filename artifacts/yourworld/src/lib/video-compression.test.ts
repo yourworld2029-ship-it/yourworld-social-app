@@ -29,6 +29,7 @@ import {
   shouldAttemptLongVideoLocalCompression,
   VIDEO_UPLOAD_BITRATE,
   SMALL_VIDEO_SOURCE_FALLBACK_BYTES,
+  canUseSmallNativeReelFallback,
 } from "./video-compression";
 import { LONG_VIDEO_SIZE_LIMIT_MESSAGE } from "./video-upload-limits";
 
@@ -46,6 +47,13 @@ test("prefers compatible MP4 recording and falls back to AV1 or WebM", () => {
     'video/webm;codecs="vp9,opus"',
   );
   assert.equal(selectSupportedRecorderMimeType(() => false), null);
+});
+
+test("allows only bounded native Reel fallbacks after compression fails", () => {
+  assert.equal(canUseSmallNativeReelFallback(28_993_815), true);
+  assert.equal(canUseSmallNativeReelFallback(SMALL_VIDEO_SOURCE_FALLBACK_BYTES), true);
+  assert.equal(canUseSmallNativeReelFallback(SMALL_VIDEO_SOURCE_FALLBACK_BYTES + 1), false);
+  assert.equal(canUseSmallNativeReelFallback(0), false);
 });
 
 test("quality conversion downsizes without upscaling the source", () => {

@@ -451,6 +451,14 @@ export type VideoUploadBudget = {
 };
 
 export const SMALL_VIDEO_SOURCE_FALLBACK_BYTES = 40_000_000;
+
+export function canUseSmallNativeReelFallback(sourceBytes: number) {
+  return (
+    Number.isFinite(sourceBytes) &&
+    sourceBytes > 0 &&
+    sourceBytes <= SMALL_VIDEO_SOURCE_FALLBACK_BYTES
+  );
+}
 export const MIN_LONG_VIDEO_DURATION_SECONDS = 90;
 export const LONG_VIDEO_MIN_DURATION_MESSAGE =
   "Long videos must be at least 90 seconds.";

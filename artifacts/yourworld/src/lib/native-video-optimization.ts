@@ -1,7 +1,7 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import type { PluginListenerHandle } from "@capacitor/core";
 import {
-  compressReelVideoBlob,
+  canUseSmallNativeReelFallback,
   markVideoBlobAsOptimized,
   markVideoBlobAsUploadReady,
 } from "@/lib/video-compression";
@@ -99,23 +99,15 @@ export async function pickAndOptimizeNativeVideo(
       lastModified: Date.now(),
     });
     if (result.compressionFallback && options?.profile === "reel") {
-      const browserOptimized = await compressReelVideoBlob(file, (percent) =>
-        onProgress(Math.max(0, Math.min(100, percent))),
-      );
-      const extension = browserOptimized.type.toLowerCase().includes("webm")
-        ? "webm"
-        : "mp4";
-      const finalFile = new File(
-        [browserOptimized],
-        `${result.fileName.replace(/\.[^.]+$/, "")}.${extension}`,
-        {
-          type: browserOptimized.type || "video/mp4",
-          lastModified: Date.now(),
-        },
-      );
-      if (browserOptimized !== file) markVideoBlobAsOptimized(finalFile);
-      else markVideoBlobAsUploadReady(finalFile);
-      return finalFile;
+      if (!canUseSmallNativeReelFallback(file.size)) {
+        throw new Error("The Reel could not be optimized. Please choose another video.");
+      }
+      // The native optimizer only reports this fallback for small sources.
+      // Do not send that same file through the browser encoder a second time:
+      // Android WebView may not support MP4 recording or can reject its size
+      // target even though the source is already safe to upload.
+      markVideoBlobAsUploadReady(file);
+      return file;
     }
     if (result.compressed) markVideoBlobAsOptimized(file);
     else markVideoBlobAsUploadReady(file);

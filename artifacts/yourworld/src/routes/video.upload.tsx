@@ -125,6 +125,7 @@ function VideoUploadPage() {
 
   const [busy, setBusy] = useState(false);
   const [compressionPending, setCompressionPending] = useState(false);
+  const [nativeOptimizationProgress, setNativeOptimizationProgress] = useState(0);
 
   const [access, setAccess] = useState<AccessOption>("public");
   const [price, setPrice] = useState("");
@@ -247,10 +248,12 @@ function VideoUploadPage() {
       return;
     }
     setCompressionPending(true);
+    setNativeOptimizationProgress(0);
     try {
-      const nativeFile = await pickAndOptimizeNativeVideo(() => undefined, {
-        longVideo: true,
-      });
+      const nativeFile = await pickAndOptimizeNativeVideo(
+        setNativeOptimizationProgress,
+        { longVideo: true },
+      );
       if (nativeFile && mountedRef.current) pickVideo(nativeFile, true);
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
@@ -264,7 +267,10 @@ function VideoUploadPage() {
               : message || "Could not prepare this video. Please try again.";
       toast.error(messageToShow);
     } finally {
-      if (mountedRef.current) setCompressionPending(false);
+      if (mountedRef.current) {
+        setCompressionPending(false);
+        setNativeOptimizationProgress(0);
+      }
     }
   };
 
@@ -617,6 +623,7 @@ function VideoUploadPage() {
                 <button
                   key={option.value}
                   type="button"
+                  disabled={compressionPending}
                   aria-pressed={orientation === option.value}
                   onClick={() => {
                     setOrientation(option.value);
@@ -642,6 +649,29 @@ function VideoUploadPage() {
                 </button>
               ))}
             </div>
+            {compressionPending && (
+              <div
+                className="rounded-2xl border border-pink-500/20 bg-pink-500/[0.06] px-4 py-3"
+                role="status"
+                aria-live="polite"
+              >
+                <div className="flex items-center justify-between gap-3 text-xs">
+                  <span className="font-medium text-white">Preparing video preview</span>
+                  <span className="tabular-nums text-pink-300">
+                    {nativeOptimizationProgress}%
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-pink-400 transition-[width]"
+                    style={{ width: `${nativeOptimizationProgress}%` }}
+                  />
+                </div>
+                <p className="mt-2 text-[11px] text-zinc-400">
+                  The preview appears as soon as video preparation finishes.
+                </p>
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-2">
@@ -735,7 +765,7 @@ function VideoUploadPage() {
             role="status"
             aria-live="polite"
           >
-            "Optimizing this video before upload. Keep filling in the details; upload will start when it is ready."
+            Optimizing this video before upload. Keep filling in the details; upload will start when it is ready.
           </p>
         )}
         <input

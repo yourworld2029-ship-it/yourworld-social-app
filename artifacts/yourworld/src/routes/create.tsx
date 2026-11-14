@@ -74,6 +74,7 @@ function DirectReelUploadPage() {
   const [collaboratorError, setCollaboratorError] = useState<string | null>(null);
   const [paidPartnership, setPaidPartnership] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [preparationProgress, setPreparationProgress] = useState(0);
   const [publishing, setPublishing] = useState(false);
   const [compressionPending, setCompressionPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -221,17 +222,19 @@ function DirectReelUploadPage() {
     if (publishing || compressionPending) return;
     setError(null);
     if (supportsNativeVideoOptimization()) {
+      setCompressionPending(true);
+      setPreparationProgress(0);
       try {
-        const nativeFile = await pickAndOptimizeNativeVideo(() => undefined, {
+        const nativeFile = await pickAndOptimizeNativeVideo(setPreparationProgress, {
           profile: "reel",
         });
         if (nativeFile) await handleFileChange(nativeFile, true);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Could not prepare this video.";
         setError(message);
-        if (message === "Reel video must be under 500 MB. Please select a smaller video.") {
-          toast.error(message);
-        }
+        toast.error(message);
+      } finally {
+        setCompressionPending(false);
       }
       return;
     }
@@ -483,14 +486,34 @@ function DirectReelUploadPage() {
             <button
               type="button"
               onClick={() => void chooseVideo()}
-              disabled={publishing}
-              className="mx-auto flex aspect-[9/16] w-full max-w-sm flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-white/20 bg-zinc-900 text-center transition hover:border-pink-400/70 hover:bg-zinc-800"
+              disabled={publishing || compressionPending}
+              className="mx-auto flex aspect-[9/16] w-full max-w-sm flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-white/20 bg-zinc-900 text-center transition hover:border-pink-400/70 hover:bg-zinc-800 disabled:cursor-wait disabled:opacity-80"
             >
               <span className="grid h-14 w-14 place-items-center rounded-full bg-pink-500/15 text-pink-300">
-                <Video className="h-7 w-7" />
+                {compressionPending ? (
+                  <Loader2 className="h-7 w-7 animate-spin" />
+                ) : (
+                  <Video className="h-7 w-7" />
+                )}
               </span>
-              <span className="text-sm font-semibold">Choose a video</span>
-              <span className="text-xs text-zinc-400">5–90 seconds</span>
+              <span className="text-sm font-semibold">
+                {compressionPending ? "Preparing Reel preview…" : "Choose a video"}
+              </span>
+              {compressionPending ? (
+                <>
+                  <span className="text-xs text-zinc-400">
+                    Optimizing video · {preparationProgress}%
+                  </span>
+                  <span className="h-1.5 w-2/3 overflow-hidden rounded-full bg-white/10">
+                    <span
+                      className="block h-full rounded-full bg-pink-400 transition-[width]"
+                      style={{ width: `${preparationProgress}%` }}
+                    />
+                  </span>
+                </>
+              ) : (
+                <span className="text-xs text-zinc-400">5–90 seconds</span>
+              )}
             </button>
           )}
 

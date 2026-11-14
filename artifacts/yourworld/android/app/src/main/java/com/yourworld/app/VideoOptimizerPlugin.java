@@ -142,6 +142,8 @@ public class VideoOptimizerPlugin extends Plugin {
     private int activeLongVideoSourceShortSide;
     private long activeLongVideoDurationMs;
     private String activeLongVideoMimeType;
+    private boolean activeLongVideoBitrateRetryUsed;
+    private int activeLongVideoCurrentTargetBitrate;
     private int activeReelSourceShortSide;
     private long activeReelOutputBudgetBytes;
     private String activeReelMimeType = MimeTypes.VIDEO_H264;
@@ -187,6 +189,8 @@ public class VideoOptimizerPlugin extends Plugin {
         activeStorageFallback = false;
         activeCompressionFallback = false;
         activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoBitrateRetryUsed = false;
+        activeLongVideoCurrentTargetBitrate = 0;
         activeLongVideoMimeType = null;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
@@ -376,6 +380,8 @@ public class VideoOptimizerPlugin extends Plugin {
         activeReelSizeRetryUsed = false;
         activeReelBitrateCeiling = 0;
         activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoBitrateRetryUsed = false;
+        activeLongVideoCurrentTargetBitrate = 0;
         activeLongVideoMimeType = null;
         activeReelSourceShortSide = 0;
         activeMomentCompatibilityRetryUsed = false;
@@ -479,6 +485,8 @@ public class VideoOptimizerPlugin extends Plugin {
         activeReelSizeRetryUsed = false;
         activeReelBitrateCeiling = 0;
         activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoBitrateRetryUsed = false;
+        activeLongVideoCurrentTargetBitrate = 0;
         activeLongVideoMimeType = null;
         activeReelSourceShortSide = 0;
         activeMomentCompatibilityRetryUsed = false;
@@ -705,6 +713,16 @@ public class VideoOptimizerPlugin extends Plugin {
                         audioBitrate,
                         activeMetadataReserveBytes()
                 );
+        if (activeLongVideoFlow && activeLongVideoBitrateRetryUsed) {
+            int qualityFloor = longVideoMinimumBitrateForShortSide(outputShortSide);
+            targetBitrate = Math.max(
+                    minimumVideoBitrate,
+                    Math.min(targetBitrate, qualityFloor)
+            );
+        }
+        if (activeLongVideoFlow) {
+            activeLongVideoCurrentTargetBitrate = targetBitrate;
+        }
 
         long estimatedOutputBytes =
                 (durationMs * ((long) targetBitrate + audioBitrate) / 8_000L * 115L / 100L)
@@ -937,6 +955,8 @@ public class VideoOptimizerPlugin extends Plugin {
         fallbackInProgress = false;
         activeLongVideoFlow = false;
         activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoBitrateRetryUsed = false;
+        activeLongVideoCurrentTargetBitrate = 0;
         activeLongVideoMimeType = null;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
@@ -1075,6 +1095,8 @@ public class VideoOptimizerPlugin extends Plugin {
         fallbackInProgress = false;
         activeLongVideoFlow = false;
         activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoBitrateRetryUsed = false;
+        activeLongVideoCurrentTargetBitrate = 0;
         activeLongVideoMimeType = null;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
@@ -1223,6 +1245,24 @@ public class VideoOptimizerPlugin extends Plugin {
                 cause = retryError;
             }
         }
+        int outputShortSide = longVideoTargetShortSide(
+                activeLongVideoSourceShortSide,
+                activeLongVideoDurationMs
+        );
+        if (!activeLongVideoBitrateRetryUsed &&
+                shouldRetryLongVideoAtQualityFloor(
+                        activeLongVideoCurrentTargetBitrate,
+                        outputShortSide
+                )) {
+            discardActiveOutput();
+            activeLongVideoBitrateRetryUsed = true;
+            try {
+                startOptimization(call, input);
+                return;
+            } catch (Exception retryError) {
+                cause = retryError;
+            }
+        }
         failWithoutOriginalFallback(call, cause);
     }
 
@@ -1260,6 +1300,9 @@ public class VideoOptimizerPlugin extends Plugin {
         } else if (activeLongVideoFlow &&
                 getContext().getCacheDir().getUsableSpace() < MIN_FREE_STORAGE_BYTES) {
             message = LOW_STORAGE_MESSAGE;
+        } else if (cause != null && cause.getMessage() != null &&
+                cause.getMessage().toLowerCase(Locale.ROOT).contains("unexpected runtime error")) {
+            message = "This video could not be encoded on this phone. Please try another video file.";
         } else if (cause != null && cause.getMessage() != null &&
                 !cause.getMessage().trim().isEmpty()) {
             message = cause.getMessage();
@@ -1306,6 +1349,8 @@ public class VideoOptimizerPlugin extends Plugin {
         activeStorageFallback = false;
         activeLongVideoFlow = false;
         activeLongVideoCompatibilityRetryUsed = false;
+        activeLongVideoBitrateRetryUsed = false;
+        activeLongVideoCurrentTargetBitrate = 0;
         activeLongVideoMimeType = null;
         activeReelCompatibilityMode = false;
         activeReelCompatibilityRetryUsed = false;
@@ -1516,6 +1561,14 @@ public class VideoOptimizerPlugin extends Plugin {
         if (sourceShortSide <= 480) return 500_000;
         if (sourceShortSide <= 720) return MIN_LONG_VIDEO_720P_BITRATE;
         return MIN_LONG_VIDEO_1080P_BITRATE;
+    }
+
+    static boolean shouldRetryLongVideoAtQualityFloor(
+            int currentTargetBitrate,
+            int outputShortSide
+    ) {
+        return currentTargetBitrate >
+                longVideoMinimumBitrateForShortSide(outputShortSide);
     }
 
     static int verificationMaxVideoBitrate(int sourceShortSide) {
