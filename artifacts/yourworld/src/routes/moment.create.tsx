@@ -25,12 +25,10 @@ import {
   ChevronUp,
   Camera,
   Check,
-  Lock,
   Users,
   Globe2,
   MessageCircle,
   Heart,
-  Archive,
   MapPin,
   Share2,
   RotateCcw,
@@ -152,7 +150,7 @@ type Audience =
   | "everyone"
   | "followers"
   | "mention"
-  | "only_me";
+  | "close_friends";
 
 type FilterName =
   | "normal"
@@ -707,7 +705,11 @@ function MomentCreatePage() {
 
   const [selectedMentionedIds, setSelectedMentionedIds] =
     useState<string[]>([]);
-  const [pendingMentionedIds, setPendingMentionedIds] =
+  const [selectedCloseFriendIds, setSelectedCloseFriendIds] =
+    useState<string[]>([]);
+  const [pickerMode, setPickerMode] =
+    useState<"mention" | "close_friends">("mention");
+  const [pendingAudienceIds, setPendingAudienceIds] =
     useState<string[]>([]);
   const [showMentionPicker, setShowMentionPicker] =
     useState(false);
@@ -744,11 +746,15 @@ function MomentCreatePage() {
       `${person.username} ${person.display_name}`.toLowerCase().includes(query),
     );
   }, [mentionOptions, mentionSearch]);
-  const recentMentionOptions = filteredMentionOptions.filter((person) =>
-    recentMentionedIds.includes(person.id),
-  );
+  const recentMentionOptions =
+    pickerMode === "mention"
+      ? filteredMentionOptions.filter((person) =>
+          recentMentionedIds.includes(person.id),
+        )
+      : [];
   const otherMentionOptions = filteredMentionOptions.filter(
-    (person) => !recentMentionedIds.includes(person.id),
+    (person) =>
+      pickerMode === "close_friends" || !recentMentionedIds.includes(person.id),
   );
   const mentionLoading = followersLoading || followingLoading;
   const mentionError = followersError || followingError;
@@ -798,23 +804,33 @@ function MomentCreatePage() {
 
   const openMentionPicker = () => {
     setAudience("mention");
-    setPendingMentionedIds(selectedMentionedIds);
+    setPickerMode("mention");
+    setPendingAudienceIds(selectedMentionedIds);
     setMentionSearch("");
     setShowMentionPicker(true);
   };
 
-  const saveMentionSelection = () => {
+  const openCloseFriendsPicker = () => {
+    setAudience("close_friends");
+    setPickerMode("close_friends");
+    setPendingAudienceIds(selectedCloseFriendIds);
+    setMentionSearch("");
+    setShowMentionPicker(true);
+  };
+
+  const saveAudienceSelection = () => {
     const availableIds = new Set(mentionOptions.map((person) => person.id));
-    setSelectedMentionedIds(
-      pendingMentionedIds
-        .filter((id) => availableIds.has(id))
-        .slice(0, 20),
-    );
+    const selectedIds = pendingAudienceIds.filter((id) => availableIds.has(id));
+    if (pickerMode === "mention") {
+      setSelectedMentionedIds(selectedIds.slice(0, 20));
+    } else {
+      setSelectedCloseFriendIds(selectedIds);
+    }
     setShowMentionPicker(false);
   };
 
   const renderMentionOption = (person: (typeof mentionOptions)[number]) => {
-    const checked = pendingMentionedIds.includes(person.id);
+    const checked = pendingAudienceIds.includes(person.id);
     return (
       <label
         key={person.id}
@@ -827,15 +843,15 @@ function MomentCreatePage() {
           checked={checked}
           onChange={(event) => {
             if (event.target.checked) {
-              if (pendingMentionedIds.length >= 20) {
+              if (pickerMode === "mention" && pendingAudienceIds.length >= 20) {
                 toast.error("You can tag up to 20 friends.");
                 return;
               }
-              setPendingMentionedIds((currentIds) =>
+              setPendingAudienceIds((currentIds) =>
                 currentIds.includes(person.id) ? currentIds : [...currentIds, person.id],
               );
             } else {
-              setPendingMentionedIds((currentIds) =>
+              setPendingAudienceIds((currentIds) =>
                 currentIds.filter((id) => id !== person.id),
               );
             }
@@ -882,8 +898,7 @@ function MomentCreatePage() {
   const [allowDownloads, setAllowDownloads] =
     useState(true);
 
-  const [saveToArchive, setSaveToArchive] =
-    useState(true);
+  const saveToArchive = false;
 
   const [allowReplies, setAllowReplies] =
     useState(true);
@@ -2155,10 +2170,24 @@ function MomentCreatePage() {
 
   const handlePublish = async () => {
     if (!mediaUrl) return;
-    if (audience === "mention" && selectedMentionedIds.length === 0) {
-      setPendingMentionedIds([]);
+    if (
+      audience === "mention" &&
+      selectedMentionedIds.length === 0
+    ) {
+      setPickerMode("mention");
+      setPendingAudienceIds([]);
       setShowMentionPicker(true);
       toast.error("Choose at least one friend to mention.");
+      return;
+    }
+    if (
+      audience === "close_friends" &&
+      selectedCloseFriendIds.length === 0
+    ) {
+      setPickerMode("close_friends");
+      setPendingAudienceIds([]);
+      setShowMentionPicker(true);
+      toast.error("Choose at least one Close Friend.");
       return;
     }
     const publishMediaUrl = mediaUrl;
@@ -2259,7 +2288,9 @@ function MomentCreatePage() {
         musicArtist,
 
       privacy:
-        audience === "mention" ? "close" : audience,
+        audience === "mention" || audience === "close_friends"
+          ? "close"
+          : audience,
 
       mentionedUserIds:
         audience === "mention" ? selectedMentionedIds : [],
@@ -2312,6 +2343,8 @@ function MomentCreatePage() {
       recipientUserIds:
         audience === "mention"
           ? selectedMentionedIds
+          : audience === "close_friends"
+            ? selectedCloseFriendIds
           : undefined,
 
       saveToArchive,
@@ -2430,6 +2463,8 @@ function MomentCreatePage() {
         recipientUserIds:
           audience === "mention"
             ? selectedMentionedIds
+            : audience === "close_friends"
+              ? selectedCloseFriendIds
             : undefined,
         allowReactions,
         allowReplies,
@@ -2437,11 +2472,9 @@ function MomentCreatePage() {
         showLocation,
         saveToArchive,
         privacy:
-          audience === "mention"
+          audience === "mention" || audience === "close_friends"
             ? "close"
-            : audience === "only_me"
-              ? "onlyme"
-              : audience,
+            : audience,
         duration,
         effect: "none",
         ai: {},
@@ -3860,7 +3893,7 @@ function MomentCreatePage() {
 
         {!(showTextInput || drawMode || showMusicPanel || panel) && (
         <div
-          className="absolute bottom-4 left-4 right-4 z-[70] flex items-center justify-between gap-3 bg-gradient-to-t from-black/90 via-black/70 to-transparent pb-[max(env(safe-area-inset-bottom),0.25rem)] pt-6 backdrop-blur-md"
+          className="absolute bottom-4 left-4 right-4 z-[70] flex items-center justify-end gap-3 bg-gradient-to-t from-black/90 via-black/70 to-transparent pb-[max(env(safe-area-inset-bottom),0.25rem)] pt-6 backdrop-blur-md"
         >
 
           <button
@@ -3996,18 +4029,15 @@ function MomentCreatePage() {
           />
 
           <AudienceButton
-            active={
-              audience ===
-              "only_me"
+            active={audience === "close_friends"}
+            icon={<Users />}
+            title="Close Friends"
+            subtitle={
+              selectedCloseFriendIds.length
+                ? `${selectedCloseFriendIds.length} selected`
+                : "Choose who can view"
             }
-            icon={<Lock />}
-            title="Only Me"
-            subtitle="Private"
-            onClick={() =>
-              setAudience(
-                "only_me"
-              )
-            }
+            onClick={openCloseFriendsPicker}
           />
         </div>
 
@@ -4017,6 +4047,15 @@ function MomentCreatePage() {
             className="mb-2 text-xs text-amber-300"
           >
             Select at least one friend to mention.
+          </p>
+        ) : null}
+
+        {audience === "close_friends" && selectedCloseFriendIds.length === 0 ? (
+          <p
+            data-testid="text-close-friends-required"
+            className="mb-2 text-xs text-amber-300"
+          >
+            Select at least one Close Friend to share this Moment.
           </p>
         ) : null}
 
@@ -4090,20 +4129,6 @@ function MomentCreatePage() {
             }
             onChange={() =>
               setAllowDownloads(
-                (v) => !v
-              )
-            }
-          />
-
-          <SettingRow
-            icon={<Archive />}
-            title="Save to archive"
-            subtitle="Keep private copy"
-            checked={
-              saveToArchive
-            }
-            onChange={() =>
-              setSaveToArchive(
                 (v) => !v
               )
             }
@@ -4247,16 +4272,20 @@ function MomentCreatePage() {
                     id="mention-picker-title"
                     className="text-base font-bold text-white"
                   >
-                    Mention friends
+                    {pickerMode === "close_friends" ? "Close Friends" : "Mention friends"}
                   </h2>
                   <p className="mt-1 text-xs text-zinc-400">
-                    Choose up to 20 people to tag in this Moment.
+                    {pickerMode === "close_friends"
+                      ? "Choose the people who can view this Moment."
+                      : "Choose up to 20 people to tag in this Moment."}
                   </p>
                   <p
                     data-testid="text-mentioned-selected-count"
                     className="mt-2 text-xs font-semibold text-cyan-300"
                   >
-                    {pendingMentionedIds.length}/20 selected
+                    {pickerMode === "close_friends"
+                      ? `${pendingAudienceIds.length} selected`
+                      : `${pendingAudienceIds.length}/20 selected`}
                   </p>
                 </div>
                 <button
@@ -4277,7 +4306,11 @@ function MomentCreatePage() {
                   value={mentionSearch}
                   onChange={(event) => setMentionSearch(event.target.value)}
                   placeholder="Search people"
-                  aria-label="Search people to mention"
+                  aria-label={
+                    pickerMode === "close_friends"
+                      ? "Search Close Friends"
+                      : "Search people to mention"
+                  }
                   data-testid="input-mention-search"
                   className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-zinc-500"
                 />
@@ -4313,7 +4346,7 @@ function MomentCreatePage() {
                     {recentMentionOptions.length > 0 ? (
                       <section aria-label="Recently mentioned">
                         <h3 className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
-                          Recently mentioned
+                          {pickerMode === "close_friends" ? "Recently selected" : "Recently mentioned"}
                         </h3>
                         {recentMentionOptions.map(renderMentionOption)}
                       </section>
@@ -4345,7 +4378,7 @@ function MomentCreatePage() {
                   type="button"
                   data-testid="button-save-mention-selection"
                   disabled={mentionLoading || Boolean(mentionError)}
-                  onClick={saveMentionSelection}
+                  onClick={saveAudienceSelection}
                   className="flex-1 rounded-full bg-gradient-to-r from-cyan-400 via-pink-500 to-pink-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-50"
                 >
                   Save selection
