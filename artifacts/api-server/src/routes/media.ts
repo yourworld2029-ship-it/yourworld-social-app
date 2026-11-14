@@ -1225,12 +1225,6 @@ router.post("/media/cloudflare-tus-upload", async (req, res): Promise<void> => {
     ) {
       const authorizationRejected =
         cloudflareResponse.status === 401 || cloudflareResponse.status === 403;
-      const clientStatus =
-        cloudflareResponse.status === 429
-          ? 429
-          : authorizationRejected
-            ? 424
-            : 502;
       const upstreamPayload: unknown = await cloudflareResponse.clone().json().catch(() => null);
       const upstreamErrors =
         upstreamPayload &&
@@ -1252,6 +1246,15 @@ router.post("/media/cloudflare-tus-upload", async (req, res): Promise<void> => {
               };
             })
           : [];
+      const accountRouteRejected =
+        cloudflareResponse.status === 404 &&
+        upstreamErrors.some((error) => error.code === "7003");
+      const clientStatus =
+        cloudflareResponse.status === 429
+          ? 429
+          : authorizationRejected || accountRouteRejected
+            ? 424
+            : 502;
       req.log.warn(
         { status: cloudflareResponse.status, clientStatus, cloudflareErrors: upstreamErrors },
         "Cloudflare did not create a valid TUS upload",

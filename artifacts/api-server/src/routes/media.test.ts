@@ -264,6 +264,58 @@ test("Long Video direct Stream TUS creation does not require or publish a Storag
   assert.equal(uploadedMetadata.sourcepath, undefined);
 });
 
+test("Cloudflare invalid-account route errors fail fast as fallback-eligible dependency errors", async (t) => {
+  setTestEnvironment(t);
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (input: Parameters<typeof fetch>[0]) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/auth/v1/user") {
+        return jsonResponse({ id: "user-1" });
+      }
+      if (url.pathname === "/client/v4/accounts/test-account/stream") {
+        return jsonResponse(
+          {
+            success: false,
+            errors: [{ code: 7003, message: "Invalid account route" }],
+          },
+          404,
+        );
+      }
+      return jsonResponse({ error: `Unexpected mocked request: ${url.pathname}` }, 500);
+    },
+  );
+
+  const baseUrl = await startServer(t);
+  const encode = (value: string) => Buffer.from(value, "utf8").toString("base64");
+  const metadata = [
+    ["bucketName", "reels"],
+    ["objectName", "user-1/reel.mp4"],
+    ["contentType", "video/mp4"],
+    ["name", "reel.mp4"],
+    ["streamOnly", "true"],
+    ["requiresSignedUrls", "false"],
+  ]
+    .map(([key, value]) => `${key} ${encode(value)}`)
+    .join(",");
+  const response = await nativeFetch(`${baseUrl}/api/media/cloudflare-tus-upload`, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer test-user-access-token",
+      "Tus-Resumable": "1.0.0",
+      "Upload-Length": "1024",
+      "Upload-Metadata": metadata,
+    },
+  });
+
+  assert.equal(response.status, 424);
+  assert.equal(
+    (await response.json() as { error: string }).error,
+    "Cloudflare Stream could not create this upload.",
+  );
+});
+
 test("Long Videos allow more than the separate 500 MiB Reels cap", async (t) => {
   setTestEnvironment(t);
   const longVideoBytes = 600 * 1024 * 1024;
@@ -314,7 +366,7 @@ test("Long Videos allow more than the separate 500 MiB Reels cap", async (t) => 
   const reelResponse = await transcode("reels");
   assert.equal(reelResponse.status, 413);
   assert.deepEqual(await reelResponse.json(), {
-    error: "Video exceeds the 500 MiB processing limit.",
+    error: "Video exceeds the 500 MB processing limit.",
   });
 });
 

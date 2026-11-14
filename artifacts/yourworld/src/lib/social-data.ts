@@ -1812,6 +1812,7 @@ export async function publishDirectReel(opts: {
   const path = `${uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${extension}`;
   const {
     url: mediaUrl,
+    storagePath,
     streamUid,
     durationSeconds,
     error: uploadError,
@@ -1826,13 +1827,13 @@ export async function publishDirectReel(opts: {
     {
       cloudflareStream: true,
       cloudflareStreamOnly: true,
-      fallbackToStorage: false,
+      fallbackToStorage: true,
       requireSignedURLs: false,
       signal: opts.signal,
     },
   );
   if (opts.signal?.aborted) return { error: "Upload cancelled" };
-  if (uploadError || !mediaUrl || !streamUid) {
+  if (uploadError || !mediaUrl || (!streamUid && !storagePath)) {
     console.error("Direct Reel Stream upload failed", uploadError);
     return { error: uploadError ?? "Upload failed" };
   }
@@ -1861,6 +1862,7 @@ export async function publishDirectReel(opts: {
       is_reel: true,
       media_url: mediaUrl,
       cloudflare_stream_uid: streamUid,
+      video_url: storagePath ? `${STORAGE_BUCKETS.reels}/${storagePath}` : null,
       media_type: "video",
       thumbnail_url: thumbnailUrl,
       title: opts.title.trim(),
