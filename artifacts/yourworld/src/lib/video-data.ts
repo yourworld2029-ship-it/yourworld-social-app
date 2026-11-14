@@ -307,6 +307,7 @@ async function uploadToStorage(
       : blob;
     const outputExt = uploadBlob.type.includes("webm") ? "webm" : ext;
     const path = `${uid}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${outputExt}`;
+    const expectsCloudflareStream = !directStorageOnly && cloudflareStreamOnly;
     const {
       url,
       storagePath,
@@ -344,7 +345,7 @@ async function uploadToStorage(
       durationSeconds: durationSeconds ?? null,
       error:
         error ??
-        (!url || (cloudflareStreamOnly ? !streamUid : !storagePath)
+        (!url || (expectsCloudflareStream ? !streamUid : !storagePath)
           ? "The video upload did not return a playable media URL."
           : null),
     };

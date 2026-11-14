@@ -17,6 +17,9 @@ import {
   LONG_VIDEO_240P_TARGET_BITRATE,
   MAX_LONG_VIDEO_COMPRESSION_TARGET_BYTES,
   markVideoBlobAsUploadReady,
+  markLongVideoStorageFallback,
+  isLongVideoStorageFallback,
+  isVideoBlobUploadReady,
   MAX_LONG_VIDEO_INPUT_BYTES,
   MAX_LONG_VIDEO_REQUIRED_COMPRESSION_BYTES,
   MAX_LONG_VIDEO_STORAGE_BYTES,
@@ -296,6 +299,17 @@ test("Long Video compression never uploads raw files when browser encoding is un
     compressLongVideoByTier(original),
     /cannot optimize the selected long video/,
   );
+});
+
+test("native encoder fallback marks only the raw Long Video for direct Storage upload", () => {
+  const rawLongVideo = new Blob(["source"], { type: "video/mp4" });
+  const regularVideo = new Blob(["other"], { type: "video/mp4" });
+
+  markLongVideoStorageFallback(rawLongVideo);
+
+  assert.equal(isLongVideoStorageFallback(rawLongVideo), true);
+  assert.equal(isLongVideoStorageFallback(regularVideo), false);
+  assert.equal(isVideoBlobUploadReady(rawLongVideo), true);
 });
 
 test("long-video recorder selection accepts MP4 only", () => {

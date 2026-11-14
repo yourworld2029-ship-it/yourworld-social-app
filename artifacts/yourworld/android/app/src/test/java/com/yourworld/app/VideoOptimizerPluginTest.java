@@ -110,7 +110,7 @@ public class VideoOptimizerPluginTest {
     }
 
     @Test
-    public void onlySmallReelsAndMomentsMayUseTheOriginalAfterCompressionFailure() {
+    public void originalFallbackIsLimitedToSmallReelsMomentsAndValidLongVideos() {
         assertTrue(VideoOptimizerPlugin.shouldFallbackToOriginalAfterCompressionFailure(
                 "reel",
                 28_993_815L,
@@ -126,10 +126,38 @@ public class VideoOptimizerPluginTest {
                 40_000_001L,
                 false
         ));
-        assertFalse(VideoOptimizerPlugin.shouldFallbackToOriginalAfterCompressionFailure(
-                "long",
-                28_993_815L,
+        assertTrue(VideoOptimizerPlugin.shouldFallbackToOriginalAfterCompressionFailure(
+                "longVideo",
+                2_000_000_000L,
                 true
+        ));
+        assertTrue(VideoOptimizerPlugin.shouldFallbackToOriginalAfterCompressionFailure(
+                "longVideo",
+                -1L,
+                true
+        ));
+        assertFalse(VideoOptimizerPlugin.shouldFallbackToOriginalAfterCompressionFailure(
+                "longVideo",
+                2_000_000_001L,
+                true
+        ));
+        assertFalse(VideoOptimizerPlugin.shouldFallbackToOriginalAfterCompressionFailure(
+                "longVideo",
+                0L,
+                true
+        ));
+    }
+
+    @Test
+    public void rawLongVideoFallbackOnlyHandlesTheKnownEncoderFailure() {
+        assertTrue(VideoOptimizerPlugin.isLongVideoEncodingFailure(
+                new RuntimeException("Unexpected runtime error while encoding")
+        ));
+        assertTrue(VideoOptimizerPlugin.isLongVideoEncodingFailure(
+                new RuntimeException("This video could not be encoded on this phone")
+        ));
+        assertFalse(VideoOptimizerPlugin.isLongVideoEncodingFailure(
+                new RuntimeException("Please free up device storage and try again.")
         ));
     }
 
