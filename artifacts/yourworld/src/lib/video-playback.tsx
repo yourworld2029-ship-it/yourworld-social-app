@@ -3483,9 +3483,6 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
               controlsVisible={controlsVisible}
               isMuted={isMuted}
               isFullscreen={isFullscreen}
-              captionsAvailable={captionsAvailable}
-              captionsEnabled={captionsEnabled}
-              onToggleCaptions={toggleCaptions}
               onToggleMute={toggleMute}
               onToggleFullscreen={toggleFullscreen}
               onSeek={handleSeek}
@@ -3742,6 +3739,34 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                         <button
                           type="button"
                           role="menuitem"
+                          aria-pressed={captionsEnabled}
+                          aria-label={
+                            !captionsAvailable
+                              ? "Captions unavailable for this video"
+                              : captionsEnabled
+                                ? "Turn captions off"
+                                : "Turn captions on"
+                          }
+                          disabled={!captionsAvailable}
+                          onClick={toggleCaptions}
+                          className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-45"
+                          data-testid="video-player-captions"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Captions className="h-4 w-4 text-white/70" />
+                            Captions
+                          </span>
+                          <span className="text-[11px] text-white/60">
+                            {captionsAvailable
+                              ? captionsEnabled
+                                ? "On"
+                                : "Off"
+                              : "Unavailable"}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
                           onClick={() => setSettingsMenu("speed")}
                           className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-white/10"
                         >
@@ -3948,9 +3973,6 @@ type PlaybackTimelineProps = {
   controlsVisible: boolean;
   isMuted: boolean;
   isFullscreen: boolean;
-  captionsAvailable: boolean;
-  captionsEnabled: boolean;
-  onToggleCaptions: () => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
   onSeek: (event: React.ChangeEvent<HTMLInputElement>) => void;
@@ -3962,9 +3984,6 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
   controlsVisible,
   isMuted,
   isFullscreen,
-  captionsAvailable,
-  captionsEnabled,
-  onToggleCaptions,
   onToggleMute,
   onToggleFullscreen,
   onSeek,
@@ -3989,26 +4008,6 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
             {formatTime(currentTime)} / {formatTime(duration)}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              onClick={onToggleCaptions}
-              disabled={!captionsAvailable}
-              className={`grid h-8 min-w-8 place-items-center rounded-full px-1.5 text-[10px] font-bold tracking-wide transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-35 ${
-                captionsEnabled ? "bg-white/20 text-fuchsia-200" : "text-white/75"
-              }`}
-              aria-label={
-                !captionsAvailable
-                  ? "Captions unavailable for this video"
-                  : captionsEnabled
-                    ? "Turn captions off"
-                    : "Turn captions on"
-              }
-              aria-pressed={captionsEnabled}
-              title={captionsAvailable ? "Captions" : "Captions unavailable"}
-              data-testid="video-player-captions"
-            >
-              <Captions className="h-4 w-4" />
-            </button>
             <button
               type="button"
               onClick={onToggleMute}
