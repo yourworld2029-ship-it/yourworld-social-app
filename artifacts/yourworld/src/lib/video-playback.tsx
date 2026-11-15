@@ -3747,9 +3747,6 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                               {pendingQualitySwitch === option.id ? (
                                 <span className="ml-1 text-[11px] text-white/50">Preparing…</span>
                               ) : null}
-                              {option.description ? (
-                                <span className="ml-1 text-[11px] text-white/50">({option.description})</span>
-                              ) : null}
                             </span>
                             {pendingQualitySwitch === option.id ? (
                               <span className="h-3.5 w-3.5 animate-spin rounded-full border border-white/30 border-t-white" />
