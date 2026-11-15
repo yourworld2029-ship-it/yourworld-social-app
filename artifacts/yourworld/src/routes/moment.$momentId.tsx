@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo, type PointerEvent as ReactPointerEvent } from "react";
 import { createFileRoute, useParams, useNavigate } from "@tanstack/react-router";
 import Hls from "hls.js";
+import { useAuth } from "@/lib/auth-store";
 import { type MyMoment } from "@/lib/moment-store";
 import { useMoments } from "@/lib/moment-context";
 import { aiFilterCss } from "@/lib/moment-utils";
@@ -75,6 +76,7 @@ export const Route = createFileRoute("/moment/$momentId")({
 function MomentViewRoute() {
   const { momentId } = useParams({ strict: false });
   const navigate = useNavigate();
+  const { user } = useAuth();
   const {
     moments,
     registerView,
@@ -162,6 +164,12 @@ function MomentViewRoute() {
   const syncedMomentIdRef = useRef<string | null>(null);
 
   const current = items[index] ?? selected ?? null;
+  const likedByCurrentUser = Boolean(
+    user?.id &&
+      current?.viewers.some(
+        (viewer) => viewer.userId === user.id && viewer.liked,
+      ),
+  );
   const selectedMomentId = selected?.id ?? null;
   const sharedReelHlsUrl =
     current?.sharedContent?.kind === "reel" &&
@@ -243,11 +251,14 @@ function MomentViewRoute() {
   // reset per-moment state + mark viewed
   useEffect(() => {
     if (!current) return;
-    setLiked(false);
     setProgress(0);
     setShowViewers(false);
     registerView(current.id);
   }, [current?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    setLiked(likedByCurrentUser);
+  }, [current?.id, likedByCurrentUser, user?.id]);
 
   // preload next media
   useEffect(() => {
