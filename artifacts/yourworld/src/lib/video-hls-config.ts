@@ -1,5 +1,8 @@
 import Hls from "hls.js";
-import { getAdaptivePerformanceSnapshot } from "@/lib/adaptive-performance";
+import {
+  getAdaptivePerformanceSnapshot,
+  reportAdaptiveMediaBandwidth,
+} from "@/lib/adaptive-performance";
 import { HlsPrefetchCacheLoader } from "@/lib/hls-prefetch-cache";
 import {
   getActiveDataSaverPreference,
@@ -310,6 +313,7 @@ export function bindHlsNetworkAwareLevelCap(
     const estimate = Number(hls.bandwidthEstimate);
     if (!Number.isFinite(estimate) || estimate <= 0) return;
     measuredBandwidthBps = estimate;
+    reportAdaptiveMediaBandwidth(estimate);
     if (estimate < 1_000_000) {
       healthyFragments = 0;
       bandwidthVerified = false;

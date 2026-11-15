@@ -25,6 +25,11 @@ export type AdaptivePerformanceSnapshot = {
   videoScaleResolutionDownBy: number;
 };
 
+const MEDIA_BANDWIDTH_SAMPLE_TTL_MS = 60_000;
+const MEDIA_STALL_PENALTY_MS = 15_000;
+const WEAK_MEDIA_BANDWIDTH_BPS = 1_000_000;
+const FAST_MEDIA_BANDWIDTH_BPS = 8_000_000;
+
 const SERVER_SNAPSHOT: AdaptivePerformanceSnapshot = {
   networkQuality: "normal",
   deviceCapability: "capable",
@@ -41,7 +46,16 @@ const SERVER_SNAPSHOT: AdaptivePerformanceSnapshot = {
 let snapshot = SERVER_SNAPSHOT;
 let started = false;
 let mediaPenaltyUntil = 0;
+let mediaPenaltyTimer: ReturnType<typeof setTimeout> | null = null;
+let mediaBandwidthBps: number | null = null;
+let mediaBandwidthSampleAt = 0;
+let healthyMediaSamples = 0;
+let mediaBandwidthTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
+
+function unrefTimer(timer: ReturnType<typeof setTimeout>) {
+  (timer as unknown as { unref?: () => void }).unref?.();
+}
 
 function connectionInfo(): NetworkInformationLike | null {
   if (typeof navigator === "undefined") return null;
@@ -85,6 +99,41 @@ export function classifyNetworkQuality(input: {
   return "normal";
 }
 
+export function applyObservedMediaNetworkQuality(
+  baseQuality: NetworkQuality,
+  observation: {
+    bandwidthBps?: number | null;
+    sampleAgeMs?: number;
+    healthySamples?: number;
+    stalled?: boolean;
+    saveData?: boolean;
+  },
+): NetworkQuality {
+  if (baseQuality === "offline") return "offline";
+  if (observation.stalled) return "weak";
+  if (observation.saveData) return "weak";
+  const bandwidth = Number(observation.bandwidthBps);
+  const sampleAge = Number(observation.sampleAgeMs);
+  if (
+    !Number.isFinite(bandwidth) ||
+    bandwidth <= 0 ||
+    !Number.isFinite(sampleAge) ||
+    sampleAge < 0 ||
+    sampleAge > MEDIA_BANDWIDTH_SAMPLE_TTL_MS
+  ) {
+    return baseQuality;
+  }
+  if (bandwidth < WEAK_MEDIA_BANDWIDTH_BPS) return "weak";
+  if (baseQuality === "weak") return "normal";
+  if (
+    bandwidth >= FAST_MEDIA_BANDWIDTH_BPS &&
+    Number(observation.healthySamples) >= 3
+  ) {
+    return "fast";
+  }
+  return baseQuality;
+}
+
 function classifyNetwork(info: NetworkInformationLike | null): NetworkQuality {
   return classifyNetworkQuality({
     online: typeof navigator === "undefined" ? true : navigator.onLine !== false,
@@ -95,16 +144,26 @@ function classifyNetwork(info: NetworkInformationLike | null): NetworkQuality {
   });
 }
 
-function lowerQuality(quality: NetworkQuality): NetworkQuality {
-  if (quality === "fast") return "normal";
-  if (quality === "normal") return "weak";
-  return quality;
-}
-
 function buildSnapshot(): AdaptivePerformanceSnapshot {
   const info = connectionInfo();
-  let quality = classifyNetwork(info);
-  if (quality !== "offline" && mediaPenaltyUntil > Date.now()) quality = lowerQuality(quality);
+  const now = Date.now();
+  const baseQuality = classifyNetwork(info);
+  const hasRecentMediaBandwidth =
+    mediaBandwidthBps !== null &&
+    now - mediaBandwidthSampleAt <= MEDIA_BANDWIDTH_SAMPLE_TTL_MS;
+  let quality = applyObservedMediaNetworkQuality(baseQuality, {
+    bandwidthBps: hasRecentMediaBandwidth ? mediaBandwidthBps : null,
+    sampleAgeMs: hasRecentMediaBandwidth
+      ? now - mediaBandwidthSampleAt
+      : Number.POSITIVE_INFINITY,
+    healthySamples: healthyMediaSamples,
+    stalled: now < mediaPenaltyUntil,
+    saveData: info?.saveData === true,
+  });
+  if (!hasRecentMediaBandwidth && mediaBandwidthBps !== null) {
+    mediaBandwidthBps = null;
+    healthyMediaSamples = 0;
+  }
 
   const capability = deviceCapability();
   const constrained = capability === "constrained";
@@ -190,9 +249,47 @@ export function useAdaptivePerformance() {
 export function reportAdaptiveMediaEvent(event: "stalled" | "waiting" | "playing") {
   if (event === "stalled" || event === "waiting") {
     mediaPenaltyUntil = Date.now() + 15_000;
+    if (mediaPenaltyTimer) clearTimeout(mediaPenaltyTimer);
+    mediaPenaltyTimer = setTimeout(() => {
+      mediaPenaltyTimer = null;
+      if (Date.now() >= mediaPenaltyUntil) refresh();
+    }, MEDIA_STALL_PENALTY_MS);
+    unrefTimer(mediaPenaltyTimer);
   } else if (Date.now() >= mediaPenaltyUntil) {
     mediaPenaltyUntil = 0;
   }
+  refresh();
+}
+
+/** Publishes actual HLS fragment throughput for uploads and other adaptive media. */
+export function reportAdaptiveMediaBandwidth(bandwidthBps: number) {
+  if (!Number.isFinite(bandwidthBps) || bandwidthBps <= 0) return;
+  const now = Date.now();
+  if (
+    mediaBandwidthBps === null ||
+    now - mediaBandwidthSampleAt > MEDIA_BANDWIDTH_SAMPLE_TTL_MS
+  ) {
+    mediaBandwidthBps = bandwidthBps;
+    healthyMediaSamples = 0;
+  } else {
+    // Keep the estimate responsive to a sudden slowdown without letting one
+    // unusually fast fragment immediately raise quality across the app.
+    mediaBandwidthBps = mediaBandwidthBps * 0.65 + bandwidthBps * 0.35;
+  }
+  healthyMediaSamples = bandwidthBps >= FAST_MEDIA_BANDWIDTH_BPS
+    ? Math.min(3, healthyMediaSamples + 1)
+    : 0;
+  mediaBandwidthSampleAt = now;
+  if (mediaBandwidthTimer) clearTimeout(mediaBandwidthTimer);
+  mediaBandwidthTimer = setTimeout(() => {
+    mediaBandwidthTimer = null;
+    if (Date.now() - mediaBandwidthSampleAt >= MEDIA_BANDWIDTH_SAMPLE_TTL_MS) {
+      mediaBandwidthBps = null;
+      healthyMediaSamples = 0;
+      refresh();
+    }
+  }, MEDIA_BANDWIDTH_SAMPLE_TTL_MS);
+  unrefTimer(mediaBandwidthTimer);
   refresh();
 }
 

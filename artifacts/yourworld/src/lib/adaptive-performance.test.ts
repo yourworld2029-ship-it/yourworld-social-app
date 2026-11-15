@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyNetworkQuality, classifyDeviceCapability } from "./adaptive-performance";
+import {
+  applyObservedMediaNetworkQuality,
+  classifyDeviceCapability,
+  classifyNetworkQuality,
+} from "./adaptive-performance";
 
 test("adaptive network quality follows fast, normal, weak, and offline transitions", () => {
   assert.equal(
@@ -24,4 +28,63 @@ test("low-memory phones are constrained even with eight CPU cores", () => {
   assert.equal(classifyDeviceCapability(4, 8), "constrained");
   assert.equal(classifyDeviceCapability(NaN, 4), "constrained");
   assert.equal(classifyDeviceCapability(8, 8), "capable");
+});
+
+test("observed media throughput overrides optimistic weak-network labels", () => {
+  assert.equal(
+    applyObservedMediaNetworkQuality("fast", {
+      bandwidthBps: 520_000,
+      sampleAgeMs: 1_000,
+      healthySamples: 0,
+    }),
+    "weak",
+  );
+  assert.equal(
+    applyObservedMediaNetworkQuality("weak", {
+      bandwidthBps: 1_500_000,
+      sampleAgeMs: 1_000,
+      healthySamples: 0,
+    }),
+    "normal",
+  );
+  assert.equal(
+    applyObservedMediaNetworkQuality("normal", {
+      bandwidthBps: 10_000_000,
+      sampleAgeMs: 1_000,
+      healthySamples: 3,
+    }),
+    "fast",
+  );
+});
+
+test("network adaptation ignores stale speed samples and immediately responds to stalls", () => {
+  assert.equal(
+    applyObservedMediaNetworkQuality("normal", {
+      bandwidthBps: 400_000,
+      sampleAgeMs: 61_000,
+      healthySamples: 0,
+    }),
+    "normal",
+  );
+  assert.equal(
+    applyObservedMediaNetworkQuality("fast", {
+      bandwidthBps: 10_000_000,
+      sampleAgeMs: 0,
+      healthySamples: 3,
+      stalled: true,
+    }),
+    "weak",
+  );
+});
+
+test("measured throughput does not override the user's Data Saver setting", () => {
+  assert.equal(
+    applyObservedMediaNetworkQuality("weak", {
+      bandwidthBps: 12_000_000,
+      sampleAgeMs: 0,
+      healthySamples: 3,
+      saveData: true,
+    }),
+    "weak",
+  );
 });
