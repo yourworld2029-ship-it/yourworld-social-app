@@ -397,57 +397,47 @@ function List({
                     </>
                   )
                 ) : isMyConnections && kind === "following" ? (
-                  following[person.id] ? (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="h-8 rounded-full px-3 text-xs"
-                        onClick={() => openMessage(person.id)}
-                      >
-                        <MessageCircle className="mr-1 h-3.5 w-3.5" />
-                        Message
-                      </Button>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="h-8 w-8 rounded-full"
-                            aria-label={`More options for ${person.display_name}`}
-                          >
-                            <MoreVertical className="h-4 w-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => void unfollowUser(person)}>
-                            <UserMinus className="h-4 w-4" />
-                            Unfollow
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => void muteUser(person)}>
-                            <VolumeX className="h-4 w-4" />
-                            Mute
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            className="text-destructive focus:text-destructive"
-                            onSelect={() => void blockUser(person)}
-                          >
-                            <Ban className="h-4 w-4" />
-                            Block
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </>
-                  ) : (
+                  <>
                     <Button
                       size="sm"
+                      variant="secondary"
                       className="h-8 rounded-full px-3 text-xs"
-                      onClick={() => void followUser(person)}
+                      onClick={() => openMessage(person.id)}
                     >
-                      Follow
+                      <MessageCircle className="mr-1 h-3.5 w-3.5" />
+                      Message
                     </Button>
-                  )
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="h-8 w-8 rounded-full"
+                          aria-label={`More options for ${person.display_name}`}
+                        >
+                          <MoreVertical className="h-4 w-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onSelect={() => void unfollowUser(person)}>
+                          <UserMinus className="h-4 w-4" />
+                          Unfollow
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => void muteUser(person)}>
+                          <VolumeX className="h-4 w-4" />
+                          Mute
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          className="text-destructive focus:text-destructive"
+                          onSelect={() => void blockUser(person)}
+                        >
+                          <Ban className="h-4 w-4" />
+                          Block
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </>
                 ) : (
                   <Button
                     size="sm"
