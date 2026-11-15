@@ -60,6 +60,7 @@ public class MainActivity extends BridgeActivity {
             }
         });
         registerPlugin(StartupBridgePlugin.class);
+        registerPlugin(ShareIntentPlugin.class);
         registerPlugin(DeviceFingerprintPlugin.class);
         registerPlugin(PrivacyBridgePlugin.class);
         registerPlugin(CallAudioRoutingPlugin.class);

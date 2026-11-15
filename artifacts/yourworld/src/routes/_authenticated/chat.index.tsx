@@ -17,6 +17,7 @@ import { deleteDirectThreads, hiddenThreadIds, loadHiddenDirectThreads } from "@
 import { useChatNames } from "@/lib/chat-names";
 import { useSecretChats } from "@/lib/secret-chats";
 import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
+import { SendToYourWorldChatSheet } from "@/components/yw/SendToYourWorldChatSheet";
 import { ProtectedCanvasText } from "@/components/yw/ProtectedCanvasContent";
 import { formatChatRelativeTime } from "@/lib/chat-time";
 import {
@@ -33,6 +34,13 @@ import {
   resolveChatPreview,
   sortChatThreadsByActivity,
 } from "@/lib/chat-inbox";
+import { AndroidShareIntent, isAndroidShareTargetAvailable, disposeIncomingSharedContent } from "@/lib/android-share-intent";
+import {
+  cancelIncomingShare,
+  setIncomingShareSelection,
+  startIncomingShareSend,
+  useIncomingShareSnapshot,
+} from "@/lib/incoming-share-store";
 
 export const Route = createFileRoute("/_authenticated/chat/")({
   pendingComponent: ChatOpeningPending,
@@ -166,6 +174,7 @@ function NativeChatListPage() {
   const longPressed = useRef(false);
   const pendingHiddenRef = useRef(new Set<string>());
   const { nameFor } = useChatNames();
+  const incomingShareState = useIncomingShareSnapshot();
   const { isHidden, revealed, ready: secretChatsReady } = useSecretChats(
     searchQuery,
     searchRevision,
@@ -845,6 +854,37 @@ function NativeChatListPage() {
     return request.name.toLocaleLowerCase().includes(normalizedQuery);
   });
   const displayedThreads = inboxFolder === "requests" ? filteredRequests : filteredThreads;
+  const shareRecipients = visibleThreads
+    .filter((thread) =>
+      !!thread.peerId &&
+      !isHidden(thread.peerId) &&
+      !revealedPeers.has(thread.peerId) &&
+      thread.name !== "Secret Chat",
+    )
+    .map((thread) => ({
+      id: thread.id,
+      name: nameFor(thread.peerId!, thread.name),
+      avatarUrl: thread.avatar_url ?? null,
+    }));
+  const shareShortcutPayload = JSON.stringify(
+    shareRecipients.slice(0, 4).map(({ id, ...recipient }) => ({
+      threadId: id,
+      ...recipient,
+    })),
+  );
+
+  useEffect(() => {
+    if (!isAndroidShareTargetAvailable()) return;
+    let shortcuts: Array<{ threadId: string; name: string; avatarUrl: string | null }> = [];
+    try {
+      shortcuts = JSON.parse(shareShortcutPayload) as typeof shortcuts;
+    } catch {
+      shortcuts = [];
+    }
+    void AndroidShareIntent.setDirectShareShortcuts({ shortcuts }).catch((error) => {
+      console.warn("[android-share] could not refresh recent-chat shortcuts", error);
+    });
+  }, [authUserId, secretChatsReady, shareShortcutPayload]);
 
   const allSelected = filteredThreads.length > 0 && selected.length === filteredThreads.length;
 
@@ -1258,6 +1298,34 @@ function NativeChatListPage() {
             )}
           </div>
         </div>
+      ) : null}
+
+      {incomingShareState.pending ? (
+        <SendToYourWorldChatSheet
+          key={incomingShareState.pending.id}
+          share={incomingShareState.pending}
+          recipients={shareRecipients}
+          selectedThreadIds={incomingShareState.selectedThreadIds}
+          onSelectionChange={setIncomingShareSelection}
+          onCancel={() => {
+            const cancelled = cancelIncomingShare();
+            if (cancelled) void disposeIncomingSharedContent(cancelled);
+          }}
+          onSend={() => {
+            const threadId = startIncomingShareSend(incomingShareState.selectedThreadIds);
+            if (!threadId) return;
+            document.documentElement.classList.add("yw-chat-fixed-open");
+            void navigate({
+              to: "/chat/$threadId",
+              params: { threadId },
+            }).catch((error) => {
+              const cancelled = cancelIncomingShare();
+              if (cancelled) void disposeIncomingSharedContent(cancelled);
+              toast.error("Couldn't open that chat.");
+              console.error("[android-share] recipient navigation failed", error);
+            });
+          }}
+        />
       ) : null}
     </div>
   );

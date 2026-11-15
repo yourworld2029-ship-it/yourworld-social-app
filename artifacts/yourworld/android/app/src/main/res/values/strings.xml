@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">YourWorld</string>
     <string name="title_activity_main">YourWorld</string>
+    <string name="share_target_chat">Chat</string>
     <string name="package_name">com.yourworld.app</string>
     <string name="custom_url_scheme">com.yourworld.app</string>
 </resources>

@@ -51,6 +51,16 @@ import {
   type AppNotificationAction,
 } from "@/lib/call-push-native";
 import { dmThreadId } from "@/lib/social-data";
+import {
+  AndroidShareIntent,
+  disposeIncomingSharedContent,
+  isAndroidShareTargetAvailable,
+} from "@/lib/android-share-intent";
+import {
+  getIncomingShareSnapshot,
+  setIncomingSharedContent,
+  startIncomingShareSend,
+} from "@/lib/incoming-share-store";
 import { nativeChatBackDestination } from "@/lib/chat-entry-loading";
 import { supabase } from "@/integrations/supabase/client";
 import { APP_THEME_BOOTSTRAP_SCRIPT, useAppTheme } from "@/lib/app-theme";
@@ -390,6 +400,72 @@ function RootComponent() {
     return () => {
       disposed = true;
       void removeListener?.();
+    };
+  }, [navigate]);
+
+  useEffect(() => {
+    if (!isAndroidShareTargetAvailable()) return;
+
+    let disposed = false;
+    let removeListener: (() => Promise<void>) | undefined;
+    let removeResumeListener: (() => Promise<void>) | undefined;
+    const receiveShare = (share: Parameters<typeof setIncomingSharedContent>[0]) => {
+      if (disposed || !share || share.preparing) return;
+      const current = getIncomingShareSnapshot();
+      if (current.queue && current.queue.share.id !== share.id) {
+        void disposeIncomingSharedContent(share);
+        toast.error("Finish the current chat share before starting another.");
+        return;
+      }
+      if (current.pending && current.pending.id !== share.id) {
+        void disposeIncomingSharedContent(current.pending);
+      }
+      if (!setIncomingSharedContent(share)) return;
+      if (share.targetThreadId) {
+        const threadId = startIncomingShareSend([share.targetThreadId]);
+        if (threadId) {
+          void navigate({
+            to: "/chat/$threadId",
+            params: { threadId },
+          });
+        }
+        return;
+      }
+      void navigate({ to: "/chat" });
+    };
+    const readPendingShare = async () => {
+      const pending = await AndroidShareIntent.getPendingShare();
+      if (!disposed && pending.share) receiveShare(pending.share);
+    };
+
+    void (async () => {
+      const listener = await AndroidShareIntent.addListener("shareReceived", ({ share }) =>
+        receiveShare(share),
+      );
+      if (disposed) {
+        await listener.remove();
+        return;
+      }
+      removeListener = () => listener.remove();
+      const resumeListener = await App.addListener("appStateChange", ({ isActive }) => {
+        if (isActive) void readPendingShare().catch((error) =>
+          console.error("[android-share] unable to restore shared content on resume", error),
+        );
+      });
+      if (disposed) {
+        await resumeListener.remove();
+        return;
+      }
+      removeResumeListener = () => resumeListener.remove();
+      await readPendingShare();
+    })().catch((error) => {
+      console.error("[android-share] unable to register the incoming-share handler", error);
+    });
+
+    return () => {
+      disposed = true;
+      void removeListener?.();
+      void removeResumeListener?.();
     };
   }, [navigate]);
 

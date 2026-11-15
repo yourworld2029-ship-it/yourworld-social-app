@@ -59,6 +59,12 @@ import { clearChatPreviewForThread } from "@/lib/chat-inbox";
 import { cacheGet, cacheSet } from "@/lib/local-cache";
 import { useChatNames, setChatNameLocal } from "@/lib/chat-names";
 import { setAndroidActiveChatConversation } from "@/lib/call-push-native";
+import { disposeIncomingSharedContent } from "@/lib/android-share-intent";
+import { sendIncomingShareToChat } from "@/lib/chat-external-share";
+import {
+  completeIncomingShareForThread,
+  getIncomingShareForThread,
+} from "@/lib/incoming-share-store";
 import { useChatSettings } from "@/lib/chat-settings";
 import { setThreadCacheProtection } from "@/lib/chat-cache-security";
 import {
@@ -1087,6 +1093,58 @@ function NativeChatThreadPage() {
     staleTime: Infinity,
     initialUserId: authUser?.id ?? null,
   });
+  const externalShareJobRef = useRef<string | null>(null);
+  useEffect(() => {
+    const queued = getIncomingShareForThread(threadId);
+    if (!queued || !currentUserId || !conversationId || messagesLoading) return;
+    const jobKey = `${queued.share.id}:${queued.index}:${threadId}`;
+    if (externalShareJobRef.current === jobKey) return;
+    externalShareJobRef.current = jobKey;
+
+    void sendIncomingShareToChat(queued.share, currentUserId, threadId, sendToDb)
+      .then(() => {
+        const result = completeIncomingShareForThread(threadId, true);
+        if (result.nextThreadId) {
+          void navigate({
+            to: "/chat/$threadId",
+            params: { threadId: result.nextThreadId },
+          });
+          return;
+        }
+        if (!result.done || !result.share) return;
+        void disposeIncomingSharedContent(result.share);
+        document.documentElement.classList.remove("yw-chat-fixed-open");
+        if (result.failedCount > 0) {
+          toast.error(`Shared to ${result.sentCount} chats; ${result.failedCount} could not be sent.`);
+        } else {
+          toast.success(`Shared to ${result.sentCount} ${result.sentCount === 1 ? "chat" : "chats"}.`);
+        }
+        void navigate({ to: "/chat" });
+      })
+      .catch((error) => {
+        console.error("[android-share] sending shared content failed", error);
+        const result = completeIncomingShareForThread(threadId, false);
+        if (result.nextThreadId) {
+          void navigate({
+            to: "/chat/$threadId",
+            params: { threadId: result.nextThreadId },
+          });
+          return;
+        }
+        if (!result.done || !result.share) return;
+        void disposeIncomingSharedContent(result.share);
+        document.documentElement.classList.remove("yw-chat-fixed-open");
+        toast.error(`Shared to ${result.sentCount} chats; ${result.failedCount} could not be sent.`);
+        void navigate({ to: "/chat" });
+      });
+  }, [
+    conversationId,
+    currentUserId,
+    messagesLoading,
+    navigate,
+    sendToDb,
+    threadId,
+  ]);
   const [messageRequest, setMessageRequest] = useState<SocialMessageRequest | null>(null);
   const [messageRequestLoading, setMessageRequestLoading] = useState(false);
   const [messageRequestAction, setMessageRequestAction] = useState<"accept" | "decline" | null>(null);
