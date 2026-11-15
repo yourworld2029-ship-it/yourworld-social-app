@@ -42,8 +42,8 @@ import {
 import {
   useVideoPlayback,
   type LongVideoPlayerMenuActions,
-  type QualityId,
 } from "@/lib/video-playback";
+import type { PlayerRenditionTier } from "@/lib/video-player-quality";
 import { useValidatedVideoViewTracker } from "@/lib/video-view-validation";
 import {
   consumeVideoResumeRequest,
@@ -156,7 +156,7 @@ function VideoRouteComponent() {
   const [isDeleting, setIsDeleting] = useState(false);
   const longVideoMenuActionsRef = useRef<LongVideoPlayerMenuActions | null>(null);
   const resolveLongVideoPlaybackQuality = useCallback(
-    (quality: Exclude<QualityId, "auto">) =>
+    (quality: PlayerRenditionTier) =>
       resolveAuthorizedPlaybackRendition(videoId, quality),
     [videoId],
   );

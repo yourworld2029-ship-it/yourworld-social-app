@@ -14,6 +14,29 @@ import {
   selectHlsLevelIndex,
   selectHlsVariantAtOrBelow,
 } from "./video-hls-config";
+import {
+  playerQualityRendition,
+  playerQualityShortSide,
+  VIDEO_PLAYER_QUALITY_OPTIONS,
+} from "./video-player-quality";
+
+test("player quality menu exposes the requested labels and maps them to available renditions", () => {
+  assert.deepEqual(
+    VIDEO_PLAYER_QUALITY_OPTIONS.map((option) => option.label),
+    ["Auto", "4K", "2K", "1080p", "720p", "480p", "360p", "240p"],
+  );
+  assert.equal(playerQualityRendition("1080p"), "720p");
+  assert.equal(playerQualityRendition("2k"), "1080p");
+  assert.equal(playerQualityRendition("4k"), "1080p");
+  assert.equal(playerQualityRendition("720p"), "720p");
+  assert.equal(playerQualityRendition("480p"), "480p");
+  assert.equal(playerQualityRendition("360p"), "360p");
+  assert.equal(playerQualityRendition("240p"), null);
+  assert.equal(playerQualityShortSide("1080p"), 720);
+  assert.equal(playerQualityShortSide("2k"), 1080);
+  assert.equal(playerQualityShortSide("4k"), 1080);
+  assert.equal(playerQualityShortSide("240p"), 240);
+});
 
 test("HLS quality caps fall to 240p below 650 kbps and 360p below 1 Mbps", () => {
   assert.equal(getHlsNetworkHeightCap(999_999), 360);

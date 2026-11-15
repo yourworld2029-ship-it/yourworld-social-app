@@ -21,6 +21,15 @@ import { getAppScrollContainer } from "@/lib/app-scroll-container";
 import { switchPlaybackQuality } from "@/lib/video-quality-switch";
 import type { VideoQualityTier } from "@/lib/video-quality";
 import {
+  playerQualityOption,
+  playerQualityRendition,
+  playerQualityShortSide,
+  VIDEO_PLAYER_QUALITY_OPTIONS,
+  type ManualPlayerQualityId,
+  type PlayerQualityId,
+  type PlayerRenditionTier,
+} from "@/lib/video-player-quality";
+import {
   getFullscreenGestureZone,
   isVerticalAdjustmentGesture,
 } from "@/lib/video-player-gestures";
@@ -81,33 +90,24 @@ import {
 import {
   bindHlsNetworkAwareLevelCap,
   createVideoHlsConfig,
-  getHlsNetworkHeightCap,
   HLS_STALL_RECOVERY_MS,
   isHlsRequestTimeout,
   selectHlsLevelAtOrBelow,
 } from "@/lib/video-hls-config";
 import { toast } from "sonner";
 
-const QUALITY_OPTIONS = [
-  { id: "auto", label: "Auto", description: "Recommended", shortSide: null },
-  { id: "1080p", label: "1080p", description: "HD", shortSide: 1080 },
-  { id: "720p", label: "720p", description: "", shortSide: 720 },
-  { id: "480p", label: "480p", description: "", shortSide: 480 },
-  { id: "360p", label: "360p", description: "Data Saver", shortSide: 360 },
-] as const;
-
-export type QualityId = (typeof QUALITY_OPTIONS)[number]["id"];
+export type QualityId = PlayerQualityId;
 export type QualityUrls = Partial<Record<VideoQualityTier, string>>;
 
 function qualityLabel(quality: QualityId, activeHeight?: number | null) {
   if (quality === "auto") {
     return activeHeight ? `Auto ${activeHeight}p` : "Auto";
   }
-  return quality;
+  return playerQualityOption(quality)?.label ?? quality;
 }
 
-function levelForQuality(levels: Hls["levels"], quality: Exclude<QualityId, "auto">) {
-  const target = QUALITY_OPTIONS.find((option) => option.id === quality)?.shortSide;
+function levelForQuality(levels: Hls["levels"], quality: ManualPlayerQualityId) {
+  const target = playerQualityShortSide(quality);
   if (!target || levels.length === 0) return -1;
   return selectHlsLevelAtOrBelow(levels, target);
 }
@@ -238,9 +238,7 @@ export type PersistentVideo = {
   detailRoute?: string;
   backTo?: string;
   qualityUrls?: QualityUrls;
-  resolvePlaybackQuality?: (
-    quality: Exclude<QualityId, "auto">,
-  ) => Promise<string>;
+  resolvePlaybackQuality?: (quality: PlayerRenditionTier) => Promise<string>;
   fallbackUrls?: string[];
   initialTime?: number;
 };
@@ -1713,12 +1711,6 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     setPendingQualitySwitch(null);
     const video = videoRef.current;
     if (!video || !activeVideo) return;
-    const requestedResolution =
-      QUALITY_OPTIONS.find((option) => option.id === nextQuality)?.shortSide ?? null;
-    if (requestedResolution && requestedResolution > getHlsNetworkHeightCap()) {
-      toast.info(`Playback is limited to ${getHlsNetworkHeightCap()}p by your network settings.`);
-      return;
-    }
     const previousQuality = quality;
     const hls = hlsRef.current;
     if (hls) {
@@ -1742,13 +1734,16 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    const rendition = nextQuality === "auto" ? null : playerQualityRendition(nextQuality);
     let nextUrl =
       nextQuality === "auto"
         ? activeVideoUrl
-        : activeVideo.qualityUrls?.[nextQuality];
+        : rendition
+          ? activeVideo.qualityUrls?.[rendition]
+          : undefined;
     if (
       !nextUrl &&
-      nextQuality !== "auto" &&
+      rendition &&
       activeVideo.resolvePlaybackQuality
     ) {
       setPendingQualitySwitch(nextQuality);
@@ -1756,7 +1751,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
       setSettingsMenu("closed");
       markControlsActivity();
       try {
-        nextUrl = await activeVideo.resolvePlaybackQuality(nextQuality);
+        nextUrl = await activeVideo.resolvePlaybackQuality(rendition);
       } catch (error) {
         if (
           requestId === qualitySwitchRequestRef.current &&
@@ -2268,30 +2263,6 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     screenLocked,
     settingsMenu,
   ]);
-
-  const maxPlaybackResolution = getHlsNetworkHeightCap();
-  const qualityOptions = QUALITY_OPTIONS.filter(
-    (option) => option.id === "auto" || !option.shortSide || option.shortSide <= maxPlaybackResolution,
-  );
-
-  useEffect(() => {
-    const enforcePlaybackCap = () => {
-      const requestedResolution =
-        QUALITY_OPTIONS.find((option) => option.id === quality)?.shortSide ?? null;
-      if (!requestedResolution || requestedResolution <= getHlsNetworkHeightCap()) return;
-      void selectQuality("auto");
-    };
-    const connection = (
-      navigator as Navigator & { connection?: EventTarget }
-    ).connection;
-    window.addEventListener(USER_PREFERENCES_CHANGE_EVENT, enforcePlaybackCap);
-    connection?.addEventListener("change", enforcePlaybackCap);
-    enforcePlaybackCap();
-    return () => {
-      window.removeEventListener(USER_PREFERENCES_CHANGE_EVENT, enforcePlaybackCap);
-      connection?.removeEventListener("change", enforcePlaybackCap);
-    };
-  }, [quality, selectQuality]);
 
   useEffect(() => {
     if (quality === "auto" || hlsLevels.length === 0) return;
@@ -3763,7 +3734,7 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                           <ArrowLeft className="h-4 w-4" />
                           Quality
                         </button>
-                        {qualityOptions.map((option) => (
+                        {VIDEO_PLAYER_QUALITY_OPTIONS.map((option) => (
                           <button
                             key={option.id}
                             type="button"
