@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  callVideoConstraints,
   callVideoScaleTo240p,
   classifyCallNetwork,
   collectCallNetworkMetrics,
@@ -111,6 +112,25 @@ test("240p scaling supports both landscape and portrait without upscaling", () =
   assert.equal(callVideoScaleTo240p(fakeSender("video", 1080, 1920).sender.track), 1920 / 426);
   assert.equal(callVideoScaleTo240p(fakeSender("video", 160, 120).sender.track), 1);
   assert.equal(callVideoScaleTo240p(null), 3);
+});
+
+test("video capture requests true 720p HD before its compatible SD fallback", () => {
+  assert.deepEqual(callVideoConstraints("user"), {
+    width: { ideal: 1280, min: 720 },
+    height: { ideal: 720, min: 480 },
+    frameRate: { ideal: 30, min: 24 },
+    facingMode: { ideal: "user" },
+  });
+});
+
+test("normal call video uses a 2.5Mbps maintain-resolution sender profile", async () => {
+  const fake = fakeSender("video");
+  await tuneCallVideoSender(fake.sender, false);
+  const parameters = fake.parameters();
+  assert.equal(parameters.encodings[0].maxBitrate, 2_500_000);
+  assert.equal(parameters.encodings[0].maxFramerate, 30);
+  assert.equal(parameters.encodings[0].scaleResolutionDownBy, 1);
+  assert.equal(parameters.degradationPreference, "maintain-resolution");
 });
 
 test("weak-network video is capped at 150kbps and 15fps with lower transport priority", async () => {

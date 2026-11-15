@@ -1,8 +1,3 @@
-import {
-  getAdaptivePerformanceSnapshot,
-  type NetworkQuality,
-} from "@/lib/adaptive-performance";
-
 export type CallMediaMode = "audio" | "video";
 export type CallFacingMode = "user" | "environment";
 
@@ -54,30 +49,9 @@ export const CALL_AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   channelCount: 1,
 };
 
-function callVideoProfile(quality: NetworkQuality = getAdaptivePerformanceSnapshot().networkQuality) {
-  if (quality === "weak" || quality === "offline") {
-    return { width: 640, height: 480, frameRate: 15 };
-  }
-  if (quality === "normal") {
-    return { width: 960, height: 540, frameRate: 24 };
-  }
-  return { width: 1280, height: 720, frameRate: 30 };
-}
-
 function callVideoCaptureProfiles(facingMode: CallFacingMode): MediaTrackConstraints[] {
   return [
-    {
-      facingMode: { ideal: facingMode },
-      width: { ideal: 2560, min: 1920 },
-      height: { ideal: 1440, min: 1080 },
-      frameRate: { ideal: 30, min: 24 },
-    },
-    {
-      facingMode: { ideal: facingMode },
-      width: { ideal: 1280, min: 640 },
-      height: { ideal: 720, min: 480 },
-      frameRate: { ideal: 30, min: 24 },
-    },
+    callVideoConstraints(facingMode),
     {
       facingMode: { ideal: facingMode },
       width: { ideal: 640 },
@@ -90,12 +64,11 @@ function callVideoCaptureProfiles(facingMode: CallFacingMode): MediaTrackConstra
 export function callVideoConstraints(
   facingMode: CallFacingMode = "user",
 ): MediaTrackConstraints {
-  const profile = callVideoProfile();
   return {
-    width: { ideal: profile.width, max: profile.width },
-    height: { ideal: profile.height, max: profile.height },
-    frameRate: { ideal: profile.frameRate, max: profile.frameRate },
-    facingMode,
+    width: { ideal: 1280, min: 720 },
+    height: { ideal: 720, min: 480 },
+    frameRate: { ideal: 30, min: 24 },
+    facingMode: { ideal: facingMode },
   };
 }
 
@@ -117,8 +90,8 @@ async function getFirstAvailableMedia(
 }
 
 /**
- * Try the requested HD profile first, then relax only unsupported hardware
- * constraints so calls still work on older phones and browsers.
+ * Request the requested 720p HD profile first, then use the existing SD
+ * fallback only on devices that cannot satisfy the HD minimum.
  */
 export async function getCallMedia(
   mode: CallMediaMode,
@@ -156,7 +129,7 @@ export async function getCallMedia(
 
 /**
  * Camera replacement must not request another microphone stream. Use the same
- * 2K, HD, and SD capture profiles as initial setup.
+ * HD-first capture profile as initial setup.
  */
 export function getCallVideo(
   facingMode: CallFacingMode = "user",
@@ -364,18 +337,17 @@ export async function tuneCallVideoSender(
   lowBandwidth = false,
 ): Promise<void> {
   if (sender.track?.kind !== "video") return;
-  const performance = getAdaptivePerformanceSnapshot();
   const current = sender.getParameters();
   const encodings = current.encodings?.length ? current.encodings : [{}];
   const scaleResolutionDownBy = lowBandwidth
     ? callVideoScaleTo240p(sender.track)
-    : performance.videoScaleResolutionDownBy;
+    : 1;
   const tuned = encodings.map(
     (encoding) =>
       ({
         ...encoding,
-        maxBitrate: lowBandwidth ? 150_000 : performance.videoBitrate,
-        maxFramerate: lowBandwidth ? 15 : performance.videoFrameRate,
+        maxBitrate: lowBandwidth ? 150_000 : 2_500_000,
+        maxFramerate: lowBandwidth ? 15 : 30,
         priority: lowBandwidth ? "low" : "high",
         networkPriority: lowBandwidth ? "low" : "high",
         scaleResolutionDownBy,
@@ -384,16 +356,12 @@ export async function tuneCallVideoSender(
 
   try {
     current.encodings = tuned;
-    current.degradationPreference = !lowBandwidth && performance.networkQuality === "fast"
-      ? "maintain-framerate"
-      : "balanced";
+    current.degradationPreference = lowBandwidth ? "balanced" : "maintain-resolution";
     await sender.setParameters(current);
   } catch {
     const fallback = sender.getParameters();
     fallback.encodings = tuned.map(({ networkPriority: _networkPriority, ...encoding }) => encoding);
-    fallback.degradationPreference = !lowBandwidth && performance.networkQuality === "fast"
-      ? "maintain-framerate"
-      : "balanced";
+    fallback.degradationPreference = lowBandwidth ? "balanced" : "maintain-resolution";
     try {
       await sender.setParameters(fallback);
     } catch {

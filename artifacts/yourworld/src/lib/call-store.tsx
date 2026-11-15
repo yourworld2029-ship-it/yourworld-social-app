@@ -1121,10 +1121,19 @@ export function CallProvider({ children }: { children: ReactNode }) {
     if (error) throw error;
   }, []);
 
-  const playRemoteMedia = useCallback(() => {
-    const elements = [remoteVideo.current, remoteAudio.current];
+  const playRemoteMedia = useCallback((forcePlay = false) => {
+    const stream = remoteStream.current;
+    const video = remoteVideo.current;
+    const audio = remoteAudio.current;
+    if (callRef.current?.mode === "video" && video && stream) {
+      if (video.srcObject !== stream) video.srcObject = stream;
+    } else if (callRef.current?.mode === "audio" && audio && stream) {
+      if (audio.srcObject !== stream) audio.srcObject = stream;
+    }
+    const elements = callRef.current?.mode === "video" ? [video] : [audio];
     for (const element of elements) {
       if (!element?.srcObject) continue;
+      if (!forcePlay && !element.paused) continue;
       void element.play().catch((error) => {
         // Browsers can require a second user gesture for unmuted remote audio.
         // Media readiness and the call-surface click both retry this path.
@@ -1135,15 +1144,23 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   const attachStreams = useCallback(() => {
     if (localVideo.current && localStream.current) {
-      localVideo.current.srcObject = localStream.current;
-      void localVideo.current.play().catch(() => {});
+      if (localVideo.current.srcObject !== localStream.current) {
+        localVideo.current.srcObject = localStream.current;
+      }
+      if (localVideo.current.paused) {
+        void localVideo.current.play().catch(() => {});
+      }
     }
     if (remoteStream.current) {
       if (callRef.current?.mode === "video" && remoteVideo.current) {
-        remoteVideo.current.srcObject = remoteStream.current;
+        if (remoteVideo.current.srcObject !== remoteStream.current) {
+          remoteVideo.current.srcObject = remoteStream.current;
+        }
       }
       if (callRef.current?.mode !== "video" && remoteAudio.current) {
-        remoteAudio.current.srcObject = remoteStream.current;
+        if (remoteAudio.current.srcObject !== remoteStream.current) {
+          remoteAudio.current.srcObject = remoteStream.current;
+        }
       }
       playRemoteMedia();
     }
@@ -1274,9 +1291,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const createPeer = useCallback(
     async (stream: MediaStream, iceServers: RTCIceServer[] = callIceServersRef.current) => {
       // Pre-gather ICE candidates so the call connects near-instantly.
-      // Begin with audio-priority low-bandwidth encoding until RTP stats prove
-      // this connection is healthy; some mobile networks expose no early stats.
-      lowBandwidthCallRef.current = true;
+      // Begin at HD quality; RTP stats lower the video profile only when the
+      // connection is demonstrably degraded.
+      lowBandwidthCallRef.current = false;
       const pc = new RTCPeerConnection({
         iceServers,
         iceCandidatePoolSize: 4,
@@ -1406,14 +1423,20 @@ export function CallProvider({ children }: { children: ReactNode }) {
         // <video> element immediately, then retry on the next frame in case the
         // ref wasn't bound yet (e.g. track arrives before the element mounts).
         const attachNow = () => {
+          if (pcRef.current !== pc || remoteStream.current !== s) return;
           if (callRef.current?.mode === "video" && remoteVideo.current) {
-            remoteVideo.current.srcObject = s;
+            if (remoteVideo.current.srcObject !== s) {
+              remoteVideo.current.srcObject = s;
+            }
           }
           if (callRef.current?.mode !== "video" && remoteAudio.current) {
-            remoteAudio.current.srcObject = s;
+            if (remoteAudio.current.srcObject !== s) {
+              remoteAudio.current.srcObject = s;
+            }
           }
           playRemoteMedia();
         };
+        if (e.track.kind === "video") e.track.onunmute = attachNow;
         attachNow();
         requestAnimationFrame(attachNow);
         requestAnimationFrame(() => requestAnimationFrame(attachNow));
@@ -1472,6 +1495,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
       pc.oniceconnectionstatechange = () => {
         if (
+          pc.iceConnectionState === "connected" ||
+          pc.iceConnectionState === "completed"
+        ) {
+          playRemoteMedia(true);
+        } else if (
           pc.iceConnectionState === "disconnected" ||
           pc.iceConnectionState === "failed"
         ) {
@@ -2420,7 +2448,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     attachStreams();
     const t = window.setTimeout(attachStreams, 250);
     return () => window.clearTimeout(t);
-  }, [call, phase, attachStreams]);
+  }, [call, phase, swapped, attachStreams]);
 
   // Reset the swap + load the peer avatar for the premium incoming screen.
   useEffect(() => {
@@ -2690,9 +2718,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
                 controls={false}
                 poster=""
                 muted={false}
-                onLoadedMetadata={playRemoteMedia}
+                onLoadedMetadata={() => playRemoteMedia()}
                 onLoadedData={() => setRemoteVideoReady(true)}
                 onPlaying={() => setRemoteVideoReady(true)}
+                onPause={() => playRemoteMedia(true)}
+                onWaiting={() => playRemoteMedia(true)}
+                onStalled={() => playRemoteMedia(true)}
                 onClick={
                   swapped
                     ? (e) => { e.stopPropagation(); setSwapped(false); pokeControls(); }
@@ -2783,7 +2814,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
             autoPlay
             playsInline
             muted={false}
-            onLoadedMetadata={playRemoteMedia}
+            onLoadedMetadata={() => playRemoteMedia()}
             className="hidden"
           />
 
