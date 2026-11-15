@@ -27,7 +27,7 @@ import {
 } from "@/lib/published-feed";
 import { generateVideoThumbnail } from "@/lib/video-frames";
 import {
-  pickAndOptimizeNativeVideo,
+  compressNativeVideoBlob,
   supportsNativeVideoOptimization,
 } from "@/lib/native-video-optimization";
 import { compressReelVideoBlob } from "@/lib/video-compression";
@@ -86,7 +86,19 @@ function DirectReelUploadPage() {
       setPreviewThumbnailUrl(null);
       return;
     }
-    const url = URL.createObjectURL(file);
+    let url: string;
+    try {
+      url = URL.createObjectURL(file);
+    } catch (error) {
+      console.error("Could not create a Reel preview URL", error);
+      setPreviewUrl(null);
+      setError(
+        error instanceof Error
+          ? `Could not prepare the video preview: ${error.message}`
+          : `Could not prepare the video preview: ${String(error)}`,
+      );
+      return;
+    }
     let cancelled = false;
     let thumbnailUrl: string | null = null;
     setPreviewUrl(url);
@@ -98,9 +110,8 @@ function DirectReelUploadPage() {
         thumbnailUrl = URL.createObjectURL(thumbnail);
         setPreviewThumbnail(thumbnail);
         setPreviewThumbnailUrl(thumbnailUrl);
-      })
-      .catch(() => {
-        // The inline video preview remains available if thumbnail capture fails.
+      }).catch((error: unknown) => {
+        console.warn("Reel preview thumbnail generation failed", error);
       });
     return () => {
       cancelled = true;
@@ -161,10 +172,7 @@ function DirectReelUploadPage() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  const handleFileChange = async (
-    pickedFile: File | undefined,
-    alreadyOptimized = false,
-  ) => {
+  const handleFileChange = async (pickedFile: File | undefined) => {
     if (!pickedFile) return;
     if (!pickedFile.type.startsWith("video/")) {
       setError("Choose a video file.");
@@ -180,26 +188,48 @@ function DirectReelUploadPage() {
       return;
     }
     let nextFile = pickedFile;
-    if (!alreadyOptimized) {
-      setCompressionPending(true);
-      try {
-        const optimized = await compressReelVideoBlob(pickedFile);
-        const extension = optimized.type.toLowerCase().includes("webm") ? "webm" : "mp4";
-        nextFile = new File(
-          [optimized],
-          `${pickedFile.name.replace(/\.[^.]+$/, "")}.${extension}`,
-          { type: optimized.type || "video/mp4", lastModified: Date.now() },
-        );
-      } catch (error) {
-        const message =
-          error instanceof Error ? error.message : "Could not optimize this video.";
-        setError(message);
-        toast.error(message);
-        return;
-      } finally {
-        setCompressionPending(false);
-      }
+    setCompressionPending(true);
+    setPreparationProgress(0);
+    try {
+      const optimized = supportsNativeVideoOptimization()
+        ? await compressNativeVideoBlob(pickedFile, "reel", setPreparationProgress)
+        : await compressReelVideoBlob(pickedFile, (percent) =>
+            setPreparationProgress(percent),
+          );
+      const extension = optimized.type.toLowerCase().includes("webm") ? "webm" : "mp4";
+      nextFile =
+        optimized instanceof File
+          ? optimized
+          : new File(
+              [optimized],
+              `${pickedFile.name.replace(/\.[^.]+$/, "")}.${extension}`,
+              { type: optimized.type || "video/mp4", lastModified: Date.now() },
+            );
+    } catch (error) {
+      const detail =
+        error instanceof Error
+          ? `${error.name}: ${error.message}${error.cause ? `; cause: ${String(error.cause)}` : ""}`
+          : String(error);
+      console.error(
+        `Reel optimization failed; falling back to the original selected file. ${detail}`,
+        error,
+      );
+      nextFile = pickedFile;
+      toast.info("Could not optimize this video on your device. Uploading the original video.");
+    } finally {
+      setCompressionPending(false);
     }
+
+    const optimizedSizeError = getReelVideoSizeError(nextFile.size);
+    if (optimizedSizeError && nextFile !== pickedFile) {
+      console.warn(
+        "Optimized Reel exceeds the upload limit; using the original selected file instead.",
+        { optimizedSize: nextFile.size, originalSize: pickedFile.size },
+      );
+      nextFile = pickedFile;
+      toast.info("Could not optimize this video on your device. Uploading the original video.");
+    }
+
     const sizeError = getReelVideoSizeError(nextFile.size);
     if (sizeError) {
       setFile(null);
@@ -218,26 +248,9 @@ function DirectReelUploadPage() {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  const chooseVideo = async () => {
+  const chooseVideo = () => {
     if (publishing || compressionPending) return;
     setError(null);
-    if (supportsNativeVideoOptimization()) {
-      setCompressionPending(true);
-      setPreparationProgress(0);
-      try {
-        const nativeFile = await pickAndOptimizeNativeVideo(setPreparationProgress, {
-          profile: "reel",
-        });
-        if (nativeFile) await handleFileChange(nativeFile, true);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Could not prepare this video.";
-        setError(message);
-        toast.error(message);
-      } finally {
-        setCompressionPending(false);
-      }
-      return;
-    }
     fileInputRef.current?.click();
   };
 
@@ -455,6 +468,13 @@ function DirectReelUploadPage() {
                 playsInline
                 preload="metadata"
                 onLoadedMetadata={handleMetadata}
+                onError={(event) => {
+                  const mediaError = event.currentTarget.error;
+                  console.warn("Reel preview playback failed", {
+                    code: mediaError?.code ?? null,
+                    message: mediaError?.message || "The browser could not decode the selected video.",
+                  });
+                }}
                 onTimeUpdate={handleTimeUpdate}
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
