@@ -8,7 +8,7 @@ export const MAX_LONG_VIDEO_BYTES = 2_000_000_000;
 export const LONG_VIDEO_SIZE_LIMIT_MESSAGE =
   "This video is larger than 2 GB. Please select a video under 2 GB.";
 export const MAX_MOMENT_VIDEO_INPUT_BYTES = 200_000_000;
-export const MAX_CHAT_VIDEO_INPUT_BYTES = 200_000_000;
+export const MAX_CHAT_VIDEO_INPUT_BYTES = 100_000_000;
 
 export type CompactVideoProfile = "moment" | "chat";
 
@@ -21,7 +21,9 @@ export function getCompactVideoInputSizeError(
       ? MAX_MOMENT_VIDEO_INPUT_BYTES
       : MAX_CHAT_VIDEO_INPUT_BYTES;
   if (sizeBytes <= maxBytes) return null;
-  return `${profile === "moment" ? "Moment" : "Chat"} videos must be 200 MB or smaller.`;
+  return profile === "moment"
+    ? "Moment videos must be 200 MB or smaller."
+    : "Chat video must be 100 MB or smaller.";
 }
 
 export function getVideoUploadSizeError(

@@ -4,7 +4,10 @@ import {
   qualityTierFromDimensions,
   type VideoQualityTier,
 } from "@/lib/video-quality";
-import { LONG_VIDEO_SIZE_LIMIT_MESSAGE } from "@/lib/video-upload-limits";
+import {
+  LONG_VIDEO_SIZE_LIMIT_MESSAGE,
+  MAX_CHAT_VIDEO_INPUT_BYTES,
+} from "@/lib/video-upload-limits";
 
 const OPTIMIZING_LABEL = "Preparing optimized video...";
 const UPLOAD_MAX_TIER: VideoQualityTier = "1080p";
@@ -30,6 +33,64 @@ export function isVideoBlobOptimized(blob: Blob) {
 
 export function isVideoBlobUploadReady(blob: Blob) {
   return uploadReadyVideoBlobs.has(blob);
+}
+
+export const CHAT_VIDEO_AUDIO_BITRATE = 96_000;
+
+export function getChatVideoMaxBitrate(shortSide: number) {
+  if (shortSide <= 480) return 900_000;
+  if (shortSide <= 720) return 1_600_000;
+  return 2_500_000;
+}
+
+export async function getChatVideoOptimizationProfile(source: Blob) {
+  const fallback = { alreadyOptimized: false, maxVideoBitrate: 2_500_000 };
+  if (!source.type.startsWith("video/") || source.size <= 0) return fallback;
+
+  const sourceUrl = URL.createObjectURL(source);
+  try {
+    const metadata = await readVideoMetadata(sourceUrl);
+    if (
+      !metadata ||
+      !Number.isFinite(metadata.duration) ||
+      metadata.duration <= 0 ||
+      !Number.isFinite(metadata.width) ||
+      !Number.isFinite(metadata.height) ||
+      metadata.width <= 0 ||
+      metadata.height <= 0
+    ) {
+      return fallback;
+    }
+
+    const shortSide = Math.min(metadata.width, metadata.height);
+    const maxVideoBitrate = getChatVideoMaxBitrate(shortSide);
+    const targetTier = qualityTierForOutput(
+      metadata.width,
+      metadata.height,
+      "1080p",
+    );
+    const targetSize = targetTier
+      ? outputSizeForQuality(metadata, targetTier)
+      : null;
+    const dimensionsWithinLimit =
+      targetSize !== null &&
+      targetSize.width === metadata.width &&
+      targetSize.height === metadata.height;
+    const averageBitrate = (source.size * 8) / metadata.duration;
+
+    return {
+      maxVideoBitrate,
+      alreadyOptimized:
+        source.size <= MAX_CHAT_VIDEO_INPUT_BYTES &&
+        dimensionsWithinLimit &&
+        averageBitrate <= maxVideoBitrate + CHAT_VIDEO_AUDIO_BITRATE,
+    };
+  } catch (error) {
+    console.warn("[chat-media] could not inspect video before optimization", error);
+    return fallback;
+  } finally {
+    URL.revokeObjectURL(sourceUrl);
+  }
 }
 
 export function markLongVideoStorageFallback(blob: Blob) {

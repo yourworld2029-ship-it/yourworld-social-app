@@ -11,7 +11,9 @@ import {
   MAX_REEL_VIDEO_BYTES,
 } from "./video-upload-limits";
 
-test("Moment and chat video inputs stop at 200 MB", () => {
+test("Moment and chat video inputs use their separate size limits", () => {
+  assert.equal(MAX_MOMENT_VIDEO_INPUT_BYTES, 200_000_000);
+  assert.equal(MAX_CHAT_VIDEO_INPUT_BYTES, 100_000_000);
   assert.equal(
     getCompactVideoInputSizeError("moment", MAX_MOMENT_VIDEO_INPUT_BYTES),
     null,
@@ -26,7 +28,7 @@ test("Moment and chat video inputs stop at 200 MB", () => {
   );
   assert.match(
     getCompactVideoInputSizeError("chat", MAX_CHAT_VIDEO_INPUT_BYTES + 1) ?? "",
-    /Chat videos must be 200 MB or smaller/,
+    /^Chat video must be 100 MB or smaller\.$/,
   );
 });
 

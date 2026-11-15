@@ -4,6 +4,8 @@ import {
   compressLongVideoByTier,
   compressVideoBlobToBudget,
   getLongVideoCompressionPlan,
+  getChatVideoMaxBitrate,
+  CHAT_VIDEO_AUDIO_BITRATE,
   getVideoSizeRetryBitrate,
   getVideoUploadBudgetBitrate,
   hasFastStartMp4Layout,
@@ -35,6 +37,13 @@ import {
   canUseSmallNativeReelFallback,
 } from "./video-compression";
 import { LONG_VIDEO_SIZE_LIMIT_MESSAGE } from "./video-upload-limits";
+
+test("Chat video bitrate targets preserve detail by source resolution", () => {
+  assert.equal(getChatVideoMaxBitrate(480), 900_000);
+  assert.equal(getChatVideoMaxBitrate(720), 1_600_000);
+  assert.equal(getChatVideoMaxBitrate(1_080), 2_500_000);
+  assert.equal(CHAT_VIDEO_AUDIO_BITRATE, 96_000);
+});
 
 test("prefers compatible MP4 recording and falls back to AV1 or WebM", () => {
   assert.equal(

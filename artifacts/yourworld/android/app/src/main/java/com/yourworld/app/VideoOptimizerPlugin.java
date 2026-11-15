@@ -88,10 +88,10 @@ public class VideoOptimizerPlugin extends Plugin {
             "Please free up device storage and try again.";
     private static final long REEL_MAX_INPUT_BYTES = 500_000_000L;
     private static final long MOMENT_MAX_INPUT_BYTES = 300_000_000L;
-    private static final long CHAT_MAX_INPUT_BYTES = 200_000_000L;
+    private static final long CHAT_MAX_INPUT_BYTES = 100_000_000L;
     private static final long VERIFICATION_MAX_INPUT_BYTES = 200_000_000L;
     private static final long MOMENT_MAX_OUTPUT_BYTES = 300_000_000L;
-    private static final long CHAT_MAX_OUTPUT_BYTES = 20_000_000L;
+    private static final long CHAT_MAX_OUTPUT_BYTES = 100_000_000L;
     private static final long VERIFICATION_MAX_OUTPUT_BYTES = 25_000_000L;
     private static final long SMALL_SOURCE_COMPRESSION_FALLBACK_BYTES = 40_000_000L;
     private static final long MIN_LONG_VIDEO_DURATION_MS = 90_000L;
@@ -107,8 +107,10 @@ public class VideoOptimizerPlugin extends Plugin {
     private static final int COMPACT_AUDIO_BITRATE = 128_000;
     private static final int REEL_AUDIO_BITRATE = 96_000;
     private static final int MOMENT_AUDIO_BITRATE = 96_000;
+    private static final int CHAT_AUDIO_BITRATE = 96_000;
     private static final int MIN_COMPACT_VIDEO_BITRATE = 300_000;
     private static final int MAX_CHAT_VIDEO_BITRATE = 4_000_000;
+    private static final int CHAT_1080P_MAX_VIDEO_BITRATE = 2_500_000;
     private static final int MOMENT_1080P_HEVC_MAX_BITRATE = 1_800_000;
     private static final int MOMENT_1080P_H264_MAX_BITRATE = 2_000_000;
     private static final int MOMENT_720P_HEVC_MAX_BITRATE = 1_200_000;
@@ -1437,11 +1439,11 @@ public class VideoOptimizerPlugin extends Plugin {
                     ? activeReelOutputBudgetBytes
                     : inputSize;
         }
+        if ("chat".equals(activeProfile)) {
+            return Math.min(maxTargetBytes, inputSize);
+        }
         if ("moment".equals(activeProfile) && activeMomentOutputBudgetBytes > 0L) {
             return activeMomentOutputBudgetBytes;
-        }
-        if ("chat".equals(activeProfile)) {
-            return Math.min(maxTargetBytes, Math.max(15_000_000L, inputSize / 2L));
         }
         if ("verification".equals(activeProfile)) {
             return Math.min(maxTargetBytes, Math.max(1L, inputSize / 2L));
@@ -1471,6 +1473,7 @@ public class VideoOptimizerPlugin extends Plugin {
     private int activeAudioBitrate(long durationMs, long targetOutputBytes) {
         if (!activeLongVideoFlow) {
             if ("moment".equals(activeProfile)) return MOMENT_AUDIO_BITRATE;
+            if ("chat".equals(activeProfile)) return CHAT_AUDIO_BITRATE;
             return "reel".equals(activeProfile) ? REEL_AUDIO_BITRATE : COMPACT_AUDIO_BITRATE;
         }
         return longVideoAudioBitrate(durationMs, targetOutputBytes);
@@ -1680,9 +1683,15 @@ public class VideoOptimizerPlugin extends Plugin {
                     ? Math.min(maxBitrate, activeMomentBitrateCeiling)
                     : maxBitrate;
         }
-        if ("chat".equals(activeProfile)) return MAX_CHAT_VIDEO_BITRATE;
+        if ("chat".equals(activeProfile)) return chatMaxVideoBitrateForShortSide(shortSide);
         if ("verification".equals(activeProfile)) return verificationMaxVideoBitrate(shortSide);
         return MAX_CHAT_VIDEO_BITRATE;
+    }
+
+    static int chatMaxVideoBitrateForShortSide(int shortSide) {
+        if (shortSide <= 480) return 900_000;
+        if (shortSide <= 720) return 1_600_000;
+        return CHAT_1080P_MAX_VIDEO_BITRATE;
     }
 
     private int activeMetadataReserveBytes() {
@@ -1737,7 +1746,7 @@ public class VideoOptimizerPlugin extends Plugin {
             return "Reel video must be under 500 MB. Please select a smaller video.";
         }
         if ("moment".equals(profile)) return "Moment video must be under 300 MB.";
-        if ("chat".equals(profile)) return "Chat videos must be 200 MB or smaller.";
+        if ("chat".equals(profile)) return "Chat video must be 100 MB or smaller.";
         if ("verification".equals(profile)) return "Maximum video upload limit is 200 MB.";
         return "The selected video could not be transferred for compression.";
     }

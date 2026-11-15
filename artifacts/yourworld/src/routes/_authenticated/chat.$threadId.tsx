@@ -33,8 +33,15 @@ import {
 import { ChatMessageText } from "@/components/yw/ChatRichLinkCard";
 import { ChatMessageErrorBoundary } from "@/components/yw/ChatMessageErrorBoundary";
 import { compressImageDataUrl, compressImageFile } from "@/lib/image-compress";
-import { compressVideoBlobToBudget } from "@/lib/video-compression";
-import { getCompactVideoInputSizeError } from "@/lib/video-upload-limits";
+import {
+  CHAT_VIDEO_AUDIO_BITRATE,
+  compressVideoBlobToBudget,
+  getChatVideoOptimizationProfile,
+} from "@/lib/video-compression";
+import {
+  getCompactVideoInputSizeError,
+  MAX_CHAT_VIDEO_INPUT_BYTES,
+} from "@/lib/video-upload-limits";
 import {
   compressNativeVideoBlob,
   supportsNativeVideoOptimization,
@@ -3402,6 +3409,11 @@ function NativeChatThreadPage() {
   };
 
   const openRecordedVideo = (file: File) => {
+    const inputSizeError = getCompactVideoInputSizeError("chat", file.size);
+    if (inputSizeError) {
+      toast.error(inputSizeError);
+      return;
+    }
     const url = URL.createObjectURL(file);
     setRecordedVideo({ file, url, posterUrl: null });
     void generateChatVideoPoster(file)
@@ -3633,24 +3645,60 @@ function NativeChatThreadPage() {
             type: fallbackMimeType,
             lastModified: file.lastModified || Date.now(),
           });
+      const profile = await getChatVideoOptimizationProfile(compressionSource);
       const videoBudget = {
         targetTier: "1080p" as const,
-        maxBytes: 20_000_000,
-        maxVideoBitrate: 4_000_000,
+        maxBytes: MAX_CHAT_VIDEO_INPUT_BYTES,
+        maxVideoBitrate: profile.maxVideoBitrate,
+        audioBitrate: CHAT_VIDEO_AUDIO_BITRATE,
         minVideoBitrate: 300_000,
         requireMaxBytes: true,
         ensureFastStart: true,
       };
       let uploadFile: Blob;
-      if (supportsNativeVideoOptimization()) {
+      if (profile.alreadyOptimized) {
+        // Avoid a slow JS-to-native file copy when the clip already meets the
+        // Chat resolution and bitrate profile.
+        uploadFile = compressionSource;
+      } else if (supportsNativeVideoOptimization()) {
         try {
-          uploadFile = await compressNativeVideoBlob(compressionSource, "chat");
+          uploadFile = await compressNativeVideoBlob(
+            compressionSource,
+            "chat",
+            (percent) => {
+              const progress = Math.round(Math.max(0, Math.min(100, percent)) * 0.15);
+              setLocalMessages((previous) =>
+                previous.map((item) =>
+                  item.id === pendingId ? { ...item, uploadProgress: progress } : item,
+                ),
+              );
+            },
+          );
         } catch (error) {
-          console.warn("Native chat-video compression failed; trying browser encoding.", error);
-          uploadFile = await compressVideoBlobToBudget(compressionSource, videoBudget);
+          console.warn(
+            "Native chat-video compression failed; sending the original within the 100 MB limit.",
+            error,
+          );
+          // Don't block sending with a second software transcode on Android.
+          // The selected source passed the input cap and keeps its original quality.
+          uploadFile = compressionSource;
         }
       } else {
-        uploadFile = await compressVideoBlobToBudget(compressionSource, videoBudget);
+        uploadFile = await compressVideoBlobToBudget(
+          compressionSource,
+          videoBudget,
+          (percent) => {
+            const progress = Math.round(Math.max(0, Math.min(100, percent)) * 0.15);
+            setLocalMessages((previous) =>
+              previous.map((item) =>
+                item.id === pendingId ? { ...item, uploadProgress: progress } : item,
+              ),
+            );
+          },
+        );
+      }
+      if (uploadFile.size > MAX_CHAT_VIDEO_INPUT_BYTES) {
+        throw new Error("Chat video must be 100 MB or smaller.");
       }
       const mimeType = uploadFile.type.startsWith("video/")
         ? uploadFile.type.split(";")[0]
@@ -3675,7 +3723,13 @@ function NativeChatThreadPage() {
         (percent) => {
           setLocalMessages((previous) =>
             previous.map((item) =>
-              item.id === pendingId ? { ...item, uploadProgress: percent } : item,
+              item.id === pendingId
+                ? {
+                    ...item,
+                    uploadProgress:
+                      15 + Math.round(Math.max(0, Math.min(100, percent)) * 0.85),
+                  }
+                : item,
             ),
           );
         },

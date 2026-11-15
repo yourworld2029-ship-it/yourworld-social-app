@@ -187,7 +187,9 @@ export async function compressNativeVideoBlob(
         : getCompactVideoInputSizeError(profile, source.size);
   if (inputSizeError) throw new Error(inputSizeError);
   const transferId = `media-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  const chunkBytes = 768 * 1024;
+  // Chat transfers use the native bridge's full 1 MiB chunk allowance to
+  // reduce sequential bridge round-trips. Other media profiles stay unchanged.
+  const chunkBytes = profile === "chat" ? 1_048_576 : 768 * 1024;
   let progressListener: PluginListenerHandle | null = null;
   let outputPath: string | null = null;
   try {

@@ -174,4 +174,11 @@ public class VideoOptimizerPluginTest {
         assertTrue(VideoOptimizerPlugin.shouldRetryLongVideoAtQualityFloor(650_000, 480));
         assertFalse(VideoOptimizerPlugin.shouldRetryLongVideoAtQualityFloor(500_000, 480));
     }
+
+    @Test
+    public void chatVideoBitrateScalesWithSourceResolution() {
+        assertEquals(900_000, VideoOptimizerPlugin.chatMaxVideoBitrateForShortSide(480));
+        assertEquals(1_600_000, VideoOptimizerPlugin.chatMaxVideoBitrateForShortSide(720));
+        assertEquals(2_500_000, VideoOptimizerPlugin.chatMaxVideoBitrateForShortSide(1_080));
+    }
 }

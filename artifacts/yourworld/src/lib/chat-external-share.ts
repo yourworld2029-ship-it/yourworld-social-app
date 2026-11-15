@@ -8,8 +8,15 @@ import {
   compressNativeVideoBlob,
   supportsNativeVideoOptimization,
 } from "@/lib/native-video-optimization";
-import { compressVideoBlobToBudget } from "@/lib/video-compression";
-import { getCompactVideoInputSizeError } from "@/lib/video-upload-limits";
+import {
+  CHAT_VIDEO_AUDIO_BITRATE,
+  compressVideoBlobToBudget,
+  getChatVideoOptimizationProfile,
+} from "@/lib/video-compression";
+import {
+  getCompactVideoInputSizeError,
+  MAX_CHAT_VIDEO_INPUT_BYTES,
+} from "@/lib/video-upload-limits";
 import { STORAGE_BUCKETS, uploadWithProgress } from "@/lib/storage-upload";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -23,8 +30,9 @@ type SendMessage = (payload: SendPayload) => Promise<{ error?: string | null }>;
 
 const VIDEO_BUDGET = {
   targetTier: "1080p" as const,
-  maxBytes: 20_000_000,
-  maxVideoBitrate: 4_000_000,
+  maxBytes: MAX_CHAT_VIDEO_INPUT_BYTES,
+  maxVideoBitrate: 2_500_000,
+  audioBitrate: CHAT_VIDEO_AUDIO_BITRATE,
   minVideoBitrate: 300_000,
   requireMaxBytes: true,
   ensureFastStart: true,
@@ -70,14 +78,32 @@ async function uploadSharedMedia(
   } else if (inputType.startsWith("video/")) {
     const inputSizeError = getCompactVideoInputSizeError("chat", file.size);
     if (inputSizeError) throw new Error(inputSizeError);
-    try {
-      uploadBlob = supportsNativeVideoOptimization()
-        ? await compressNativeVideoBlob(file, "chat")
-        : await compressVideoBlobToBudget(file, VIDEO_BUDGET);
-    } catch (error) {
-      if (!supportsNativeVideoOptimization()) throw error;
-      console.warn("[external-share] native chat-video optimization failed; trying browser encoding.", error);
-      uploadBlob = await compressVideoBlobToBudget(file, VIDEO_BUDGET);
+    const profile = await getChatVideoOptimizationProfile(file);
+    if (profile.alreadyOptimized) {
+      uploadBlob = file;
+      contentType = inputType;
+    } else {
+      const videoBudget = {
+        ...VIDEO_BUDGET,
+        maxVideoBitrate: profile.maxVideoBitrate,
+      };
+      try {
+        uploadBlob = supportsNativeVideoOptimization()
+          ? await compressNativeVideoBlob(file, "chat")
+          : await compressVideoBlobToBudget(file, videoBudget);
+      } catch (error) {
+        if (!supportsNativeVideoOptimization()) throw error;
+        console.warn(
+          "[external-share] native chat-video optimization failed; sending the original within the 100 MB limit.",
+          error,
+        );
+        // Avoid a second, software-only transcode on Android. The selected
+        // source has already passed the 100 MB cap, and preserves its quality.
+        uploadBlob = file;
+      }
+    }
+    if (uploadBlob.size > MAX_CHAT_VIDEO_INPUT_BYTES) {
+      throw new Error("Chat video must be 100 MB or smaller.");
     }
     contentType = uploadBlob.type.startsWith("video/")
       ? uploadBlob.type.split(";")[0]!
