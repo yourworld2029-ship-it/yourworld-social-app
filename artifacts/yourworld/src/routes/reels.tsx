@@ -53,7 +53,6 @@ import {
   getLocalMedia,
   repostReelToProfile,
   resolveMediaUrl,
-  timeAgo,
   useMediaPost,
   useSocialPosts,
   recordReelShare,
@@ -129,6 +128,24 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+
+function formatReelAge(createdAt: string) {
+  const timestamp = Date.parse(createdAt);
+  if (!Number.isFinite(timestamp)) return "Just now";
+
+  const elapsedSeconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  const relativeUnit = (value: number, unit: string) =>
+    `${value} ${unit}${value === 1 ? "" : "s"} ago`;
+
+  if (elapsedSeconds < 60) return "Just now";
+  if (elapsedSeconds < 3600) return relativeUnit(Math.floor(elapsedSeconds / 60), "minute");
+  if (elapsedSeconds < 86400) return relativeUnit(Math.floor(elapsedSeconds / 3600), "hour");
+  if (elapsedSeconds < 30 * 86400) return relativeUnit(Math.floor(elapsedSeconds / 86400), "day");
+  if (elapsedSeconds < 365 * 86400) {
+    return relativeUnit(Math.floor(elapsedSeconds / (30 * 86400)), "month");
+  }
+  return relativeUnit(Math.floor(elapsedSeconds / (365 * 86400)), "year");
+}
 
 type ReelsSearch = {
   reelId?: string;
@@ -2283,7 +2300,7 @@ function ReelItem({
               </>
             ) : null}
             <span className="shrink-0 text-xs font-normal text-gray-300">
-              • {reel.createdAt ? timeAgo(reel.createdAt) : "Just now"}
+              • {reel.createdAt ? formatReelAge(reel.createdAt) : "Just now"}
             </span>
           </div>
           {!isOwnReel ? (
