@@ -3,7 +3,6 @@ import { Eye } from "lucide-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   formatViews,
-  timeAgo,
   type LongVideo,
 } from "@/lib/video-data";
 import {
@@ -16,6 +15,24 @@ import { cn } from "@/lib/utils";
 import { resolveMediaUrl } from "@/lib/social-data";
 import { requestVideoResume } from "@/lib/video-resume";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+
+function formatFeedVideoAge(createdAt: string) {
+  const timestamp = Date.parse(createdAt);
+  if (!Number.isFinite(timestamp)) return "Just now";
+
+  const elapsedSeconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  const relativeUnit = (value: number, unit: string) =>
+    `${value} ${unit}${value === 1 ? "" : "s"} ago`;
+
+  if (elapsedSeconds < 60) return "Just now";
+  if (elapsedSeconds < 3600) return relativeUnit(Math.floor(elapsedSeconds / 60), "minute");
+  if (elapsedSeconds < 86400) return relativeUnit(Math.floor(elapsedSeconds / 3600), "hour");
+  if (elapsedSeconds < 30 * 86400) return relativeUnit(Math.floor(elapsedSeconds / 86400), "day");
+  if (elapsedSeconds < 365 * 86400) {
+    return relativeUnit(Math.floor(elapsedSeconds / (30 * 86400)), "month");
+  }
+  return relativeUnit(Math.floor(elapsedSeconds / (365 * 86400)), "year");
+}
 
 type Props = {
   video: LongVideo;
@@ -183,7 +200,7 @@ export function LongVideoCard({
               <Eye size={12} /> {formatViews(video.views)}
             </span>
             <span aria-hidden="true">·</span>
-            <span>{timeAgo(video.createdAt)}</span>
+            <span>{formatFeedVideoAge(video.createdAt)}</span>
           </div>
         </div>
 
