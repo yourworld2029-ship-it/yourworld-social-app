@@ -69,49 +69,22 @@ export async function setFollow(targetId: string, on: boolean) {
   if (uid === targetId) throw new Error("You can't follow yourself");
   if (!isRealUserId(targetId)) throw new Error("Invalid user");
 
-  const { data: existing, error: lookupError } = await supabase
-    .from("follows")
-    .select("id")
-    .eq("follower_id", uid)
-    .eq("following_id", targetId)
-    .maybeSingle();
-  if (lookupError) throw lookupError;
+  // Use the database's atomic follow operation: it avoids direct-table RLS
+  // mismatches and keeps profile follow counters in sync with the relationship.
+  const { data, error } = await supabase.rpc("set_follow", {
+    _following_id: targetId,
+    _on: on,
+  });
+  if (error) throw new Error(error.message || "Couldn't update follow");
 
-  if (on && !existing) {
-    const { error } = await supabase.from("follows").insert({
-      follower_id: uid,
-      following_id: targetId,
-    });
-    if (error && error.code !== "23505") throw error;
-  } else if (!on && existing) {
-    const { error } = await supabase
-      .from("follows")
-      .delete()
-      .eq("follower_id", uid)
-      .eq("following_id", targetId);
-    if (error) throw error;
-  }
+  const result = data?.[0];
+  if (!result) throw new Error("Follow update returned no result");
 
-  // Counts are derived from the source-of-truth rows. A count refresh failure
-  // must not report a successful follow mutation as failed.
-  let followers = 0;
-  let following_count = 0;
-  try {
-    const { data: rows, error } = await (supabase as unknown as {
-      rpc: (name: string, args: { ids: string[] }) => PromiseLike<{
-        data: Array<{ id: string; followers: number; following: number }> | null;
-        error: { message: string } | null;
-      }>;
-    }).rpc("get_follow_counts", { ids: [targetId, uid] });
-    if (!error) {
-      followers = Number(rows?.find((row) => row.id === targetId)?.followers ?? 0);
-      following_count = Number(rows?.find((row) => row.id === uid)?.following ?? 0);
-    }
-  } catch {
-    // The row mutation already succeeded; realtime/count hooks will retry.
-  }
-
-  return { following: on, followers, following_count };
+  return {
+    following: Boolean(result.following),
+    followers: Number(result.followers ?? 0),
+    following_count: Number(result.following_count ?? 0),
+  };
 }
 
 export async function removeFollower(ownerId: string, followerId: string) {
