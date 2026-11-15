@@ -13,6 +13,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { supabase } from "@/integrations/supabase/client";
+import { subscribeToMediaInteractionChanges } from "@/lib/media-interaction-realtime";
 import {
   announceVideoCreatorMuted,
   announceVideoPostSuppressed,
@@ -415,27 +416,43 @@ function VideoRouteComponent() {
     if (!video || !isCurrentVideo) return;
 
     let active = true;
-    setIsReactionStateLoading(true);
-    void getVideoReactionState(video.id)
-      .then((state) => {
-        if (!active) return;
-        setLikeOverride({
-          videoId: video.id,
-          liked: state.liked,
-          count: state.likeCount,
+    let requestVersion = 0;
+    let refreshTimer: number | undefined;
+    const refreshReactionState = (initial = false) => {
+      const currentRequest = ++requestVersion;
+      if (initial) setIsReactionStateLoading(true);
+      void getVideoReactionState(video.id)
+        .then((state) => {
+          if (!active || currentRequest !== requestVersion) return;
+          setLikeOverride({
+            videoId: video.id,
+            liked: state.liked,
+            count: state.likeCount,
+          });
+          setDisliked(state.disliked);
+          setDislikeCount(state.dislikeCount);
+        })
+        .catch((error) => {
+          console.warn("Unable to refresh video reaction counts:", error);
+        })
+        .finally(() => {
+          if (active && currentRequest === requestVersion) {
+            setIsReactionStateLoading(false);
+          }
         });
-        setDisliked(state.disliked);
-        setDislikeCount(state.dislikeCount);
-      })
-      .catch((error) => {
-        console.warn("Unable to load video reaction counts:", error);
-      })
-      .finally(() => {
-        if (active) setIsReactionStateLoading(false);
-      });
+    };
+
+    refreshReactionState(true);
+    const unsubscribeFromInteractions = subscribeToMediaInteractionChanges(() => {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => refreshReactionState(), 400);
+    });
 
     return () => {
       active = false;
+      requestVersion += 1;
+      window.clearTimeout(refreshTimer);
+      unsubscribeFromInteractions();
     };
   }, [isCurrentVideo, user?.id, video?.id]);
 

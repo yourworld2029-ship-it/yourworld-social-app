@@ -3,6 +3,7 @@ import { canPersistChatSnapshot, chatConversationHintKey, immediateChatPeerId, p
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { mediaApiUrl } from "@/lib/media-api-url";
+import { subscribeToMediaInteractionChanges } from "@/lib/media-interaction-realtime";
 import {
   announcePostDeletedFromRealtime,
   isPostDeleted,
@@ -933,6 +934,7 @@ export function useSocialPosts(
     window.addEventListener(PUBLISHED_POST_EVENT, onPublishedPost);
     window.addEventListener(VIDEO_FEED_SUPPRESSION_EVENT, onVideoFeedSuppression);
     let channel: ReturnType<typeof supabase.channel> | null = null;
+    let unsubscribeFromMediaInteractions = () => {};
     // Subscribe after first paint so the socket handshake doesn't delay render.
     const boot = window.setTimeout(() => {
       channel = supabase
@@ -941,10 +943,14 @@ export function useSocialPosts(
         .on("postgres_changes", { event: "*", schema: "public", table: "likes" }, queue)
         .on("postgres_changes", { event: "*", schema: "public", table: "comments" }, queue)
         .subscribe();
+      if (kind !== "post") {
+        unsubscribeFromMediaInteractions = subscribeToMediaInteractionChanges(queue);
+      }
     }, 300);
     return () => {
       window.clearTimeout(boot);
       window.clearTimeout(timer);
+      unsubscribeFromMediaInteractions();
       unsubscribeFromDeletes();
       window.removeEventListener(OPTIMISTIC_POST_EVENT, onOptimisticPost);
       window.removeEventListener(PUBLISHED_POST_EVENT, onPublishedPost);

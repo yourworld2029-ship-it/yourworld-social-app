@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { subscribeToMediaInteractionChanges } from "@/lib/media-interaction-realtime";
 import {
   announcePostDeletedFromRealtime,
   isPostDeleted,
@@ -1290,17 +1291,20 @@ export function useLongVideos() {
       onLongVideoCreatorVisibilityChange,
     );
     let channel: ReturnType<typeof supabase.channel> | null = null;
+    let unsubscribeFromMediaInteractions = () => {};
     const boot = window.setTimeout(() => {
       channel = supabase
         .channel("long-videos")
         .on("postgres_changes", { event: "*", schema: "public", table: "posts" }, onPostsChange)
         .on("postgres_changes", { event: "*", schema: "public", table: "likes" }, queue)
-       .on("postgres_changes", { event: "*", schema: "public", table: "comments" }, queue)
+        .on("postgres_changes", { event: "*", schema: "public", table: "comments" }, queue)
         .subscribe();
+      unsubscribeFromMediaInteractions = subscribeToMediaInteractionChanges(queue);
     }, 300);
     return () => {
       window.clearTimeout(boot);
       window.clearTimeout(timer);
+      unsubscribeFromMediaInteractions();
       unsubscribeFromDeletes();
       window.removeEventListener(PUBLISHED_POST_EVENT, onPublishedPost);
       window.removeEventListener(VIDEO_FEED_SUPPRESSION_EVENT, onVideoFeedSuppression);
