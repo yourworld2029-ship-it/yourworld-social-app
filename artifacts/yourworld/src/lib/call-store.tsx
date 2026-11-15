@@ -51,6 +51,7 @@ import {
   isCallMediaPermissionError,
   classifyCallNetwork,
   collectCallPacketLoss,
+  optimizeCallSdp,
   prioritizeCallAudioSender,
   preferHardwareFriendlyCallVideoCodecs,
   setCallVideoTransmissionPaused,
@@ -65,7 +66,6 @@ import {
   type CallAudioRoute,
 } from "@/lib/call-audio-routing";
 import {
-  getAdaptivePerformanceSnapshot,
   useAdaptivePerformance,
 } from "@/lib/adaptive-performance";
 import {
@@ -246,106 +246,6 @@ function asIceCandidate(value: unknown): RTCIceCandidateInit | null {
     (candidate.usernameFragment !== undefined && typeof candidate.usernameFragment !== "string")
   ) return null;
   return candidate as RTCIceCandidateInit;
-}
-
-function optimizeCallSdp(sdp: string) {
-  const maxVideoKbps = Math.max(
-    300,
-    Math.round(getAdaptivePerformanceSnapshot().videoBitrate / 1_000),
-  );
-  const startVideoKbps = Math.max(200, Math.round(maxVideoKbps * 0.65));
-  const minVideoKbps = Math.max(100, Math.round(maxVideoKbps * 0.4));
-  const lines = sdp.split("\r\n");
-  const qualityPayloads = new Set<string>();
-  const opusPayloads = new Set<string>();
-  const opusFmtpPayloads = new Set<string>();
-  let mediaSection: "audio" | "video" | null = null;
-  for (const line of lines) {
-    if (line.startsWith("m=audio ")) mediaSection = "audio";
-    else if (line.startsWith("m=video ")) mediaSection = "video";
-    else if (line.startsWith("m=")) mediaSection = null;
-    if (mediaSection !== "audio") continue;
-    const rtpmap = /^a=rtpmap:(\d+)\s+([^/]+)\//i.exec(line);
-    if (rtpmap && /^opus$/i.test(rtpmap[2])) opusPayloads.add(rtpmap[1]);
-    const fmtp = /^a=fmtp:(\d+)\s+/.exec(line);
-    if (fmtp && opusPayloads.has(fmtp[1])) opusFmtpPayloads.add(fmtp[1]);
-  }
-
-  let inVideoSection = false;
-  let hasVideoBitrate = false;
-  const output: string[] = [];
-  for (const line of lines) {
-    if (line.startsWith("m=")) inVideoSection = line.startsWith("m=video ");
-    if (line.startsWith("m=audio ") && opusPayloads.size) {
-      const parts = line.trim().split(/\s+/);
-      const header = parts.slice(0, 3);
-      const payloads = parts.slice(3);
-      const orderedPayloads = [
-        ...payloads.filter((payload) => opusPayloads.has(payload)),
-        ...payloads.filter((payload) => !opusPayloads.has(payload)),
-      ];
-      output.push([...header, ...orderedPayloads].join(" "));
-      continue;
-    }
-    if (inVideoSection && line.startsWith("m=video ")) {
-      output.push(line);
-      output.push(`b=AS:${maxVideoKbps}`);
-      hasVideoBitrate = true;
-      continue;
-    }
-    if (inVideoSection && line.startsWith("a=rtpmap:")) {
-      const match = /^a=rtpmap:(\d+)\s+([^/]+)\//i.exec(line);
-      if (match && /^(VP8|VP9|H264)$/i.test(match[2])) {
-        qualityPayloads.add(match[1]);
-      }
-    }
-    if (inVideoSection && line.startsWith("b=")) {
-      if (line.startsWith("b=AS:")) {
-        if (!hasVideoBitrate) output.push(`b=AS:${maxVideoKbps}`);
-        hasVideoBitrate = true;
-      } else {
-        output.push(line);
-      }
-      continue;
-    }
-    if (inVideoSection && line.startsWith("a=fmtp:")) {
-      const match = /^a=fmtp:(\d+)\s*(.*)$/.exec(line);
-      if (match && qualityPayloads.has(match[1])) {
-        const params = match[2];
-        if (!params.includes("x-google-max-bitrate")) {
-          output.push(
-            `${line};x-google-start-bitrate=${startVideoKbps};x-google-min-bitrate=${minVideoKbps};x-google-max-bitrate=${maxVideoKbps}`,
-          );
-          continue;
-        }
-      }
-    }
-    if (!inVideoSection && opusPayloads.has((/^a=fmtp:(\d+)\s*/.exec(line) ?? [])[1] ?? "")) {
-      const match = /^a=fmtp:(\d+)\s*(.*)$/.exec(line);
-      if (match) {
-        const params = match[2]
-          .split(";")
-          .map((param) => param.trim())
-          .filter((param) => param && !/^minptime=/i.test(param) && !/^useinbandfec=/i.test(param));
-        output.push(`a=fmtp:${match[1]} ${[...params, "minptime=10", "useinbandfec=1"].join(";")}`);
-        continue;
-      }
-    }
-    if (
-      !inVideoSection &&
-      line.startsWith("a=rtpmap:") &&
-      opusPayloads.has((/^a=rtpmap:(\d+)\s+/.exec(line) ?? [])[1] ?? "")
-    ) {
-      const payload = (/^a=rtpmap:(\d+)\s+/.exec(line) ?? [])[1];
-      output.push(line);
-      if (!opusFmtpPayloads.has(payload)) {
-        output.push(`a=fmtp:${payload} minptime=10;useinbandfec=1`);
-      }
-      continue;
-    }
-    output.push(line);
-  }
-  return output.join("\r\n");
 }
 
 function optimizedSessionDescription(
@@ -967,14 +867,29 @@ export function CallProvider({ children }: { children: ReactNode }) {
     }
     lowBandwidthCallRef.current = false;
     incomingVideoPaused.current = false;
+    const pc = pcRef.current;
+    if (pc) {
+      pc.onicecandidate = null;
+      pc.oniceconnectionstatechange = null;
+      pc.ontrack = null;
+      pc.onconnectionstatechange = null;
+      pc.getSenders().forEach((sender) => sender.track?.stop());
+      pc.getReceivers().forEach((receiver) => receiver.track.stop());
+      pcRef.current = null;
+      try { pc.close(); } catch { /* ignore */ }
+    }
     videoEffectPipeline.current?.stop();
     videoEffectPipeline.current = null;
+    cameraSourceTrack.current?.stop();
     cameraSourceTrack.current = null;
     localStream.current?.getTracks().forEach((t) => t.stop());
     localStream.current = null;
     // Release the remote tracks too, otherwise the camera/mic indicator can
     // linger and the streams stay referenced by the media elements.
-    remoteStream.current?.getTracks().forEach((t) => t.stop());
+    remoteStream.current?.getTracks().forEach((track) => {
+      if (track.kind === "video") track.onunmute = null;
+      track.stop();
+    });
     remoteStream.current = null;
     for (const el of [localVideo.current, remoteVideo.current, remoteAudio.current]) {
       if (el) {
@@ -982,17 +897,6 @@ export function CallProvider({ children }: { children: ReactNode }) {
         el.srcObject = null;
       }
     }
-    const pc = pcRef.current;
-    if (pc) {
-      pc.onicecandidate = null;
-      pc.oniceconnectionstatechange = null;
-      pc.ontrack = null;
-      pc.onconnectionstatechange = null;
-      pc.getSenders().forEach((s) => s.track?.stop());
-      pc.getReceivers().forEach((r) => r.track?.stop());
-      try { pc.close(); } catch { /* ignore */ }
-    }
-    pcRef.current = null;
     pendingLocalIce.current = [];
     if (!options?.keepSignal) {
       if (sigRef.current) {
@@ -2734,18 +2638,18 @@ export function CallProvider({ children }: { children: ReactNode }) {
                     ? "absolute right-4 top-28 z-20 h-40 w-28 cursor-pointer rounded-2xl border border-white/20 object-cover shadow-2xl transition-all duration-500 active:scale-95"
                     : "call-remote-video absolute inset-0 z-0 h-full w-full bg-black object-cover transition-opacity duration-500"
                 }
-                style={
-                  swapped
-                    ? undefined
+                style={{
+                  transform: "translateZ(0)",
+                  ...(swapped
+                    ? {}
                     : {
                         width: "100%",
                         height: "100%",
                         objectFit: "cover",
-                        transform: "translateZ(0)",
                         opacity: remoteVideoReady ? 1 : 0,
                         pointerEvents: remoteVideoReady ? "auto" : "none",
-                      }
-                }
+                      }),
+                }}
               />
               <div
                 role={remoteVideoReady ? "button" : undefined}
@@ -2801,7 +2705,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
                     width: "100%",
                     height: "100%",
                     objectFit: "cover",
-                    transform: facingMode === "user" ? "scaleX(-1)" : "none",
+                    transform: facingMode === "user" ? "translateZ(0) scaleX(-1)" : "translateZ(0)",
                   }}
                 />
               </div>

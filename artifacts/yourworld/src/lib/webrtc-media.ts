@@ -56,7 +56,7 @@ function callVideoCaptureProfiles(facingMode: CallFacingMode): MediaTrackConstra
       facingMode: { ideal: facingMode },
       width: { ideal: 640 },
       height: { ideal: 480 },
-      frameRate: { ideal: 24 },
+      frameRate: { ideal: 24, max: 24 },
     },
   ];
 }
@@ -67,7 +67,7 @@ export function callVideoConstraints(
   return {
     width: { ideal: 1280, min: 720 },
     height: { ideal: 720, min: 480 },
-    frameRate: { ideal: 30, min: 24 },
+    frameRate: { ideal: 24, max: 24 },
     facingMode: { ideal: facingMode },
   };
 }
@@ -143,6 +143,7 @@ export function getCallVideo(
 }
 
 type TunedEncoding = RTCRtpEncodingParameters & {
+  minBitrate?: number;
   networkPriority?: "very-low" | "low" | "medium" | "high";
 };
 
@@ -327,10 +328,9 @@ export function callVideoScaleTo240p(track?: MediaStreamTrack | null): number {
 }
 
 /**
- * Preserve the normal capture profile, lowering only the transmitted layer
- * to 240p/15fps when sustained RTP loss is detected.
- * The fallback removes networkPriority for browsers that reject that optional
- * encoding field while preserving the bitrate and priority settings.
+ * Keep 720p resolution and 24fps with a 250-950kbps sender range. On browsers
+ * that reject optional encoding fields, retry without networkPriority, then
+ * without minBitrate while preserving the maximum bitrate and resolution.
  */
 export async function tuneCallVideoSender(
   sender: RTCRtpSender,
@@ -339,41 +339,47 @@ export async function tuneCallVideoSender(
   if (sender.track?.kind !== "video") return;
   const current = sender.getParameters();
   const encodings = current.encodings?.length ? current.encodings : [{}];
-  const scaleResolutionDownBy = lowBandwidth
-    ? callVideoScaleTo240p(sender.track)
-    : 1;
   const tuned = encodings.map(
     (encoding) =>
       ({
         ...encoding,
-        maxBitrate: lowBandwidth ? 150_000 : 2_500_000,
-        maxFramerate: lowBandwidth ? 15 : 30,
-        priority: lowBandwidth ? "low" : "high",
+        minBitrate: 250_000,
+        maxBitrate: 950_000,
+        maxFramerate: 24,
+        priority: "high",
         networkPriority: lowBandwidth ? "low" : "high",
-        scaleResolutionDownBy,
+        scaleResolutionDownBy: 1,
       }) as TunedEncoding,
   );
 
+  const applyParameters = async (encodingsToApply: RTCRtpEncodingParameters[]) => {
+    const parameters = sender.getParameters();
+    parameters.encodings = encodingsToApply;
+    parameters.degradationPreference = "maintain-resolution";
+    await sender.setParameters(parameters);
+  };
+
   try {
-    current.encodings = tuned;
-    current.degradationPreference = lowBandwidth ? "balanced" : "maintain-resolution";
-    await sender.setParameters(current);
+    await applyParameters(tuned);
   } catch {
-    const fallback = sender.getParameters();
-    fallback.encodings = tuned.map(({ networkPriority: _networkPriority, ...encoding }) => encoding);
-    fallback.degradationPreference = lowBandwidth ? "balanced" : "maintain-resolution";
     try {
-      await sender.setParameters(fallback);
+      await applyParameters(
+        tuned.map(({ networkPriority: _networkPriority, ...encoding }) => encoding),
+      );
     } catch {
-      // The browser may expose a read-only sender profile; the call remains
-      // usable with its negotiated defaults.
+      try {
+        await applyParameters(
+          tuned.map(({ networkPriority: _networkPriority, minBitrate: _minBitrate, ...encoding }) => encoding),
+        );
+      } catch {
+        // Unsupported optional sender fields must not interrupt call media.
+      }
     }
   }
 }
 
 /**
- * Prefer widely hardware-accelerated H.264/VP8 when the runtime supports
- * codec preferences, while retaining every other codec as a compatibility
+ * Prefer H.264, then VP9, while retaining every other codec as a compatibility
  * fallback. Actual hardware selection remains browser/device managed.
  */
 export function preferHardwareFriendlyCallVideoCodecs(
@@ -382,9 +388,9 @@ export function preferHardwareFriendlyCallVideoCodecs(
   const capabilities = globalThis.RTCRtpSender?.getCapabilities?.("video");
   if (!capabilities?.codecs?.length) return;
 
-  const preferred = capabilities.codecs.filter((codec) =>
-    /^video\/(h264|vp8)$/i.test(codec.mimeType),
-  );
+  const h264 = capabilities.codecs.filter((codec) => /^video\/h264$/i.test(codec.mimeType));
+  const vp9 = capabilities.codecs.filter((codec) => /^video\/vp9$/i.test(codec.mimeType));
+  const preferred = [...h264, ...vp9];
   if (!preferred.length) return;
   const preferredSet = new Set(preferred);
   const codecs = [...preferred, ...capabilities.codecs.filter((codec) => !preferredSet.has(codec))];
@@ -399,9 +405,116 @@ export function preferHardwareFriendlyCallVideoCodecs(
   }
 }
 
+export function optimizeCallSdp(sdp: string) {
+  const maxVideoKbps = 950;
+  const startVideoKbps = 650;
+  const minVideoKbps = 250;
+  const lines = sdp.split(/\r?\n/);
+  const qualityPayloads = new Set<string>();
+  const opusPayloads = new Set<string>();
+  const opusFmtpPayloads = new Set<string>();
+  let mediaSection: "audio" | "video" | null = null;
+  for (const line of lines) {
+    if (line.startsWith("m=audio ")) mediaSection = "audio";
+    else if (line.startsWith("m=video ")) mediaSection = "video";
+    else if (line.startsWith("m=")) mediaSection = null;
+    if (mediaSection !== "audio") continue;
+    const rtpmap = /^a=rtpmap:(\d+)\s+([^/]+)\//i.exec(line);
+    if (rtpmap && /^opus$/i.test(rtpmap[2])) opusPayloads.add(rtpmap[1]);
+    const fmtp = /^a=fmtp:(\d+)\s+/.exec(line);
+    if (fmtp && opusPayloads.has(fmtp[1])) opusFmtpPayloads.add(fmtp[1]);
+  }
+
+  let inVideoSection = false;
+  let hasVideoBitrate = false;
+  const output: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith("m=")) inVideoSection = line.startsWith("m=video ");
+    if (line.startsWith("m=audio ") && opusPayloads.size) {
+      const parts = line.trim().split(/\s+/);
+      const header = parts.slice(0, 3);
+      const payloads = parts.slice(3);
+      const orderedPayloads = [
+        ...payloads.filter((payload) => opusPayloads.has(payload)),
+        ...payloads.filter((payload) => !opusPayloads.has(payload)),
+      ];
+      output.push([...header, ...orderedPayloads].join(" "));
+      continue;
+    }
+    if (inVideoSection && line.startsWith("m=video ")) {
+      output.push(line);
+      output.push(`b=AS:${maxVideoKbps}`);
+      hasVideoBitrate = true;
+      continue;
+    }
+    if (inVideoSection && line.startsWith("a=rtpmap:")) {
+      const match = /^a=rtpmap:(\d+)\s+([^/]+)\//i.exec(line);
+      if (match && /^(VP8|VP9|H264)$/i.test(match[2])) {
+        qualityPayloads.add(match[1]);
+      }
+    }
+    if (inVideoSection && line.startsWith("b=")) {
+      if (line.startsWith("b=AS:")) {
+        if (!hasVideoBitrate) output.push(`b=AS:${maxVideoKbps}`);
+        hasVideoBitrate = true;
+      } else {
+        output.push(line);
+      }
+      continue;
+    }
+    if (inVideoSection && line.startsWith("a=fmtp:")) {
+      const match = /^a=fmtp:(\d+)\s*(.*)$/.exec(line);
+      if (match && qualityPayloads.has(match[1])) {
+        const params = match[2]
+          .split(";")
+          .map((param) => param.trim())
+          .filter((param) => param && !/^x-google-(?:start|min|max)-bitrate=/i.test(param));
+        output.push(
+          `a=fmtp:${match[1]} ${[...params, `x-google-start-bitrate=${startVideoKbps}`, `x-google-min-bitrate=${minVideoKbps}`, `x-google-max-bitrate=${maxVideoKbps}`].join(";")}`,
+        );
+        continue;
+      }
+    }
+    if (!inVideoSection && opusPayloads.has((/^a=fmtp:(\d+)\s*/.exec(line) ?? [])[1] ?? "")) {
+      const match = /^a=fmtp:(\d+)\s*(.*)$/.exec(line);
+      if (match) {
+        const params = match[2]
+          .split(";")
+          .map((param) => param.trim())
+          .filter(
+            (param) =>
+              param &&
+              !/^minptime=/i.test(param) &&
+              !/^useinbandfec=/i.test(param) &&
+              !/^usedtx=/i.test(param) &&
+              !/^maxaveragebitrate=/i.test(param),
+          );
+        output.push(
+          `a=fmtp:${match[1]} ${[...params, "minptime=10", "useinbandfec=1", "usedtx=1", "maxaveragebitrate=24000"].join(";")}`,
+        );
+        continue;
+      }
+    }
+    if (
+      !inVideoSection &&
+      line.startsWith("a=rtpmap:") &&
+      opusPayloads.has((/^a=rtpmap:(\d+)\s+/.exec(line) ?? [])[1] ?? "")
+    ) {
+      const payload = (/^a=rtpmap:(\d+)\s+/.exec(line) ?? [])[1];
+      output.push(line);
+      if (!opusFmtpPayloads.has(payload)) {
+        output.push(`a=fmtp:${payload} minptime=10;useinbandfec=1;usedtx=1;maxaveragebitrate=24000`);
+      }
+      continue;
+    }
+    output.push(line);
+  }
+  return output.join("\r\n");
+}
+
 export async function prioritizeCallAudioSender(
   sender: RTCRtpSender,
-  lowBandwidth = false,
+  _lowBandwidth = false,
 ): Promise<void> {
   if (sender.track?.kind !== "audio") return;
   const current = sender.getParameters();
@@ -410,7 +523,7 @@ export async function prioritizeCallAudioSender(
     const { maxBitrate: _previousMaxBitrate, ...rest } = encoding;
     return {
       ...rest,
-      ...(lowBandwidth ? { maxBitrate: 10_000 } : {}),
+      maxBitrate: 24_000,
       priority: "high",
       networkPriority: "high",
     } as TunedEncoding;

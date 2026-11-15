@@ -6,6 +6,7 @@ import {
   classifyCallNetwork,
   collectCallNetworkMetrics,
   collectCallPacketLoss,
+  optimizeCallSdp,
   preferHardwareFriendlyCallVideoCodecs,
   prioritizeCallAudioSender,
   setCallVideoTransmissionPaused,
@@ -118,32 +119,62 @@ test("video capture requests true 720p HD before its compatible SD fallback", ()
   assert.deepEqual(callVideoConstraints("user"), {
     width: { ideal: 1280, min: 720 },
     height: { ideal: 720, min: 480 },
-    frameRate: { ideal: 30, min: 24 },
+    frameRate: { ideal: 24, max: 24 },
     facingMode: { ideal: "user" },
   });
 });
 
-test("normal call video uses a 2.5Mbps maintain-resolution sender profile", async () => {
+test("normal call video uses a 950kbps 720p maintain-resolution profile", async () => {
   const fake = fakeSender("video");
   await tuneCallVideoSender(fake.sender, false);
   const parameters = fake.parameters();
-  assert.equal(parameters.encodings[0].maxBitrate, 2_500_000);
-  assert.equal(parameters.encodings[0].maxFramerate, 30);
-  assert.equal(parameters.encodings[0].scaleResolutionDownBy, 1);
+  const encoding = parameters.encodings[0] as RTCRtpEncodingParameters & { minBitrate?: number };
+  assert.equal(encoding.minBitrate, 250_000);
+  assert.equal(encoding.maxBitrate, 950_000);
+  assert.equal(encoding.maxFramerate, 24);
+  assert.equal(encoding.scaleResolutionDownBy, 1);
   assert.equal(parameters.degradationPreference, "maintain-resolution");
 });
 
-test("weak-network video is capped at 150kbps and 15fps with lower transport priority", async () => {
+test("weak-network calls keep the HD bitrate cap and resolution preference", async () => {
   const fake = fakeSender("video");
   await tuneCallVideoSender(fake.sender, true);
-  const encoding = fake.parameters().encodings[0];
-  assert.equal(encoding.maxBitrate, 150_000);
-  assert.equal(encoding.maxFramerate, 15);
-  assert.equal(encoding.priority, "low");
-  assert.ok((encoding.scaleResolutionDownBy ?? 0) >= 3);
+  const parameters = fake.parameters();
+  const encoding = parameters.encodings[0] as RTCRtpEncodingParameters & { minBitrate?: number };
+  assert.equal(encoding.minBitrate, 250_000);
+  assert.equal(encoding.maxBitrate, 950_000);
+  assert.equal(encoding.maxFramerate, 24);
+  assert.equal(encoding.scaleResolutionDownBy, 1);
+  assert.equal(encoding.priority, "high");
+  assert.equal(encoding.networkPriority, "low");
+  assert.equal(parameters.degradationPreference, "maintain-resolution");
 });
 
-test("call video prefers H.264 and VP8 while retaining compatibility codecs", () => {
+test("unsupported minimum-bitrate fields fall back without losing the 950kbps cap", async () => {
+  let parameters = {
+    encodings: [{}],
+    codecs: [],
+    headerExtensions: [],
+    rtcp: {},
+    transactionId: "test",
+  } as RTCRtpSendParameters;
+  const sender = {
+    track: { kind: "video", getSettings: () => ({ width: 1280, height: 720 }) },
+    getParameters: () => structuredClone(parameters),
+    setParameters: async (next: RTCRtpSendParameters) => {
+      if (next.encodings.some((encoding) => "minBitrate" in encoding)) {
+        throw new TypeError("minBitrate is unsupported");
+      }
+      parameters = structuredClone(next);
+    },
+  } as unknown as RTCRtpSender;
+
+  await tuneCallVideoSender(sender);
+  assert.equal(parameters.encodings[0].maxBitrate, 950_000);
+  assert.equal(parameters.degradationPreference, "maintain-resolution");
+});
+
+test("call video prefers H.264 then VP9 while retaining compatibility codecs", () => {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, "RTCRtpSender");
   const selected: string[] = [];
   Object.defineProperty(globalThis, "RTCRtpSender", {
@@ -176,16 +207,37 @@ test("call video prefers H.264 and VP8 while retaining compatibility codecs", ()
       delete (globalThis as { RTCRtpSender?: unknown }).RTCRtpSender;
     }
   }
-  assert.deepEqual(selected, ["video/H264", "video/VP8", "video/VP9", "video/rtx"]);
+  assert.deepEqual(selected, ["video/H264", "video/VP9", "video/rtx", "video/VP8"]);
 });
 
-test("audio remains high priority at 10kbps and returns to uncapped adaptive bitrate", async () => {
+test("audio sender is capped at 24kbps with high voice priority", async () => {
   const fake = fakeSender("audio");
   await prioritizeCallAudioSender(fake.sender, true);
-  assert.equal(fake.parameters().encodings[0].maxBitrate, 10_000);
+  assert.equal(fake.parameters().encodings[0].maxBitrate, 24_000);
   assert.equal(fake.parameters().encodings[0].priority, "high");
   await prioritizeCallAudioSender(fake.sender, false);
-  assert.equal(fake.parameters().encodings[0].maxBitrate, undefined);
+  assert.equal(fake.parameters().encodings[0].maxBitrate, 24_000);
+});
+
+test("call SDP caps video at 950kbps and enables Opus DTX at 24kbps", () => {
+  const source = [
+    "v=0",
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111 0",
+    "a=rtpmap:111 opus/48000/2",
+    "a=fmtp:111 minptime=20;useinbandfec=0;usedtx=0;maxaveragebitrate=64000",
+    "m=video 9 UDP/TLS/RTP/SAVPF 96",
+    "a=rtpmap:96 VP8/90000",
+    "a=fmtp:96 x-google-max-bitrate=2500",
+    "",
+  ].join("\r\n");
+  const optimized = optimizeCallSdp(source);
+  assert.match(optimized, /b=AS:950/);
+  assert.match(optimized, /x-google-min-bitrate=250/);
+  assert.match(optimized, /x-google-max-bitrate=950/);
+  assert.match(optimized, /usedtx=1/);
+  assert.match(optimized, /maxaveragebitrate=24000/);
+  assert.doesNotMatch(optimized, /usedtx=0|maxaveragebitrate=64000/);
+  assert.equal(optimizeCallSdp(optimized), optimized);
 });
 
 test("critical fallback suspends only video transmission and can resume it", async () => {
