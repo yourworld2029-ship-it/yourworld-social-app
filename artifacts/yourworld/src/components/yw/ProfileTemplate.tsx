@@ -482,8 +482,8 @@ export function ProfileTemplate({
               label="Posts"
               value={postCount === null ? "…" : formatCount(postCount)}
             />
-            <Stat label="Followers" value={counts.followers === null ? "—" : formatCount(counts.followers)} onClick={onFollowersClick} />
-            <Stat label="Following" value={counts.following === null ? "—" : formatCount(counts.following)} onClick={onFollowingClick} />
+            <Stat label="Followers" value={counts.followers === null ? "—" : counts.followers.toLocaleString()} onClick={onFollowersClick} />
+            <Stat label="Following" value={counts.following === null ? "—" : counts.following.toLocaleString()} onClick={onFollowingClick} />
           </dl>
 
           <div className="col-span-2 min-w-0">
@@ -635,6 +635,7 @@ export function ProfileTemplate({
         userId={userId}
         tab={listTab}
         onTabChange={onListTabChange}
+        counts={counts}
         canViewConnections={isOwner || !privateAccount || canViewConnections}
         lockedMessage={connectionsLockedMessage}
       />

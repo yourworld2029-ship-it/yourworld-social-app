@@ -18,8 +18,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
 import {
+  announceFollowCountChange,
   removeFollower,
   useFollowList,
+  type FollowCounts,
   type FollowUser,
 } from "@/lib/follow-data";
 import { sortFollowUsers, type FollowListSort } from "@/lib/connections-policy";
@@ -35,6 +37,7 @@ export function FollowListDialog({
   userId,
   tab,
   onTabChange,
+  counts,
   canViewConnections,
   lockedMessage,
 }: {
@@ -43,6 +46,7 @@ export function FollowListDialog({
   userId: string | null;
   tab: "followers" | "following";
   onTabChange: (t: "followers" | "following") => void;
+  counts: Pick<FollowCounts, "followers" | "following">;
   canViewConnections: boolean;
   lockedMessage?: string;
 }) {
@@ -67,8 +71,12 @@ export function FollowListDialog({
           }}
         >
           <TabsList className="mx-5 grid w-[calc(100%-2.5rem)] grid-cols-2 rounded-full">
-            <TabsTrigger value="followers" className="rounded-full">Followers</TabsTrigger>
-            <TabsTrigger value="following" className="rounded-full">Following</TabsTrigger>
+            <TabsTrigger value="followers" className="rounded-full">
+              Followers ({counts.followers?.toLocaleString() ?? "—"})
+            </TabsTrigger>
+            <TabsTrigger value="following" className="rounded-full">
+              Following ({counts.following?.toLocaleString() ?? "—"})
+            </TabsTrigger>
           </TabsList>
           <TabsContent value="followers" className="mt-0">
             <List
@@ -140,6 +148,9 @@ function List({
   const { following, toggleFollow } = useYw();
   const { user: viewer, requestAuthAction } = useAuth();
   const navigate = useNavigate();
+  const [optimisticallyRemovedIds, setOptimisticallyRemovedIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const isMyConnections = Boolean(viewer?.id && userId === viewer.id);
   const sortedUsers = useMemo(
     () => sortFollowUsers(users, kind === "followers" ? sort : "default"),
@@ -148,13 +159,14 @@ function List({
   const normalizedSearch = searchQuery.trim().replace(/^@+/, "").toLowerCase();
   const visibleUsers = useMemo(
     () => sortedUsers.filter((user) => {
+      if (optimisticallyRemovedIds.has(user.id)) return false;
       if (!normalizedSearch) return true;
       return (
         user.display_name.toLowerCase().includes(normalizedSearch) ||
         user.username.toLowerCase().includes(normalizedSearch)
       );
     }),
-    [normalizedSearch, sortedUsers],
+    [normalizedSearch, optimisticallyRemovedIds, sortedUsers],
   );
 
   const openMessage = (targetId: string) => {
@@ -173,17 +185,44 @@ function List({
       requestAuthAction({ type: "follow-user", targetId: target.id });
       return;
     }
+    setOptimisticallyRemovedIds((current) => {
+      if (!current.has(target.id)) return current;
+      const next = new Set(current);
+      next.delete(target.id);
+      return next;
+    });
     const changed = await toggleFollow(target.id);
     if (changed) onRefresh();
   };
 
   const removeUserFollower = async (target: FollowUser) => {
     if (!viewer || !userId || !isMyConnections) return;
+    setOptimisticallyRemovedIds((current) => new Set(current).add(target.id));
+    announceFollowCountChange(userId, { followersDelta: -1 });
+    announceFollowCountChange(target.id, { followingDelta: -1 });
     try {
-      await removeFollower(userId, target.id);
+      const removed = await removeFollower(userId, target.id);
+      if (!removed) {
+        announceFollowCountChange(userId, { followersDelta: 1 });
+        announceFollowCountChange(target.id, { followingDelta: 1 });
+        setOptimisticallyRemovedIds((current) => {
+          const next = new Set(current);
+          next.delete(target.id);
+          return next;
+        });
+        onRefresh();
+        return;
+      }
       toast.success("Follower removed");
       onRefresh();
     } catch (cause) {
+      announceFollowCountChange(userId, { followersDelta: 1 });
+      announceFollowCountChange(target.id, { followingDelta: 1 });
+      setOptimisticallyRemovedIds((current) => {
+        const next = new Set(current);
+        next.delete(target.id);
+        return next;
+      });
       toast.error(cause instanceof Error ? cause.message : "Couldn't remove follower");
     }
   };
@@ -191,10 +230,17 @@ function List({
   const unfollowUser = async (target: FollowUser) => {
     if (!viewer) return;
     if (following[target.id]) {
+      setOptimisticallyRemovedIds((current) => new Set(current).add(target.id));
       const changed = await toggleFollow(target.id);
       if (changed) {
         toast.success("Unfollowed");
         onRefresh();
+      } else {
+        setOptimisticallyRemovedIds((current) => {
+          const next = new Set(current);
+          next.delete(target.id);
+          return next;
+        });
       }
     }
   };
@@ -351,47 +397,57 @@ function List({
                     </>
                   )
                 ) : isMyConnections && kind === "following" ? (
-                  <>
+                  following[person.id] ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="h-8 rounded-full px-3 text-xs"
+                        onClick={() => openMessage(person.id)}
+                      >
+                        <MessageCircle className="mr-1 h-3.5 w-3.5" />
+                        Message
+                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 rounded-full"
+                            aria-label={`More options for ${person.display_name}`}
+                          >
+                            <MoreVertical className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem onSelect={() => void unfollowUser(person)}>
+                            <UserMinus className="h-4 w-4" />
+                            Unfollow
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onSelect={() => void muteUser(person)}>
+                            <VolumeX className="h-4 w-4" />
+                            Mute
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            className="text-destructive focus:text-destructive"
+                            onSelect={() => void blockUser(person)}
+                          >
+                            <Ban className="h-4 w-4" />
+                            Block
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </>
+                  ) : (
                     <Button
                       size="sm"
-                      variant="secondary"
                       className="h-8 rounded-full px-3 text-xs"
-                      onClick={() => openMessage(person.id)}
+                      onClick={() => void followUser(person)}
                     >
-                      <MessageCircle className="mr-1 h-3.5 w-3.5" />
-                      Message
+                      Follow
                     </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-8 w-8 rounded-full"
-                          aria-label={`More options for ${person.display_name}`}
-                        >
-                          <MoreVertical className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => void unfollowUser(person)}>
-                          <UserMinus className="h-4 w-4" />
-                          Unfollow
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => void muteUser(person)}>
-                          <VolumeX className="h-4 w-4" />
-                          Mute
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          className="text-destructive focus:text-destructive"
-                          onSelect={() => void blockUser(person)}
-                        >
-                          <Ban className="h-4 w-4" />
-                          Block
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </>
+                  )
                 ) : (
                   <Button
                     size="sm"

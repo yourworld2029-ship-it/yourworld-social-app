@@ -10,7 +10,12 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { fetchMyFollowing, isRealUserId, setFollow } from "@/lib/follow-data";
+import {
+  announceFollowCountChange,
+  fetchMyFollowing,
+  isRealUserId,
+  setFollow,
+} from "@/lib/follow-data";
 
 
 type Toggles = Record<string, boolean>;
@@ -185,12 +190,22 @@ export function YwStoreProvider({ children }: { children: ReactNode }) {
     followingRef.current = optimisticFollowing;
     setFollowing(optimisticFollowing);
     pendingFollowTargetsRef.current.set(id, next);
+    const actorId = meRef.current;
+    const countDelta = next ? 1 : -1;
+    announceFollowCountChange(id, { followersDelta: countDelta });
+    if (actorId) {
+      announceFollowCountChange(actorId, { followingDelta: countDelta });
+    }
 
     const mutation = (async () => {
       try {
         await setFollow(id, next);
         return true;
       } catch (e: unknown) {
+        announceFollowCountChange(id, { followersDelta: -countDelta });
+        if (actorId) {
+          announceFollowCountChange(actorId, { followingDelta: -countDelta });
+        }
         const revertedFollowing = { ...followingRef.current };
         if (next) {
           delete revertedFollowing[id];

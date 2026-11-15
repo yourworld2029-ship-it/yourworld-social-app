@@ -25,6 +25,49 @@ const EMPTY_COUNTS: FollowCounts = {
   unavailable: false,
   error: null,
 };
+const FOLLOW_COUNT_CHANGE_EVENT = "yourworld:follow-count-change";
+
+type FollowCountChange = {
+  followers?: number;
+  following?: number;
+  followersDelta?: number;
+  followingDelta?: number;
+};
+
+export function applyFollowCountChange(
+  current: FollowCounts,
+  change: FollowCountChange,
+): FollowCounts {
+  const apply = (
+    value: number | null,
+    exact: number | undefined,
+    delta: number | undefined,
+  ) => {
+    if (typeof exact === "number" && Number.isFinite(exact)) {
+      return Math.max(0, Math.trunc(exact));
+    }
+    if (value !== null && typeof delta === "number" && Number.isFinite(delta)) {
+      return Math.max(0, value + Math.trunc(delta));
+    }
+    return value;
+  };
+
+  return {
+    ...current,
+    followers: apply(current.followers, change.followers, change.followersDelta),
+    following: apply(current.following, change.following, change.followingDelta),
+  };
+}
+
+export function announceFollowCountChange(
+  userId: string,
+  change: FollowCountChange,
+) {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(FOLLOW_COUNT_CHANGE_EVENT, { detail: { userId, change } }),
+  );
+}
 
 /** Ids the signed-in user currently follows. */
 export async function fetchMyFollowing(): Promise<string[]> {
@@ -80,10 +123,14 @@ export async function setFollow(targetId: string, on: boolean) {
   const result = data?.[0];
   if (!result) throw new Error("Follow update returned no result");
 
+  const followers = Number(result.followers ?? 0);
+  const following = Number(result.following_count ?? 0);
+  announceFollowCountChange(targetId, { followers });
+  announceFollowCountChange(uid, { following });
   return {
     following: Boolean(result.following),
-    followers: Number(result.followers ?? 0),
-    following_count: Number(result.following_count ?? 0),
+    followers,
+    following_count: following,
   };
 }
 
@@ -92,12 +139,14 @@ export async function removeFollower(ownerId: string, followerId: string) {
   if (!session.session?.user.id || session.session.user.id !== ownerId) {
     throw new Error("Only the account owner can remove a follower");
   }
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("follows")
     .delete()
     .eq("follower_id", followerId)
-    .eq("following_id", ownerId);
+    .eq("following_id", ownerId)
+    .select("id");
   if (error) throw error;
+  return Boolean(data?.length);
 }
 
 /** Live follower / following counts for a user, kept fresh via realtime. */
@@ -111,12 +160,7 @@ export function useFollowCounts(userId: string | null) {
       setData({ ...EMPTY_COUNTS, unavailable: Boolean(userId), error: userId ? "Invalid user id" : null });
       return;
     }
-    setData({
-      followers: null,
-      following: null,
-      unavailable: false,
-      error: null,
-    });
+    setData((current) => ({ ...current, unavailable: false, error: null }));
     const { data: rows, error } = await (supabase as unknown as {
       rpc: (name: string, args: { ids: string[] }) => PromiseLike<{
         data: Array<{ id: string; followers: number; following: number }> | null;
@@ -125,7 +169,7 @@ export function useFollowCounts(userId: string | null) {
     }).rpc("get_follow_counts", { ids: [userId] });
     if (generation !== requestGeneration.current) return;
     if (error) {
-      setData({ followers: null, following: null, unavailable: false, error: error.message });
+      setData((current) => ({ ...current, unavailable: false, error: error.message }));
       return;
     }
     const row = rows?.[0];
@@ -138,12 +182,23 @@ export function useFollowCounts(userId: string | null) {
   }, [userId]);
 
   useEffect(() => {
+    setData(EMPTY_COUNTS);
     void reload();
+    const onCountChange = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        userId?: string;
+        change?: FollowCountChange;
+      }>).detail;
+      if (!userId || detail?.userId !== userId || !detail.change) return;
+      setData((current) => applyFollowCountChange(current, detail.change!));
+    };
+    window.addEventListener(FOLLOW_COUNT_CHANGE_EVENT, onCountChange);
     const channel = supabase
       .channel(`follow-counts-${userId ?? "none"}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "follows" }, () => void reload())
       .subscribe();
     return () => {
+      window.removeEventListener(FOLLOW_COUNT_CHANGE_EVENT, onCountChange);
       void supabase.removeChannel(channel);
     };
   }, [userId, reload]);
