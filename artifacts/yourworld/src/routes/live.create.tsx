@@ -354,9 +354,9 @@ function LiveCreatePage() {
       >
         <AlertDialogContent className="border-white/10 bg-zinc-950 text-white">
           <AlertDialogHeader>
-            <AlertDialogTitle>1,000 followers required</AlertDialogTitle>
+            <AlertDialogTitle>500 followers required</AlertDialogTitle>
             <AlertDialogDescription className="text-white/65">
-              Aap pehle 1,000 followers pure karein, phir live ja sakte hain.
+              Aap pehle 500 followers pure karein, phir live ja sakte hain.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
