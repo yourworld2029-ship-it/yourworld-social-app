@@ -57,6 +57,7 @@ import {
 } from "@/lib/video-playback-engine";
 import {
   ArrowLeft,
+  Captions,
   Check,
   ChevronsLeft,
   ChevronsRight,
@@ -110,6 +111,12 @@ function levelForQuality(levels: Hls["levels"], quality: ManualPlayerQualityId) 
   const target = playerQualityShortSide(quality);
   if (!target || levels.length === 0) return -1;
   return selectHlsLevelAtOrBelow(levels, target);
+}
+
+function getCaptionTextTracks(video: HTMLVideoElement) {
+  return Array.from(video.textTracks).filter(
+    (track) => track.kind === "captions" || track.kind === "subtitles",
+  );
 }
 
 type GestureFeedback = {
@@ -516,6 +523,8 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     useState<QualityId | null>(null);
   const [hlsLevels, setHlsLevels] = useState<Hls["levels"]>([]);
   const [activeHlsHeight, setActiveHlsHeight] = useState<number | null>(null);
+  const [captionsAvailable, setCaptionsAvailable] = useState(false);
+  const [captionsEnabled, setCaptionsEnabled] = useState(false);
   const recommendedNextVideoRef = useRef<RecommendedLongVideo | null>(null);
   const dataSaverPreferenceRef = useRef<boolean | null>(null);
 
@@ -1484,6 +1493,8 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     setLoopVideo(false);
     setHlsLevels([]);
     setActiveHlsHeight(null);
+    setCaptionsAvailable(false);
+    setCaptionsEnabled(false);
     activeSourceRef.current = { id: activeVideoId, url: activeVideoUrl };
     video.addEventListener("loadedmetadata", restorePlayback, { once: true });
     try {
@@ -1511,6 +1522,14 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
                 hls.levels[hls.levels.length - 1]?.height ??
                 null,
             );
+            setCaptionsAvailable(hls.subtitleTracks.length > 0);
+          });
+          hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, (_event, data) => {
+            setCaptionsAvailable(data.subtitleTracks.length > 0);
+            if (data.subtitleTracks.length === 0) setCaptionsEnabled(false);
+          });
+          hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, (_event, data) => {
+            setCaptionsEnabled(data.id >= 0 && hls.subtitleDisplay);
           });
           hls.on(Hls.Events.LEVEL_SWITCHED, (_event, data) => {
             setActiveHlsHeight(hls.levels[data.level]?.height ?? null);
@@ -1601,6 +1620,31 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     setCurrentTime,
     setDuration,
   ]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const syncCaptionAvailability = () => {
+      const hlsHasCaptions = Boolean(hlsRef.current?.subtitleTracks.length);
+      const nativeTracks = getCaptionTextTracks(video);
+      setCaptionsAvailable(hlsHasCaptions || nativeTracks.length > 0);
+      if (!hlsRef.current) {
+        setCaptionsEnabled(nativeTracks.some((track) => track.mode === "showing"));
+      }
+    };
+
+    video.textTracks.addEventListener("addtrack", syncCaptionAvailability);
+    video.textTracks.addEventListener("change", syncCaptionAvailability);
+    video.addEventListener("loadedmetadata", syncCaptionAvailability);
+    syncCaptionAvailability();
+
+    return () => {
+      video.textTracks.removeEventListener("addtrack", syncCaptionAvailability);
+      video.textTracks.removeEventListener("change", syncCaptionAvailability);
+      video.removeEventListener("loadedmetadata", syncCaptionAvailability);
+    };
+  }, [activeVideoId, activeVideoUrl]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -2073,6 +2117,47 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
     if (!video) return;
     video.muted = !video.muted;
     setIsMuted(video.muted);
+    markControlsActivity();
+  }, [markControlsActivity]);
+
+  const toggleCaptions = useCallback(() => {
+    const hls = hlsRef.current;
+    if (hls?.subtitleTracks.length) {
+      const currentlyEnabled = hls.subtitleTrack >= 0 && hls.subtitleDisplay;
+      if (currentlyEnabled) {
+        hls.subtitleDisplay = false;
+        setCaptionsEnabled(false);
+      } else {
+        const selectedTrack =
+          hls.subtitleTrack >= 0
+            ? hls.subtitleTrack
+            : (hls.subtitleTracks.find((track) => track.default)?.id ??
+              hls.subtitleTracks[0]?.id ??
+              -1);
+        if (selectedTrack < 0) {
+          toast.info("Captions are not available for this video.");
+          return;
+        }
+        hls.subtitleDisplay = true;
+        hls.subtitleTrack = selectedTrack;
+        setCaptionsEnabled(true);
+      }
+      markControlsActivity();
+      return;
+    }
+
+    const video = videoRef.current;
+    const tracks = video ? getCaptionTextTracks(video) : [];
+    if (tracks.length === 0) {
+      toast.info("Captions are not available for this video.");
+      return;
+    }
+    const currentlyEnabled = tracks.some((track) => track.mode === "showing");
+    const selectedTrack = tracks[0];
+    for (const track of tracks) {
+      track.mode = !currentlyEnabled && track === selectedTrack ? "showing" : "hidden";
+    }
+    setCaptionsEnabled(!currentlyEnabled);
     markControlsActivity();
   }, [markControlsActivity]);
 
@@ -3398,6 +3483,9 @@ export function VideoPlaybackProvider({ children }: { children: ReactNode }) {
               controlsVisible={controlsVisible}
               isMuted={isMuted}
               isFullscreen={isFullscreen}
+              captionsAvailable={captionsAvailable}
+              captionsEnabled={captionsEnabled}
+              onToggleCaptions={toggleCaptions}
               onToggleMute={toggleMute}
               onToggleFullscreen={toggleFullscreen}
               onSeek={handleSeek}
@@ -3860,6 +3948,9 @@ type PlaybackTimelineProps = {
   controlsVisible: boolean;
   isMuted: boolean;
   isFullscreen: boolean;
+  captionsAvailable: boolean;
+  captionsEnabled: boolean;
+  onToggleCaptions: () => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
   onSeek: (event: React.ChangeEvent<HTMLInputElement>) => void;
@@ -3871,6 +3962,9 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
   controlsVisible,
   isMuted,
   isFullscreen,
+  captionsAvailable,
+  captionsEnabled,
+  onToggleCaptions,
   onToggleMute,
   onToggleFullscreen,
   onSeek,
@@ -3895,6 +3989,26 @@ const PlaybackTimeline = memo(function PlaybackTimeline({
             {formatTime(currentTime)} / {formatTime(duration)}
           </span>
           <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              type="button"
+              onClick={onToggleCaptions}
+              disabled={!captionsAvailable}
+              className={`grid h-8 min-w-8 place-items-center rounded-full px-1.5 text-[10px] font-bold tracking-wide transition hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-35 ${
+                captionsEnabled ? "bg-white/20 text-fuchsia-200" : "text-white/75"
+              }`}
+              aria-label={
+                !captionsAvailable
+                  ? "Captions unavailable for this video"
+                  : captionsEnabled
+                    ? "Turn captions off"
+                    : "Turn captions on"
+              }
+              aria-pressed={captionsEnabled}
+              title={captionsAvailable ? "Captions" : "Captions unavailable"}
+              data-testid="video-player-captions"
+            >
+              <Captions className="h-4 w-4" />
+            </button>
             <button
               type="button"
               onClick={onToggleMute}
