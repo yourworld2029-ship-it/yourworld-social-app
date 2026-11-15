@@ -33,6 +33,10 @@ import { LazyVideoThumbnail } from "@/components/yw/LazyVideoThumbnail";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { dmThreadId } from "@/lib/social-data";
+import {
+  isReelCollaborationInviteExpired,
+  type ReelCollaborationInviteStatus,
+} from "@/lib/reel-collaboration-invite-expiry";
 
 export const Route = createFileRoute("/notifications")({
   head: () => ({
@@ -90,6 +94,8 @@ function NotificationsPage() {
   const [likedCommentIds, setLikedCommentIds] = useState<Record<string, boolean>>({});
   const [pendingCommentLikes, setPendingCommentLikes] = useState<Record<string, boolean>>({});
   const [respondingCollaborationInviteId, setRespondingCollaborationInviteId] = useState<string | null>(null);
+  const [collaborationInviteStatuses, setCollaborationInviteStatuses] =
+    useState<Record<string, ReelCollaborationInviteStatus>>({});
   const navigate = useNavigate();
 
   const addMentionedMomentToMyMoments = async (item: NotificationItem) => {
@@ -231,22 +237,68 @@ function NotificationsPage() {
       return;
     }
     setRespondingCollaborationInviteId(invite.inviteId);
+    const optimisticStatus: ReelCollaborationInviteStatus =
+      action === "accept" ? "accepted" : "declined";
+    setCollaborationInviteStatuses((current) => ({
+      ...current,
+      [invite.inviteId]: optimisticStatus,
+    }));
     try {
-      const { error } = await supabase.rpc("respond_to_reel_collaboration_invite", {
+      const { data, error } = await supabase.rpc("respond_to_reel_collaboration_invite", {
         p_invite_id: invite.inviteId,
         p_action: action,
       });
       if (error) throw error;
+      const response = data && typeof data === "object"
+        ? data as { status?: unknown }
+        : null;
+      const resultStatus =
+        response?.status === "accepted" ||
+        response?.status === "declined" ||
+        response?.status === "removed" ||
+        response?.status === "expired"
+          ? response.status
+          : optimisticStatus;
+      setCollaborationInviteStatuses((current) => ({
+        ...current,
+        [invite.inviteId]: resultStatus,
+      }));
       markRead(item.id);
-      toast.success(
-        action === "accept"
-          ? "Collaboration invitation accepted"
-          : "Collaboration invitation declined",
-      );
+      if (resultStatus === "expired") {
+        toast.message("This collaboration invitation has expired.");
+      } else {
+        toast.success(
+          resultStatus === "accepted"
+            ? "Collaboration invitation accepted"
+            : resultStatus === "declined"
+              ? "Collaboration invitation declined"
+              : "This collaboration invitation is already closed.",
+        );
+      }
     } catch (error) {
-      toast.error(
+      const message =
         error instanceof Error
           ? error.message
+          : error && typeof error === "object" && "message" in error
+            ? String(error.message)
+            : "";
+      if (/not available|already been answered|no longer available|expired/i.test(message)) {
+        setCollaborationInviteStatuses((current) => ({
+          ...current,
+          [invite.inviteId]: "expired",
+        }));
+        markRead(item.id);
+        toast.message("This collaboration invitation is no longer available.");
+        setRespondingCollaborationInviteId(null);
+        return;
+      }
+      setCollaborationInviteStatuses((current) => ({
+        ...current,
+        [invite.inviteId]: invite.status,
+      }));
+      toast.error(
+        message
+          ? message
           : "Couldn't respond to this collaboration invitation",
       );
     } finally {
@@ -255,11 +307,18 @@ function NotificationsPage() {
   };
 
   const list = useMemo(() => {
-    const filtered = items.filter((item) =>
-      matchesNotificationFilter(item, filter, following),
-    );
+    const filtered = items.flatMap((item) => {
+      if (!matchesNotificationFilter(item, filter, following)) return [];
+      const invite = item.collaborationInvite;
+      if (!invite) return [item];
+      const status = collaborationInviteStatuses[invite.inviteId] ?? invite.status;
+      if (isReelCollaborationInviteExpired(status, item.at)) return [];
+      return status === invite.status
+        ? [item]
+        : [{ ...item, collaborationInvite: { ...invite, status } }];
+    });
     return [...filtered].sort((a, b) => b.at - a.at);
-  }, [items, filter, following]);
+  }, [items, filter, following, collaborationInviteStatuses]);
   const groupedItems = useMemo(
     () =>
       ACTIVITY_GROUPS.map((label) => ({

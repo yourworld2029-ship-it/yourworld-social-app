@@ -25,6 +25,7 @@ import { STORAGE_BUCKETS } from "@/lib/storage-upload";
 import { resolveMediaUrl } from "@/lib/social-data";
 import { useAuth } from "@/lib/auth-store";
 import { useUserPreferences, type NotificationSettings } from "@/lib/user-preferences";
+import { isReelCollaborationInviteExpired } from "@/lib/reel-collaboration-invite-expiry";
 import {
   NOTIFICATION_SEEN_METADATA_KEY,
   markNotificationStateSeen,
@@ -83,7 +84,7 @@ export type NotificationItem = {
   collaborationInvite?: {
     inviteId: string;
     postId: string;
-    status: "pending" | "accepted" | "declined" | "removed";
+    status: "pending" | "accepted" | "declined" | "removed" | "expired";
   };
 };
 
@@ -727,6 +728,12 @@ async function fetchEvents(): Promise<NotificationEvent[]> {
     const collaborationStatus = metadataId(r.metadata, "status");
     const collaborationPreview = kind === "collaboration" &&
       r.metadata?.source === "reel_collaboration_invite";
+    if (
+      collaborationPreview &&
+      isReelCollaborationInviteExpired(collaborationStatus, r.created_at)
+    ) {
+      continue;
+    }
     const momentId =
       entityType === "moment"
         ? r.entity_id ?? metadataId(r.metadata, "moment_id")
@@ -832,7 +839,8 @@ async function fetchEvents(): Promise<NotificationEvent[]> {
               status:
                 collaborationStatus === "accepted" ||
                 collaborationStatus === "declined" ||
-                collaborationStatus === "removed"
+                collaborationStatus === "removed" ||
+                collaborationStatus === "expired"
                   ? collaborationStatus
                   : "pending",
             },

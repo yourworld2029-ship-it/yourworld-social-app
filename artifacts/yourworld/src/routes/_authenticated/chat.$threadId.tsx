@@ -120,7 +120,7 @@ type Message = {
   collaborationInvite?: {
     inviteId: string;
     postId: string;
-    status: "pending" | "accepted" | "declined" | "removed";
+    status: "pending" | "accepted" | "declined" | "removed" | "expired";
   };
   reelTag?: {
     postId: string;
@@ -1284,7 +1284,7 @@ function NativeChatThreadPage() {
 
   const [message, setMessage] = useState("");
   const [collaborationInviteStatuses, setCollaborationInviteStatuses] = useState<
-    Record<string, "pending" | "accepted" | "declined" | "removed">
+    Record<string, "pending" | "accepted" | "declined" | "removed" | "expired">
   >({});
   const [reelTagStatuses, setReelTagStatuses] = useState<Record<string, "active" | "removed">>({});
   const [removingReelTagPostId, setRemovingReelTagPostId] = useState<string | null>(null);
@@ -1400,7 +1400,8 @@ function NativeChatThreadPage() {
                     status:
                       inviteStatus === "accepted" ||
                       inviteStatus === "declined" ||
-                      inviteStatus === "removed"
+                      inviteStatus === "removed" ||
+                      inviteStatus === "expired"
                         ? inviteStatus
                         : "pending",
                   },
@@ -1526,20 +1527,38 @@ function NativeChatThreadPage() {
     if (respondingCollaborationInviteId) return;
     setRespondingCollaborationInviteId(invite.inviteId);
     try {
-      const { error } = await supabase.rpc("respond_to_reel_collaboration_invite", {
+      const { data, error } = await supabase.rpc("respond_to_reel_collaboration_invite", {
         p_invite_id: invite.inviteId,
         p_action: action,
       });
       if (error) throw error;
+      const response = data && typeof data === "object"
+        ? data as { status?: unknown }
+        : null;
+      const status =
+        response?.status === "accepted" ||
+        response?.status === "declined" ||
+        response?.status === "removed" ||
+        response?.status === "expired"
+          ? response.status
+          : action === "accept"
+            ? "accepted"
+            : "declined";
       setCollaborationInviteStatuses((current) => ({
         ...current,
-        [invite.inviteId]: action === "accept" ? "accepted" : "declined",
+        [invite.inviteId]: status,
       }));
-      toast.success(
-        action === "accept"
-          ? "Collaboration invitation accepted"
-          : "Collaboration invitation declined",
-      );
+      if (status === "expired") {
+        toast.message("This collaboration invitation has expired.");
+      } else {
+        toast.success(
+          status === "accepted"
+            ? "Collaboration invitation accepted"
+            : status === "declined"
+              ? "Collaboration invitation declined"
+              : "This collaboration invitation is already closed.",
+        );
+      }
     } catch (error) {
       toast.error(
         error instanceof Error
@@ -4348,9 +4367,11 @@ function NativeChatThreadPage() {
                             ? "Collaboration accepted"
                             : inviteStatus === "declined"
                               ? "Collaboration declined"
-                              : inviteStatus === "removed"
-                                ? "Collaboration ended"
-                                : "Collaboration invitation sent"}
+                              : inviteStatus === "expired"
+                                ? "Collaboration invitation expired"
+                                : inviteStatus === "removed"
+                                  ? "Collaboration ended"
+                                  : "Collaboration invitation sent"}
                         </p>
                       )}
                     </div>
