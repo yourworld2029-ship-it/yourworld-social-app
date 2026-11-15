@@ -21,7 +21,10 @@ import { LazyImage } from "@/components/yw/LazyImage";
 import { ChatCameraCapture } from "@/components/yw/ChatCameraCapture";
 import { ChatMediaZoomSurface } from "@/components/yw/ChatMediaZoomSurface";
 import { ChatVideoPlayer } from "@/components/yw/ChatVideoPlayer";
-import { ChatVideoBubbleThumbnail } from "@/components/yw/ChatVideoBubbleThumbnail";
+import {
+  ChatVideoBubbleThumbnail,
+  generateChatVideoPoster,
+} from "@/components/yw/ChatVideoBubbleThumbnail";
 import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
 import {
   ProtectedCanvasImage,
@@ -66,7 +69,10 @@ import {
   getIncomingShareForThread,
 } from "@/lib/incoming-share-store";
 import { useChatSettings } from "@/lib/chat-settings";
-import { setThreadCacheProtection } from "@/lib/chat-cache-security";
+import {
+  getThreadCachePolicy,
+  setThreadCacheProtection,
+} from "@/lib/chat-cache-security";
 import {
   consumeSecretChatUnlock,
   hasSecretChatUnlock,
@@ -140,6 +146,7 @@ type Message = {
   ts: number;
   local?: boolean;
   uploadProgress?: number;
+  localPosterUrl?: string;
   read?: boolean;
   viewOnce?: boolean;
   opened?: boolean;
@@ -154,6 +161,12 @@ type Message = {
   deletingAt?: number;
   replyTo?: ReplyPreview;
 };
+
+const recentPlainChatMessages = new Map<string, Message[]>();
+
+function plainChatMessageCacheKey(userId: string, threadId: string) {
+  return `${userId}:${threadId}`;
+}
 
 const SOCIAL_USER_REPORT_REASONS = [
   "Spam",
@@ -995,7 +1008,11 @@ function NativeChatThreadPage() {
   const cameraCapturedPhotoRef = useRef<File | null>(null);
   const cameraCapturedPhotoPreviewRef = useRef<string | null>(null);
   const [cameraOpen, setCameraOpen] = useState(false);
-  const [recordedVideo, setRecordedVideo] = useState<{ file: File; url: string } | null>(null);
+  const [recordedVideo, setRecordedVideo] = useState<{
+    file: File;
+    url: string;
+    posterUrl: string | null;
+  } | null>(null);
   const [isSendingCameraPhoto, setIsSendingCameraPhoto] = useState(false);
   const [isSendingCameraVideo, setIsSendingCameraVideo] = useState(false);
   const [resharingMomentId, setResharingMomentId] = useState<string | null>(null);
@@ -1032,6 +1049,7 @@ function NativeChatThreadPage() {
     url: string;
     kind: "image" | "video";
     mimeType?: string;
+    posterUrl?: string;
   } | null>(null);
   const [openingViewOnceId, setOpeningViewOnceId] = useState<string | null>(null);
   const [savingDisplayName, setSavingDisplayName] = useState(false);
@@ -1541,8 +1559,16 @@ function NativeChatThreadPage() {
     const persistedCaptureIds = new Set(
       fromDb.map((message) => message.captureEventId).filter((id): id is string => Boolean(id)),
     );
+    const cachedDuringNetworkRefresh =
+      fromDb.length === 0 &&
+      localMessages.length === 0 &&
+      messagesLoading &&
+      currentUserId &&
+      getThreadCachePolicy(threadId).phase === "plain"
+        ? recentPlainChatMessages.get(plainChatMessageCacheKey(currentUserId, threadId)) ?? []
+        : [];
     return [
-      ...fromDb,
+      ...(fromDb.length ? fromDb : cachedDuringNetworkRefresh),
       ...(Array.isArray(localMessages) ? localMessages : [])
         .filter(isRenderableChatMessage)
         .filter(
@@ -1558,7 +1584,15 @@ function NativeChatThreadPage() {
       )
       .filter((m) => !m.deletingAt || m.deletingAt > countdownNow)
       .sort((a, b) => a.ts - b.ts);
-  }, [dbMessages, localMessages, hiddenIds, currentUserId, countdownNow]);
+  }, [
+    dbMessages,
+    localMessages,
+    hiddenIds,
+    currentUserId,
+    countdownNow,
+    messagesLoading,
+    threadId,
+  ]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setRelativeNow(Date.now()), 30_000);
@@ -2181,6 +2215,46 @@ function NativeChatThreadPage() {
     if (!currentUserId || !chatProtectionDecisionReady) return;
     void setThreadCacheProtection(threadId, currentUserId, protectChatEnabled);
   }, [chatProtectionDecisionReady, currentUserId, protectChatEnabled, threadId]);
+  useEffect(() => {
+    if (!currentUserId || !chatProtectionDecisionReady) return;
+    const key = plainChatMessageCacheKey(currentUserId, threadId);
+    if (protectChatEnabled) {
+      recentPlainChatMessages.delete(key);
+      return;
+    }
+    if (getThreadCachePolicy(threadId).phase !== "plain" || messagesLoading) return;
+    if (!messages.length) {
+      // An authoritative empty response (including Clear Chat) must not
+      // restore an older in-memory snapshot on the next open.
+      recentPlainChatMessages.delete(key);
+      return;
+    }
+    const snapshot = messages
+      .filter(
+        (item) =>
+          !item.local &&
+          !item.image?.startsWith("blob:") &&
+          !item.image?.startsWith("data:") &&
+          !item.audio?.startsWith("blob:") &&
+          !item.audio?.startsWith("data:"),
+      )
+      .slice(-60);
+    if (!snapshot.length) return;
+    recentPlainChatMessages.delete(key);
+    recentPlainChatMessages.set(key, snapshot);
+    while (recentPlainChatMessages.size > 6) {
+      const oldestKey = recentPlainChatMessages.keys().next().value;
+      if (!oldestKey) break;
+      recentPlainChatMessages.delete(oldestKey);
+    }
+  }, [
+    chatProtectionDecisionReady,
+    currentUserId,
+    messages,
+    messagesLoading,
+    protectChatEnabled,
+    threadId,
+  ]);
   const { nameFor } = useChatNames();
   const displayName = nameFor(peer.peerId, settings.displayName ?? peer.peerName ?? "");
   useEffect(() => {
@@ -2627,6 +2701,7 @@ function NativeChatThreadPage() {
       url: messageToOpen.image!,
       kind: messageAttachmentKind(messageToOpen),
       mimeType: messageToOpen.mediaMimeType,
+      posterUrl: messageToOpen.localPosterUrl,
     };
     const timer = window.setTimeout(() => {
       if (attachmentTapRef.current?.messageId !== messageToOpen.id) return;
@@ -2938,6 +3013,9 @@ function NativeChatThreadPage() {
     if (result.error) {
       toast.error(result.error);
       return;
+    }
+    if (currentUserId) {
+      recentPlainChatMessages.delete(plainChatMessageCacheKey(currentUserId, threadId));
     }
     setLocalMessages([]);
     setHiddenIds([]);
@@ -3317,10 +3395,25 @@ function NativeChatThreadPage() {
       /\.(mp4|mov|m4v|webm|3gp|mkv)$/i.test(file.name)
     ) {
       setCaption("");
-      setRecordedVideo({ file, url: URL.createObjectURL(file) });
+      openRecordedVideo(file);
       return;
     }
     await prepareImageFile(file);
+  };
+
+  const openRecordedVideo = (file: File) => {
+    const url = URL.createObjectURL(file);
+    setRecordedVideo({ file, url, posterUrl: null });
+    void generateChatVideoPoster(file)
+      .then((posterUrl) => {
+        if (!posterUrl) return;
+        setRecordedVideo((current) =>
+          current?.url === url ? { ...current, posterUrl } : current,
+        );
+      })
+      .catch((error) => {
+        console.warn("[chat-media] preview thumbnail generation failed", error);
+      });
   };
 
   const prepareImageFile = async (file: File) => {
@@ -3357,7 +3450,7 @@ function NativeChatThreadPage() {
 
   const handleCapturedVideo = (file: File) => {
     setCaption("");
-    setRecordedVideo({ file, url: URL.createObjectURL(file) });
+    openRecordedVideo(file);
   };
 
   useEffect(() => {
@@ -3490,6 +3583,7 @@ function NativeChatThreadPage() {
   const sendRecordedVideo = async () => {
     if (!recordedVideo || cameraVideoSendInFlightRef.current) return;
     const file = recordedVideo.file;
+    const posterUrl = recordedVideo.posterUrl;
     const inputSizeError = getCompactVideoInputSizeError("chat", file.size);
     if (inputSizeError) {
       toast.error(inputSizeError);
@@ -3511,6 +3605,7 @@ function NativeChatThreadPage() {
       image: localPreviewUrl,
       mediaKind: "video",
       mediaMimeType: file.type || "video/webm",
+      localPosterUrl: posterUrl ?? undefined,
       sender: "me",
       time: fmtTime(new Date(createdAt).toISOString()),
       ts: createdAt,
@@ -3588,7 +3683,7 @@ function NativeChatThreadPage() {
       if (uploaded.error || !uploaded.url) {
         setLocalMessages((previous) => previous.filter((item) => item.id !== pendingId));
         URL.revokeObjectURL(localPreviewUrl);
-        setRecordedVideo({ file, url: URL.createObjectURL(file) });
+        setRecordedVideo({ file, url: URL.createObjectURL(file), posterUrl });
         setCaption(savedCaption);
         toast.error(uploaded.error ?? "Video upload failed.");
         return;
@@ -3609,7 +3704,7 @@ function NativeChatThreadPage() {
       const sent = await sendPromise;
       if (sent.error) {
         URL.revokeObjectURL(localPreviewUrl);
-        setRecordedVideo({ file, url: URL.createObjectURL(file) });
+        setRecordedVideo({ file, url: URL.createObjectURL(file), posterUrl });
         setCaption(savedCaption);
         toast.error(sent.error);
         return;
@@ -3619,7 +3714,7 @@ function NativeChatThreadPage() {
     } catch (error) {
       setLocalMessages((previous) => previous.filter((item) => item.id !== pendingId));
       URL.revokeObjectURL(localPreviewUrl);
-      setRecordedVideo({ file, url: URL.createObjectURL(file) });
+      setRecordedVideo({ file, url: URL.createObjectURL(file), posterUrl });
       setCaption(savedCaption);
       toast.error(error instanceof Error ? error.message : "Video upload failed.");
     } finally {
@@ -4562,6 +4657,8 @@ function NativeChatThreadPage() {
                   <ChatVideoBubbleThumbnail
                     src={m.image!}
                     mimeType={m.mediaMimeType || "video/mp4"}
+                    posterUrl={m.localPosterUrl}
+                    uploadProgress={m.local ? m.uploadProgress ?? 0 : undefined}
                   />
                 ) : (
                   <span className="relative block">
@@ -5102,6 +5199,7 @@ function NativeChatThreadPage() {
             mimeType={sentMediaViewer.mimeType}
             label="Chat video"
             preload="auto"
+            poster={sentMediaViewer.kind === "video" ? sentMediaViewer.posterUrl : undefined}
             className="h-full w-full"
             onError={() => toast.error("This chat video could not be loaded.")}
           />
@@ -5472,6 +5570,7 @@ function NativeChatThreadPage() {
         label="Recorded chat video preview"
         autoPlay
         preload="auto"
+        poster={recordedVideo.posterUrl}
         showLargePlayButton={false}
         className="h-full w-full"
         onError={() => toast.error("The recorded video could not be loaded.")}

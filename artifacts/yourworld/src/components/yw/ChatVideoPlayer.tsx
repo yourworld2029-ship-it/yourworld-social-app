@@ -9,6 +9,7 @@ type ChatVideoPlayerProps = {
   autoPlay?: boolean;
   preload?: "none" | "metadata" | "auto";
   showLargePlayButton?: boolean;
+  poster?: string | null;
   onEnded?: () => void;
   onError?: () => void;
 };
@@ -27,11 +28,13 @@ export function ChatVideoPlayer({
   autoPlay = false,
   preload = "metadata",
   showLargePlayButton = true,
+  poster,
   onEnded,
   onError,
 }: ChatVideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
+  const [hasRenderedFrame, setHasRenderedFrame] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -39,26 +42,40 @@ export function ChatVideoPlayer({
   useEffect(() => {
     const video = videoRef.current;
     setPlaying(false);
+    setHasRenderedFrame(false);
     setCurrentTime(0);
     setDuration(0);
     setLoadFailed(false);
     if (!video) return;
     video.load();
-    if (!autoPlay) return;
-
     let active = true;
-    void video.play().then(
-      () => {
-        if (active) setPlaying(true);
-      },
-      () => {
-        if (active) setPlaying(false);
-      },
-    );
+    if (autoPlay) {
+      void video.play().then(
+        () => {
+          if (active) setPlaying(true);
+        },
+        () => {
+          if (active) setPlaying(false);
+        },
+      );
+    }
     return () => {
       active = false;
+      video.pause();
     };
   }, [autoPlay, mimeType, src]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    return () => {
+      // Release the media element on close/unmount so a sent preview cannot
+      // keep audio playing behind the chat.
+      video?.pause();
+      video?.removeAttribute("src");
+      video?.querySelectorAll("source").forEach((source) => source.removeAttribute("src"));
+      video?.load();
+    };
+  }, []);
 
   const togglePlayback = useCallback(() => {
     const video = videoRef.current;
@@ -89,8 +106,13 @@ export function ChatVideoPlayer({
         playsInline
         preload={preload}
         controls={false}
+        poster={poster ?? undefined}
         onClick={togglePlayback}
         onPlay={() => setPlaying(true)}
+        onPlaying={() => {
+          setPlaying(true);
+          setHasRenderedFrame(true);
+        }}
         onPause={() => setPlaying(false)}
         onLoadedMetadata={(event) => {
           const nextDuration = event.currentTarget.duration;
@@ -106,10 +128,28 @@ export function ChatVideoPlayer({
           setLoadFailed(true);
           onError?.();
         }}
-        className="h-full w-full object-contain"
+        className={`h-full w-full object-contain transition-opacity duration-150 ${
+          hasRenderedFrame ? "opacity-100" : "opacity-0"
+        }`}
       >
         <source src={src} type={mimeType || undefined} />
       </video>
+
+      {!hasRenderedFrame ? (
+        poster ? (
+          <img
+            src={poster}
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-zinc-950"
+          />
+        )
+      ) : null}
 
       {showLargePlayButton && !playing && !loadFailed ? (
         <button
