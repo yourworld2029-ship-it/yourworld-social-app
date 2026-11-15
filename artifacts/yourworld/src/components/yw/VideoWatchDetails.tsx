@@ -18,7 +18,6 @@ import { canAutoplayPublicVideo } from "@/lib/video-playback-engine";
 import type { DownloadQualityUrls, VideoQualityTier } from "@/lib/video-quality";
 import {
   formatViews,
-  timeAgo,
   type LongVideo,
 } from "@/lib/video-data";
 import { formatVideoDuration } from "@/lib/video-duration";
@@ -60,6 +59,24 @@ type Props = {
   initialCommentsOpen?: boolean;
   initialCommentId?: string;
 };
+
+function formatVideoAge(createdAt: string) {
+  const timestamp = Date.parse(createdAt);
+  if (!Number.isFinite(timestamp)) return "Just now";
+
+  const elapsedSeconds = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+  const relativeUnit = (value: number, unit: string) =>
+    `${value} ${unit}${value === 1 ? "" : "s"} ago`;
+
+  if (elapsedSeconds < 60) return "Just now";
+  if (elapsedSeconds < 3600) return relativeUnit(Math.floor(elapsedSeconds / 60), "minute");
+  if (elapsedSeconds < 86400) return relativeUnit(Math.floor(elapsedSeconds / 3600), "hour");
+  if (elapsedSeconds < 30 * 86400) return relativeUnit(Math.floor(elapsedSeconds / 86400), "day");
+  if (elapsedSeconds < 365 * 86400) {
+    return relativeUnit(Math.floor(elapsedSeconds / (30 * 86400)), "month");
+  }
+  return relativeUnit(Math.floor(elapsedSeconds / (365 * 86400)), "year");
+}
 
 function useResolvedMediaUrl(
   source: string | null | undefined,
@@ -227,7 +244,7 @@ export function VideoWatchDetails({
         <p className="text-xs text-zinc-400">
           {formatViews(video.views)}
           <span className="mx-1.5 text-zinc-600" aria-hidden="true">·</span>
-          {timeAgo(video.createdAt)}
+          {formatVideoAge(video.createdAt)}
         </p>
         {caption && caption.toLowerCase() !== video.title.trim().toLowerCase() ? (
           <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-300">
