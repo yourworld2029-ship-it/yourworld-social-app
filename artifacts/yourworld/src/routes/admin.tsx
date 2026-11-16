@@ -118,29 +118,36 @@ function ReferralLeaderboard({
           No verified referrals yet.
         </p>
       ) : (
-        <div className="divide-y divide-white/[0.06]">
-          {entries.map((entry, index) => (
-            <div
-              key={entry.userId}
-              className="grid grid-cols-[34px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 sm:px-5"
-            >
-              <span className="grid h-8 w-8 place-items-center rounded-full bg-white/[0.06] text-xs font-bold text-zinc-400">
-                {index + 1}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-zinc-100">
-                  {entry.displayName}
-                </p>
-                <p className="truncate text-xs text-zinc-500">@{entry.username}</p>
+        <div>
+          <div className="grid grid-cols-[34px_minmax(0,1fr)_auto] gap-3 border-b border-white/[0.06] px-4 py-2 text-[10px] font-semibold uppercase tracking-wide text-zinc-500 sm:px-5">
+            <span>Rank</span>
+            <span>Username / name</span>
+            <span className="text-right">Total verified invites</span>
+          </div>
+          <div className="divide-y divide-white/[0.06]">
+            {entries.map((entry, index) => (
+              <div
+                key={entry.userId}
+                className="grid grid-cols-[34px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 sm:px-5"
+              >
+                <span className="grid h-8 w-8 place-items-center rounded-full bg-white/[0.06] text-xs font-bold text-zinc-400">
+                  {index + 1}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-zinc-100">
+                    {entry.displayName}
+                  </p>
+                  <p className="truncate text-xs text-zinc-500">@{entry.username}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-lg font-bold text-emerald-200">
+                    {entry.verifiedReferralCount.toLocaleString()}
+                  </p>
+                  <p className="text-[10px] text-zinc-500">verified invites</p>
+                </div>
               </div>
-              <div className="text-right">
-                <p className="text-lg font-bold text-emerald-200">
-                  {entry.verifiedReferralCount.toLocaleString()}
-                </p>
-                <p className="text-[10px] text-zinc-500">verified</p>
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -162,6 +169,7 @@ function AdminConsole() {
   const [tab, setTab] = useState<Tab>("overview");
   const [mfaVerified, setMfaVerified] = useState<boolean | null>(null);
   const loadInFlight = useRef<Promise<void> | null>(null);
+  const referralLoadInFlight = useRef(false);
   const openMfa = useCallback(() => setMfaOpen(true), []);
 
   const load = useCallback(() => {
@@ -196,7 +204,8 @@ function AdminConsole() {
   }, [mfaVerified]);
 
   const loadReferralLeaderboard = useCallback(async () => {
-    if (mfaVerified !== true) return;
+    if (mfaVerified !== true || referralLoadInFlight.current) return;
+    referralLoadInFlight.current = true;
     setReferralLoading(true);
     setReferralError(null);
     try {
@@ -210,6 +219,7 @@ function AdminConsole() {
       setReferralError(message);
       toast.error(message);
     } finally {
+      referralLoadInFlight.current = false;
       setReferralLoading(false);
     }
   }, [mfaVerified]);
@@ -258,6 +268,21 @@ function AdminConsole() {
     if (access.status === "allowed" && mfaVerified === true && tab === "referrals") {
       void loadReferralLeaderboard();
     }
+  }, [access.status, loadReferralLeaderboard, mfaVerified, tab]);
+
+  useEffect(() => {
+    if (access.status !== "allowed" || mfaVerified !== true || tab !== "referrals") return;
+    const refreshVisibleLeaderboard = () => {
+      if (document.visibilityState === "visible") void loadReferralLeaderboard();
+    };
+    const timer = window.setInterval(refreshVisibleLeaderboard, 15_000);
+    window.addEventListener("focus", refreshVisibleLeaderboard);
+    document.addEventListener("visibilitychange", refreshVisibleLeaderboard);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshVisibleLeaderboard);
+      document.removeEventListener("visibilitychange", refreshVisibleLeaderboard);
+    };
   }, [access.status, loadReferralLeaderboard, mfaVerified, tab]);
 
   useEffect(() => {

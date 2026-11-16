@@ -1,6 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Check, Copy, Share2, UsersRound } from "lucide-react";
+import { ArrowLeft, Check, Clock3, Copy, Share2, UsersRound } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth-store";
@@ -12,6 +12,14 @@ import { supabase } from "@/integrations/supabase/client";
 type ReferralSummaryRow = {
   referral_code: string;
   verified_count: number | string;
+};
+
+type ReferralHistoryEntry = {
+  referred_user_id: string;
+  username: string | null;
+  display_name: string;
+  invited_at: string;
+  status: "verified" | "pending";
 };
 
 export const Route = createFileRoute("/referrals")({
@@ -42,6 +50,28 @@ async function loadReferralSummary(): Promise<ReferralSummaryRow> {
   return summary;
 }
 
+async function loadReferralHistory(): Promise<ReferralHistoryEntry[]> {
+  const { data, error } = await supabase.rpc(
+    "get_my_referral_history" as never,
+    {} as never,
+  );
+  if (error) throw new Error(error.message);
+  if (!Array.isArray(data)) {
+    throw new Error("Referral history returned an unexpected response.");
+  }
+
+  return (data as unknown as Array<Record<string, unknown>>).map((row) => ({
+    referred_user_id: String(row.referred_user_id ?? ""),
+    username: typeof row.username === "string" ? row.username : null,
+    display_name:
+      typeof row.display_name === "string" && row.display_name.trim()
+        ? row.display_name
+        : "YourWorld user",
+    invited_at: String(row.invited_at ?? ""),
+    status: row.status === "verified" ? "verified" : "pending",
+  }));
+}
+
 async function copyText(value: string) {
   if (navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(value);
@@ -65,7 +95,19 @@ function ReferralsPage() {
     queryKey: ["referral-summary", user?.id],
     queryFn: loadReferralSummary,
     enabled: Boolean(user?.id),
-    staleTime: 30_000,
+    staleTime: 0,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+  });
+  const historyQuery = useQuery({
+    queryKey: ["referral-history", user?.id],
+    queryFn: loadReferralHistory,
+    enabled: Boolean(user?.id),
+    staleTime: 0,
+    refetchInterval: 15_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
 
   const code = summaryQuery.data?.referral_code ?? "";
@@ -211,6 +253,81 @@ function ReferralsPage() {
               <p className="mt-3 text-xs leading-5 text-muted-foreground">
                 Only new accounts with a confirmed email address or phone number are included.
               </p>
+            </section>
+
+            <section className="mt-4 rounded-3xl border border-border bg-card p-6">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold">Referral History</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    People who joined with your invite link
+                  </p>
+                </div>
+                <span className="rounded-full bg-muted px-3 py-1 text-xs font-semibold">
+                  {historyQuery.data?.length ?? 0}
+                </span>
+              </div>
+
+              {historyQuery.isLoading ? (
+                <div className="mt-4 space-y-3" role="status" aria-label="Loading referral history">
+                  <div className="h-14 animate-pulse rounded-xl bg-muted/60" />
+                  <div className="h-14 animate-pulse rounded-xl bg-muted/60" />
+                </div>
+              ) : historyQuery.isError ? (
+                <div className="mt-4 rounded-xl border border-red-400/20 bg-red-400/5 p-4">
+                  <p className="text-sm text-muted-foreground">
+                    Could not load referral history.
+                  </p>
+                  <Button
+                    variant="secondary"
+                    className="mt-3"
+                    onClick={() => void historyQuery.refetch()}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              ) : historyQuery.data?.length ? (
+                <ul className="mt-4 divide-y divide-border">
+                  {historyQuery.data.map((invite) => {
+                    const verified = invite.status === "verified";
+                    const invitedDate = new Date(invite.invited_at);
+                    return (
+                      <li
+                        key={invite.referred_user_id}
+                        className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold">{invite.display_name}</p>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {invite.username ? `@${invite.username}` : "Invited account"}
+                            {Number.isNaN(invitedDate.getTime())
+                              ? ""
+                              : ` · ${new Intl.DateTimeFormat(undefined, {
+                                  month: "short",
+                                  day: "numeric",
+                                  year: "numeric",
+                                }).format(invitedDate)}`}
+                          </p>
+                        </div>
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            verified
+                              ? "bg-emerald-400/10 text-emerald-300"
+                              : "bg-amber-400/10 text-amber-200"
+                          }`}
+                        >
+                          {verified ? <Check size={13} /> : <Clock3 size={13} />}
+                          {verified ? "Verified" : "Pending"}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="mt-4 rounded-xl bg-muted/40 px-4 py-6 text-center text-sm text-muted-foreground">
+                  Your invited friends will appear here.
+                </p>
+              )}
             </section>
 
             <Link
