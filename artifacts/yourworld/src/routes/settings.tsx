@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   User, BarChart2, Lock, Bell, HelpCircle, Info, LogOut, ChevronRight, ArrowLeft, X, Wallet,
   Star, Search, Gauge, MessageCircle, Clock3, Languages, ShieldCheck,
-  SunMoon,
+  SunMoon, UsersRound,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth-store";
@@ -424,6 +424,13 @@ function SettingsPage() {
           </div>
           <ChevronRight className="text-muted-foreground" size={18} />
         </div>
+
+        <SettingsEntry
+          icon={<UsersRound className="text-muted-foreground" size={20} />}
+          label="Invite Friends & Referrals"
+          hint="Share your invite link and track verified referrals"
+          onClick={() => void navigate({ to: "/referrals" })}
+        />
 
         {/* Creator analytics */}
         <div 

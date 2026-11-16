@@ -506,6 +506,13 @@ export function ProfileTemplate({
                   <Button data-testid="button-edit-profile" variant="secondary" className={ownerEditButtonClass} onClick={onEditProfile}>
                     Edit Profile
                   </Button>
+                  <Link
+                    data-testid="button-profile-referrals"
+                    to="/referrals"
+                    className={`${ownerShareButtonClass} inline-flex items-center justify-center`}
+                  >
+                    Referrals
+                  </Link>
                   <ShareSheet
                     title={profile.username ? `@${profile.username}` : profile.display_name || "YourWorld profile"}
                     url={`/u/${encodeURIComponent(profile.id)}`}

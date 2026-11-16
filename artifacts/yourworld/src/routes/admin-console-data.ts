@@ -3,6 +3,7 @@ import {
   listAdminConsole,
   listAdminInternationalPayoutKyc,
   listAdminPayoutRequests,
+  listAdminReferralLeaderboard,
 } from "@/lib/admin-console.functions";
 import { listSportsVerificationApplications } from "@/lib/sports-verification.functions";
 import { listNationalAwardVerificationApplications } from "@/lib/national-award.functions";
@@ -15,6 +16,7 @@ const readOperations = {
   internationalPayoutKyc: listAdminInternationalPayoutKyc,
   sportsVerification: listSportsVerificationApplications,
   awardVerification: listNationalAwardVerificationApplications,
+  referralLeaderboard: listAdminReferralLeaderboard,
 } satisfies Record<AdminConsoleReadOperation, unknown>;
 
 function messageFromError(error: unknown): string {

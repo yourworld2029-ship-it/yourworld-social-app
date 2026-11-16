@@ -9,14 +9,19 @@ import { toast } from "sonner";
 import { trackEvent } from "@/lib/analytics";
 import { PasswordSecurityModal } from "@/components/yw/PasswordSecurityModal";
 import { clearAuthReturnTo, getAuthReturnTo } from "@/lib/auth-intents";
+import { normalizeReferralCode } from "@/lib/referral-code";
 
 type AuthSearch = {
   redirect?: string;
+  ref?: string;
+  referralSignup?: boolean;
 };
 
 export const Route = createFileRoute("/auth")({
   validateSearch: (search: Record<string, unknown>): AuthSearch => ({
     redirect: typeof search.redirect === "string" ? search.redirect : undefined,
+    ref: normalizeReferralCode(search.ref) ?? undefined,
+    referralSignup: search.referral_signup === "1",
   }),
   component: AuthPage,
 });
@@ -49,8 +54,10 @@ function signupMetadata(identifier: string, isEmail: boolean) {
 }
 
 function AuthPage() {
-  const { redirect } = Route.useSearch();
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const { redirect, ref: referralCode, referralSignup } = Route.useSearch();
+  const [mode, setMode] = useState<"signin" | "signup">(
+    referralCode ? "signup" : "signin",
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -58,7 +65,17 @@ function AuthPage() {
   const [passwordRecoveryOpen, setPasswordRecoveryOpen] = useState(false);
   const navigate = useNavigate();
 
-  const finishAuthentication = async () => {
+  const finishAuthentication = async (claimReferral = false) => {
+    if (referralCode && claimReferral) {
+      const { error } = await supabase.rpc(
+        "claim_referral_attribution" as never,
+        { p_referral_code: referralCode } as never,
+      );
+      if (error) {
+        console.error("[referrals] Could not attach verified signup referral.", error);
+        toast.error("Your account is signed in, but the referral could not be recorded.");
+      }
+    }
     const destination = getAuthReturnTo(redirect);
     clearAuthReturnTo();
     await navigate({ to: destination as never, replace: true });
@@ -69,10 +86,10 @@ function AuthPage() {
     let alive = true;
     void (async () => {
       const { data } = await supabase.auth.getSession();
-      if (alive && data.session) await finishAuthentication();
+      if (alive && data.session) await finishAuthentication(referralSignup);
     })();
     return () => { alive = false; };
-  }, [navigate, redirect]);
+  }, [navigate, redirect, referralCode, referralSignup]);
 
   // Social Logins
   const handleSocialLogin = async (provider: 'google' | 'apple') => {
@@ -82,6 +99,10 @@ function AuthPage() {
     const appOrigin = configuredAppUrl || window.location.origin;
     const callbackUrl = new URL("/auth", appOrigin);
     callbackUrl.searchParams.set("redirect", getAuthReturnTo(redirect));
+    if (referralCode) callbackUrl.searchParams.set("ref", referralCode);
+    if (referralCode && mode === "signup") {
+      callbackUrl.searchParams.set("referral_signup", "1");
+    }
     const redirectTo = callbackUrl.toString();
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
@@ -113,10 +134,15 @@ function AuthPage() {
           password,
           options: {
             data: signupMetadata(normalizedEmail, true),
-            emailRedirectTo: new URL(
-              `/auth?redirect=${encodeURIComponent(getAuthReturnTo(redirect))}`,
-              window.location.origin,
-            ).toString(),
+            emailRedirectTo: (() => {
+              const confirmationUrl = new URL("/auth", window.location.origin);
+              confirmationUrl.searchParams.set("redirect", getAuthReturnTo(redirect));
+              if (referralCode) confirmationUrl.searchParams.set("ref", referralCode);
+              if (referralCode && mode === "signup") {
+                confirmationUrl.searchParams.set("referral_signup", "1");
+              }
+              return confirmationUrl.toString();
+            })(),
           },
         })
       : await supabase.auth.signInWithPassword({
@@ -192,7 +218,7 @@ function AuthPage() {
     }
     trackEvent("auth_completed", { method: "email", mode });
     toast.success("Welcome back.");
-    await finishAuthentication();
+    await finishAuthentication(mode === "signup" && Boolean(referralCode));
   };
 
   return (
@@ -206,7 +232,9 @@ function AuthPage() {
             YourWorld
           </CardTitle>
           <CardDescription className="text-slate-400 text-sm">
-            Sign in securely with your YourWorld account
+            {referralCode
+              ? "You were invited to YourWorld. Create an account to join."
+              : "Sign in securely with your YourWorld account"}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

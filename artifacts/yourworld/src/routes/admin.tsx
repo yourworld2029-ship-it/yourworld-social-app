@@ -18,6 +18,7 @@ import {
   updatePayoutHold,
   listAdminCreatorEarningHolds,
   releaseAdminCreatorEarningHold,
+  type AdminReferralLeaderboardEntry,
   type AdminConsoleData,
   type AdminCreatorEarningHold,
   type AdminPayoutRequest,
@@ -37,7 +38,7 @@ export const Route = createFileRoute("/admin")({
   component: AdminConsole,
 });
 
-type Tab = "overview" | "verification" | "reports" | "copyright" | "payouts" | "accounts" | "audit" | "awards";
+type Tab = "overview" | "verification" | "reports" | "copyright" | "payouts" | "accounts" | "audit" | "awards" | "referrals";
 
 function unwrapAdminResult(value: unknown): unknown {
   let current = value;
@@ -69,6 +70,83 @@ function getAdminRequests<T>(value: unknown): { requests: T[]; error?: string } 
   };
 }
 
+function ReferralLeaderboard({
+  entries,
+  loading,
+  error,
+  onRetry,
+}: {
+  entries: AdminReferralLeaderboardEntry[];
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+}) {
+  if (loading && entries.length === 0) {
+    return (
+      <div role="status" className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-sm text-zinc-400">
+        Loading referral leaderboard…
+      </div>
+    );
+  }
+
+  if (error && entries.length === 0) {
+    return (
+      <div className="rounded-2xl border border-rose-300/15 bg-rose-300/[0.04] p-5">
+        <p role="alert" className="text-sm text-rose-100">{error}</p>
+        <button
+          type="button"
+          onClick={onRetry}
+          className="mt-3 rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/[0.06]"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.025]">
+      <div className="border-b border-white/10 px-4 py-4 sm:px-5">
+        <h2 className="font-semibold">Referral Leaderboard</h2>
+        <p className="mt-1 text-xs text-zinc-500">
+          Ranked by accounts that confirmed an email address or phone number.
+        </p>
+        {error ? <p role="status" className="mt-2 text-xs text-amber-200">{error}</p> : null}
+      </div>
+      {entries.length === 0 ? (
+        <p className="px-4 py-8 text-center text-sm text-zinc-500">
+          No verified referrals yet.
+        </p>
+      ) : (
+        <div className="divide-y divide-white/[0.06]">
+          {entries.map((entry, index) => (
+            <div
+              key={entry.userId}
+              className="grid grid-cols-[34px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 sm:px-5"
+            >
+              <span className="grid h-8 w-8 place-items-center rounded-full bg-white/[0.06] text-xs font-bold text-zinc-400">
+                {index + 1}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-zinc-100">
+                  {entry.displayName}
+                </p>
+                <p className="truncate text-xs text-zinc-500">@{entry.username}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-lg font-bold text-emerald-200">
+                  {entry.verifiedReferralCount.toLocaleString()}
+                </p>
+                <p className="text-[10px] text-zinc-500">verified</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AdminConsole() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -77,6 +155,9 @@ function AdminConsole() {
   const [data, setData] = useState<AdminConsoleData | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [referralRows, setReferralRows] = useState<AdminReferralLeaderboardEntry[]>([]);
+  const [referralLoading, setReferralLoading] = useState(false);
+  const [referralError, setReferralError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [tab, setTab] = useState<Tab>("overview");
   const [mfaVerified, setMfaVerified] = useState<boolean | null>(null);
@@ -112,6 +193,25 @@ function AdminConsole() {
       if (loadInFlight.current === request) loadInFlight.current = null;
     });
     return request;
+  }, [mfaVerified]);
+
+  const loadReferralLeaderboard = useCallback(async () => {
+    if (mfaVerified !== true) return;
+    setReferralLoading(true);
+    setReferralError(null);
+    try {
+      const rows = await readAdminConsoleApi<AdminReferralLeaderboardEntry[]>(
+        "referralLeaderboard",
+      );
+      setReferralRows(rows);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Could not load the referral leaderboard.";
+      setReferralError(message);
+      toast.error(message);
+    } finally {
+      setReferralLoading(false);
+    }
   }, [mfaVerified]);
 
   useEffect(() => {
@@ -153,6 +253,12 @@ function AdminConsole() {
   useEffect(() => {
     if (access.status === "allowed" && mfaVerified === true) void load();
   }, [access.status, load, mfaVerified]);
+
+  useEffect(() => {
+    if (access.status === "allowed" && mfaVerified === true && tab === "referrals") {
+      void loadReferralLeaderboard();
+    }
+  }, [access.status, loadReferralLeaderboard, mfaVerified, tab]);
 
   useEffect(() => {
     if (access.status !== "allowed" || mfaVerified !== true || (tab !== "reports" && tab !== "copyright")) return;
@@ -258,8 +364,11 @@ function AdminConsole() {
             )}
             <button
               type="button"
-              onClick={() => void load()}
-              disabled={loading}
+              onClick={() => {
+                void load();
+                if (tab === "referrals") void loadReferralLeaderboard();
+              }}
+              disabled={loading || (tab === "referrals" && referralLoading)}
               className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-2.5 text-xs font-semibold text-zinc-200 transition hover:bg-white/[0.07] active:scale-[0.98] disabled:opacity-50 sm:flex-none"
             >
               <RefreshCw className={loading ? "animate-spin" : ""} size={14} /> Refresh
@@ -289,6 +398,7 @@ function AdminConsole() {
                 ["accounts", "Account Actions"],
                 ["audit", "Audit Log"],
                 ["awards", "Award Verification Requests"],
+                ["referrals", "Referral Leaderboard"],
               ] as Array<[Tab, string]>
             ).map(([value, label]) => (
               <button
@@ -328,6 +438,14 @@ function AdminConsole() {
             {tab === "accounts" ? <AccountsTab data={data} onChanged={() => void load()} /> : null}
             {tab === "audit" ? <AuditTab data={data} /> : null}
             {tab === "awards" ? <NationalAwardVerificationAdminPanel refreshKey={refreshKey} /> : null}
+            {tab === "referrals" ? (
+              <ReferralLeaderboard
+                entries={referralRows}
+                loading={referralLoading}
+                error={referralError}
+                onRetry={() => void loadReferralLeaderboard()}
+              />
+            ) : null}
           </section>
         </div>
       </div>

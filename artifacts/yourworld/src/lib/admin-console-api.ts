@@ -5,7 +5,8 @@ export type AdminConsoleReadOperation =
   | "payoutRequests"
   | "internationalPayoutKyc"
   | "sportsVerification"
-  | "awardVerification";
+  | "awardVerification"
+  | "referralLeaderboard";
 
 type AdminConsoleApiEnvelope = {
   data?: unknown;

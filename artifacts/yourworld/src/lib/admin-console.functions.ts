@@ -174,6 +174,13 @@ export type AdminConsoleData = {
   }>;
 };
 
+export type AdminReferralLeaderboardEntry = {
+  userId: string;
+  username: string;
+  displayName: string;
+  verifiedReferralCount: number;
+};
+
 export const listAdminConsole = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -353,6 +360,36 @@ export const listAdminConsole = createServerFn({ method: "POST" })
         createdAt: String(row.created_at),
       })),
     } satisfies AdminConsoleData;
+  });
+
+export const listAdminReferralLeaderboard = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<AdminReferralLeaderboardEntry[]> => {
+    const admin = await requireOwnerAdmin(context);
+    const rpcClient = admin as unknown as AdminRpcClient;
+    const { data, error } = await rpcClient.rpc(
+      "admin_verified_referral_leaderboard",
+      { p_limit: 500 },
+    );
+    if (error) throw new Error(error.message);
+    if (!Array.isArray(data)) {
+      throw new Error("Referral leaderboard returned an unexpected response.");
+    }
+
+    return data.map((value) => {
+      const row = value as Record<string, unknown>;
+      return {
+        userId: String(row.user_id ?? ""),
+        username: typeof row.username === "string" ? row.username : "user",
+        displayName:
+          typeof row.display_name === "string" && row.display_name.trim()
+            ? row.display_name
+            : typeof row.username === "string"
+              ? row.username
+              : "YourWorld user",
+        verifiedReferralCount: Number(row.verified_referral_count ?? 0),
+      };
+    });
   });
 
 const reviewUserReportSchema = z.object({
