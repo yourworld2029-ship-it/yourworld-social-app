@@ -154,7 +154,23 @@ function PublicProfilePage() {
         // Fail closed if privacy metadata cannot be read.
         is_private: privacyCheckFailed || privacyResult.data?.is_private === true,
       };
+
+      let viewerFollows = false;
+      let profileFollows = false;
+      if (me && me !== targetId) {
+        try {
+          [viewerFollows, profileFollows] = await Promise.all([
+            fetchIsFollowing(targetId, me),
+            fetchIsFollowing(me, targetId),
+          ]);
+        } catch (cause) {
+          console.warn("[PublicProfilePage] unable to load follow relationships", cause);
+        }
+      }
       if (requestId !== loadRequestRef.current) return;
+      setViewerFollowsProfile(viewerFollows);
+      setProfileFollowsViewer(profileFollows);
+      setFollowRelationshipLoaded(true);
       setPrivacyCheckFailed(privacyCheckFailed);
       setResolvedUserId(targetId);
       setProfile(next);
@@ -173,6 +189,15 @@ function PublicProfilePage() {
               setAvatarSrc(next.avatar_url);
             }
           });
+      }
+
+      const privateMediaLocked =
+        next.is_private && targetId !== me && !viewerFollows;
+      if (privateMediaLocked) {
+        setPosts([]);
+        setHasMoreMedia(false);
+        setMediaLoading(false);
+        return;
       }
 
       try {
@@ -198,45 +223,16 @@ function PublicProfilePage() {
     } finally {
       if (requestId === loadRequestRef.current) setLoading(false);
     }
-  }, [userId]);
+  }, [me, userId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  useEffect(() => {
-    let alive = true;
-    if (!resolvedUserId) return () => { alive = false; };
-    if (!me) {
-      setViewerFollowsProfile(false);
-      setProfileFollowsViewer(false);
-      setFollowRelationshipLoaded(true);
-      return () => { alive = false; };
-    }
-    setFollowRelationshipLoaded(false);
-    void Promise.all([
-      fetchIsFollowing(resolvedUserId, me),
-      fetchIsFollowing(me, resolvedUserId),
-    ]).then(([viewerFollows, profileFollows]) => {
-      if (!alive) return;
-      setViewerFollowsProfile(viewerFollows);
-      setProfileFollowsViewer(profileFollows);
-      setFollowRelationshipLoaded(true);
-    }).catch((cause) => {
-      if (!alive) return;
-      console.warn("[PublicProfilePage] unable to load follow relationships", cause);
-      setViewerFollowsProfile(false);
-      setProfileFollowsViewer(false);
-      setFollowRelationshipLoaded(true);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [me, resolvedUserId]);
-
   const loadMoreMedia = useCallback(async () => {
     if (
       !resolvedUserId ||
+      (profile?.is_private && !isOwnProfile && !viewerFollowsProfile) ||
       !hasMoreMedia ||
       mediaLoading ||
       mediaLoadInFlightRef.current
@@ -267,7 +263,15 @@ function PublicProfilePage() {
         setMediaLoading(false);
       }
     }
-  }, [hasMoreMedia, mediaLoading, posts.length, resolvedUserId]);
+  }, [
+    hasMoreMedia,
+    isOwnProfile,
+    mediaLoading,
+    posts.length,
+    profile?.is_private,
+    resolvedUserId,
+    viewerFollowsProfile,
+  ]);
 
   const refreshPostCount = useCallback(() => {
     if (!resolvedUserId) return;
@@ -325,11 +329,35 @@ function PublicProfilePage() {
     setBusy(true);
     try {
       if (!resolvedUserId) return;
-      const wasFollowing = Boolean(following[resolvedUserId]);
+      const wasFollowing = viewerFollowsProfile;
       const changed = await toggleFollow(resolvedUserId);
       if (!changed) return;
       setViewerFollowsProfile(!wasFollowing);
       void counts.reload();
+      if (profile?.is_private && wasFollowing) {
+        setPosts([]);
+        setHasMoreMedia(false);
+        setMediaLoading(false);
+      } else if (profile?.is_private && !wasFollowing) {
+        const requestId = loadRequestRef.current;
+        setMediaLoading(true);
+        setMediaError(null);
+        void fetchCompleteProfilePosts(resolvedUserId)
+          .then((nextPosts) => {
+            if (requestId !== loadRequestRef.current) return;
+            setPosts(nextPosts);
+            setPostCount(countProfileMediaRows(nextPosts));
+            setHasMoreMedia(false);
+          })
+          .catch((error) => {
+            if (requestId !== loadRequestRef.current) return;
+            console.error("[PublicProfilePage] unable to load followed private profile media", error);
+            setMediaError("Posts are temporarily unavailable.");
+          })
+          .finally(() => {
+            if (requestId === loadRequestRef.current) setMediaLoading(false);
+          });
+      }
       toast.success(wasFollowing ? "Unfollowed" : `Following @${profile?.username}`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Couldn't update follow");
@@ -383,6 +411,12 @@ function PublicProfilePage() {
   };
 
   const onBack = () => historyBackOr(() => void navigate({ to: "/" }));
+  const privateMediaLocked =
+    profile?.is_private === true &&
+    !isOwnProfile &&
+    !viewerFollowsProfile;
+  const privateMediaMessage =
+    "This account is private. Follow to see their photos and videos.";
   const connectionAccessAllowed = canViewConnections({
     isPrivate: profile?.is_private === true,
     isOwner: isOwnProfile,
@@ -448,8 +482,12 @@ function PublicProfilePage() {
       onBack={onBack}
       onOpen={openViewer}
       onPostDeleted={refreshPostCount}
-      emptyVideos={mediaError ?? (mediaLoading ? "Loading posts…" : "No posts yet.")}
-      emptyReels={mediaError ?? (mediaLoading ? "Loading reels…" : "No posts yet.")}
+      emptyVideos={privateMediaLocked
+        ? privateMediaMessage
+        : mediaError ?? (mediaLoading ? "Loading posts…" : "No posts yet.")}
+      emptyReels={privateMediaLocked
+        ? privateMediaMessage
+        : mediaError ?? (mediaLoading ? "Loading reels…" : "No posts yet.")}
       selectedTab={selectedTab}
       selectedReplayId={selectedReplayId}
       onTabChange={(tab) => {
