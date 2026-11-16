@@ -62,7 +62,10 @@ type PanelId =
   | "comments-hidden-words"
   | "time-management"
   | "app-language"
-  | "display-appearance";
+  | "display-appearance"
+  | "blocked-accounts"
+  | "report-options"
+  | "report-dmca";
 
 type BlockedAccount = {
   id: string;
@@ -107,11 +110,9 @@ function SettingsPage() {
   const queryClient = useQueryClient();
   const { preferences, savePreference, loading: preferencesLoading } = useUserPreferences(user?.id);
   const [panel, setPanel] = useState<PanelId | null>(null);
-  const [reportStep, setReportStep] = useState<"options" | "dmca" | null>(null);
   const [dmca, setDmca] = useState({ contentLink: "", originalWork: "", description: "", email: "", fullName: "" });
   const [dmcaAgree, setDmcaAgree] = useState(false);
   const [submittingDmca, setSubmittingDmca] = useState(false);
-  const [blockedAccountsOpen, setBlockedAccountsOpen] = useState(false);
   const [blockedAccounts, setBlockedAccounts] = useState<BlockedAccount[]>([]);
   const [blockedAccountsLoading, setBlockedAccountsLoading] = useState(false);
   const [blockedAccountsError, setBlockedAccountsError] = useState(false);
@@ -134,7 +135,7 @@ function SettingsPage() {
   };
 
   useEffect(() => {
-    if (!blockedAccountsOpen || !user) return;
+    if (panel !== "blocked-accounts" || !user) return;
     let alive = true;
     setBlockedAccountsLoading(true);
     setBlockedAccountsError(false);
@@ -195,7 +196,7 @@ function SettingsPage() {
     return () => {
       alive = false;
     };
-  }, [blockedAccountsOpen, user]);
+  }, [panel, user]);
 
   const submitDmca = async () => {
     const contentLink = dmca.contentLink.trim();
@@ -258,7 +259,6 @@ function SettingsPage() {
     toast.success("DMCA report submitted successfully");
     setDmca({ contentLink: "", originalWork: "", description: "", email: "", fullName: "" });
     setDmcaAgree(false);
-    setReportStep(null);
     setPanel(null);
   };
 
@@ -592,7 +592,7 @@ function SettingsPage() {
           <Row
             label={t("blockedAccounts")}
             hint={t("manageBlockedAccounts")}
-            onClick={() => setBlockedAccountsOpen(true)}
+            onClick={() => setPanel("blocked-accounts")}
           />
           <Row
             label={t("hiddenCreators")}
@@ -879,11 +879,12 @@ function SettingsPage() {
         </Panel>
       )}
 
-      {blockedAccountsOpen && (
+      {panel === "blocked-accounts" && (
         <Panel
           title={t("blockedAccounts")}
-          onClose={() => setBlockedAccountsOpen(false)}
+          onClose={() => setPanel("privacy")}
           backLabel={t("backToPrivacy")}
+          onBack={() => setPanel("privacy")}
         >
           {blockedAccountsLoading ? (
             <div className="px-3 py-10 text-center text-sm text-muted-foreground">{t("blockedAccountsLoading")}</div>
@@ -1004,7 +1005,7 @@ function SettingsPage() {
             hint={t("helpCenterHint")}
             onClick={() => navigate({ to: "/help-center" })}
           />
-          <Row label={t("reportProblem")} hint={t("reportProblemHint")} onClick={() => setReportStep("options")} />
+          <Row label={t("reportProblem")} hint={t("reportProblemHint")} onClick={() => setPanel("report-options")} />
           <Row
             label={t("communityGuidelines")}
             hint={t("communityGuidelinesHint")}
@@ -1025,13 +1026,14 @@ function SettingsPage() {
         </Panel>
       )}
 
-      {reportStep === "options" && (
-        <Panel title="Report a problem" onClose={() => setReportStep(null)}>
-          <Row label="Copyright Infringement (DMCA)" hint="Report stolen content" onClick={() => setReportStep("dmca")} />
+      {panel === "report-options" && (
+        <Panel title="Report a problem" onClose={() => setPanel("help")}>
+          <Row label="Copyright Infringement (DMCA)" hint="Report stolen content" onClick={() => setPanel("report-dmca")} />
           <Row
             label="Technical Bug"
             hint="App errors or crashes"
             onClick={() => {
+              setPanel(null);
               window.location.href = "mailto:Yourworld2029@gmail.com?subject=" + encodeURIComponent("Technical Bug Report");
             }}
           />
@@ -1039,14 +1041,15 @@ function SettingsPage() {
             label="Community Violation"
             hint="Harassment, spam or abuse"
             onClick={() => {
+              setPanel(null);
               window.location.href = "mailto:Yourworld2029@gmail.com?subject=" + encodeURIComponent("Community Violation Report");
             }}
           />
         </Panel>
       )}
 
-      {reportStep === "dmca" && (
-        <Panel title="DMCA Takedown Request" onClose={() => setReportStep(null)}>
+      {panel === "report-dmca" && (
+        <Panel title="DMCA Takedown Request" onClose={() => setPanel("help")}>
           <div className="space-y-3 p-1">
             <DmcaField
               label="Content Link / ID *"
