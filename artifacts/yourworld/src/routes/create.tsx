@@ -215,7 +215,6 @@ function DirectReelUploadPage() {
         error,
       );
       nextFile = pickedFile;
-      toast.info("Could not optimize this video on your device. Uploading the original video.");
     } finally {
       setCompressionPending(false);
     }
@@ -227,7 +226,6 @@ function DirectReelUploadPage() {
         { optimizedSize: nextFile.size, originalSize: pickedFile.size },
       );
       nextFile = pickedFile;
-      toast.info("Could not optimize this video on your device. Uploading the original video.");
     }
 
     const sizeError = getReelVideoSizeError(nextFile.size);

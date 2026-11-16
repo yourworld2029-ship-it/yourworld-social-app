@@ -507,6 +507,7 @@ function ReelsList() {
   }), [collaboratorByPostId, collaboratorProfileById, reelRows]);
 
   const items = live;
+  const itemIdentity = JSON.stringify(items.map(({ reel }) => reel.id));
   const nextItem = items[active + 1];
   const nextMediaUrl =
     !nextItem?.isPending &&
@@ -639,7 +640,7 @@ function ReelsList() {
       io.disconnect();
       document.removeEventListener("visibilitychange", selectVisible);
     };
-  }, [items.length, initialId]);
+  }, [itemIdentity, initialId]);
 
   useEffect(() => {
     const scroller = document.getElementById("yw-reels-scroller");
