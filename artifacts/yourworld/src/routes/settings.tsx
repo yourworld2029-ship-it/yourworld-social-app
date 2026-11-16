@@ -951,7 +951,7 @@ function SettingsPage() {
       )}
 
       {panel === "notifications" && (
-        <Panel title={t("notifications")} onClose={() => setPanel(null)}>
+        <Panel title={t("notifications")} onClose={() => setPanel(null)} fullScreen>
           <Toggle
             label={t("likes")}
             on={preferences.notificationPreferences.likes}
@@ -1693,17 +1693,21 @@ function Panel({
   children,
   backLabel,
   onBack,
+  fullScreen = false,
 }: {
   title: string;
   onClose: () => void;
   children: React.ReactNode;
   backLabel?: string;
   onBack?: () => void;
+  fullScreen?: boolean;
 }) {
   return (
-    <div className="fixed inset-0 z-[60] flex items-end sm:items-center sm:justify-center">
+    <div className={`fixed inset-0 z-[60] flex ${fullScreen ? "" : "items-end sm:items-center sm:justify-center"}`}>
       <div
-        className="absolute inset-0 animate-in fade-in-0 duration-200 bg-background/75 backdrop-blur-[2px]"
+        className={`absolute inset-0 animate-in fade-in-0 duration-200 ${
+          fullScreen ? "bg-background" : "bg-background/75 backdrop-blur-[2px]"
+        }`}
         onClick={onClose}
         aria-hidden
       />
@@ -1711,10 +1715,16 @@ function Panel({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="relative h-auto max-h-[85vh] w-full shrink-0 overflow-y-auto overscroll-contain rounded-t-3xl border border-border bg-card p-4 text-card-foreground animate-in slide-in-from-bottom duration-200 sm:max-w-md sm:rounded-3xl"
+        className={`relative w-full shrink-0 border border-border bg-card p-4 text-card-foreground animate-in slide-in-from-bottom duration-200 ${
+          fullScreen
+            ? "flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden rounded-none"
+            : "h-auto max-h-[85vh] overflow-y-auto overscroll-contain rounded-t-3xl sm:max-w-md sm:rounded-3xl"
+        }`}
         style={{
-          maxHeight: "85vh",
-          overflowY: "auto",
+          height: fullScreen ? "100dvh" : undefined,
+          maxHeight: fullScreen ? "100dvh" : "85vh",
+          overflowY: fullScreen ? "hidden" : "auto",
+          paddingTop: fullScreen ? "max(1rem, env(safe-area-inset-top, 0px))" : undefined,
           WebkitOverflowScrolling: "touch",
         }}
       >
@@ -1729,8 +1739,13 @@ function Panel({
           </button>
         </div>
         <div
-          className="space-y-1"
-          style={{ paddingBottom: "calc(96px + env(safe-area-inset-bottom, 0px))" }}
+          className={`space-y-1 ${fullScreen ? "min-h-0 flex-1 overflow-y-auto overscroll-contain" : ""}`}
+          style={{
+            paddingBottom: fullScreen
+              ? "max(16px, env(safe-area-inset-bottom, 0px))"
+              : "calc(96px + env(safe-area-inset-bottom, 0px))",
+            WebkitOverflowScrolling: "touch",
+          }}
         >
           {children}
         </div>
