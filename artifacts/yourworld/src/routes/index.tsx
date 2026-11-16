@@ -24,6 +24,8 @@ import { useNotifications } from "@/lib/notifications-store";
 import { formatNotificationBadgeCount, type NotificationBadgeCounts } from "@/lib/notification-badge";
 import { useAuth } from "@/lib/auth-store";
 import { useActiveLiveStreams } from "@/lib/live-data";
+import { useYw } from "@/lib/yw-store";
+import { supabase } from "@/integrations/supabase/client";
 import ywLogo from "@/assets/yw-logo.png";
 import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
 import { useVideoPlayback } from "@/lib/video-playback";
@@ -455,6 +457,21 @@ function HomePage() {
   const latestResumeVideo = continueWatchingItems[0]?.video ?? null;
   const { moments } = useMoments();
   const { user } = useAuth();
+  const { following } = useYw();
+  const profileCountQuery = useQuery({
+    queryKey: ["moment-feed-profile-count"],
+    enabled: Boolean(user?.id),
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const { count, error } = await supabase
+        .from("profiles")
+        .select("id", { count: "exact", head: true });
+      if (error) throw error;
+      return count ?? 0;
+    },
+  });
+  const showFollowedMomentsOnly = (profileCountQuery.data ?? 0) >= 300;
   const { streams: liveStreams } = useActiveLiveStreams();
   const { counts: notificationCounts } = useAlertsCount();
   const { markAllRead } = useNotifications();
@@ -635,7 +652,7 @@ function HomePage() {
     for (const m of moments) {
       if (m.mine) continue;
       const uid = m.author?.id;
-      if (!uid) continue;
+      if (!uid || (showFollowedMomentsOnly && !following[uid])) continue;
       if (!seen.has(uid)) {
         seen.add(uid);
         const storyStart =
@@ -663,7 +680,8 @@ function HomePage() {
     for (const stream of liveStreams) {
       if (
         seen.has(stream.broadcaster_id) ||
-        stream.broadcaster_id === user?.id
+        stream.broadcaster_id === user?.id ||
+        (showFollowedMomentsOnly && !following[stream.broadcaster_id])
       ) {
         continue;
       }
@@ -678,7 +696,7 @@ function HomePage() {
       });
     }
     return list;
-  }, [liveStreams, moments, user?.id]);
+  }, [following, liveStreams, moments, showFollowedMomentsOnly, user?.id]);
   const myActiveLiveStream = liveStreams.find(
     (stream) => stream.broadcaster_id === user?.id,
   );
