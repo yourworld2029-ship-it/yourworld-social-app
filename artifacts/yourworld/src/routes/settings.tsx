@@ -1693,7 +1693,7 @@ function Panel({
   children,
   backLabel,
   onBack,
-  fullScreen = false,
+  fullScreen = true,
 }: {
   title: string;
   onClose: () => void;
