@@ -26,6 +26,7 @@ import {
   type NotificationFilter,
 } from "@/lib/notification-filters";
 import { SportsIdentityMark } from "@/components/yw/SportsIdentityBadge";
+import { useAuth } from "@/lib/auth-store";
 import { useYw } from "@/lib/yw-store";
 import { useMoments } from "@/lib/moment-context";
 import { fetchMomentById, type NewMoment } from "@/lib/moment-store";
@@ -76,6 +77,7 @@ function getActivityGroup(timestamp: number, now = new Date()): ActivityGroup {
 }
 
 function NotificationsPage() {
+  const { user } = useAuth();
   const {
     items: allItems,
     markRead,
@@ -210,10 +212,9 @@ function NotificationsPage() {
     }
   };
 
-  const openDirectMessage = async (peerId: string, notificationId: string) => {
-    const { data: auth, error } = await supabase.auth.getSession();
-    const userId = auth.session?.user.id;
-    if (error || !userId) {
+  const openDirectMessage = (peerId: string, notificationId: string) => {
+    const userId = user?.id;
+    if (!userId) {
       toast.error("Sign in to open a chat.");
       return;
     }

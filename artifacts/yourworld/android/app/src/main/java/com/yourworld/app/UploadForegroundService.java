@@ -235,6 +235,25 @@ public class UploadForegroundService extends Service {
         if (manager != null) {
             int uniqueNotificationId =
                     COMPLETION_NOTIFICATION_ID + (uploadId.hashCode() & 0x7fffffff) % 10_000;
+            Intent launchIntent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (launchIntent != null) {
+                launchIntent.addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK
+                                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                );
+                int pendingIntentFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    pendingIntentFlags |= PendingIntent.FLAG_IMMUTABLE;
+                }
+                PendingIntent contentIntent = PendingIntent.getActivity(
+                        this,
+                        uniqueNotificationId,
+                        launchIntent,
+                        pendingIntentFlags
+                );
+                builder.setContentIntent(contentIntent);
+            }
             manager.notify(uniqueNotificationId, builder.build());
         }
     }
