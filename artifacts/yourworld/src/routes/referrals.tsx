@@ -55,7 +55,17 @@ async function loadReferralHistory(): Promise<ReferralHistoryEntry[]> {
     "get_my_referral_history" as never,
     {} as never,
   );
-  if (error) throw new Error(error.message);
+  if (error) {
+    console.error("[referrals] history RPC failed", {
+      code: error.code,
+      message: error.message,
+    });
+    const failure = new Error(error.message) as Error & {
+      code?: string;
+    };
+    failure.code = error.code;
+    throw failure;
+  }
   if (!Array.isArray(data)) {
     throw new Error("Referral history returned an unexpected response.");
   }
@@ -105,7 +115,8 @@ function ReferralsPage() {
     queryFn: loadReferralHistory,
     enabled: Boolean(user?.id),
     staleTime: 0,
-    refetchInterval: 15_000,
+    refetchInterval: (query) =>
+      query.state.status === "error" ? false : 15_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
@@ -278,6 +289,21 @@ function ReferralsPage() {
                   <p className="text-sm text-muted-foreground">
                     Could not load referral history.
                   </p>
+                  {historyQuery.error instanceof Error && (
+                    <p className="mt-2 break-words text-xs text-muted-foreground">
+                      {(
+                        historyQuery.error as Error & {
+                          code?: string;
+                          status?: number;
+                        }
+                      ).code
+                        ? `Error ${(
+                            historyQuery.error as Error & { code?: string }
+                          ).code}: `
+                        : ""}
+                      {historyQuery.error.message}
+                    </p>
+                  )}
                   <Button
                     variant="secondary"
                     className="mt-3"
