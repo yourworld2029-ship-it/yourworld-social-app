@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -1702,8 +1703,10 @@ function Panel({
   onBack?: () => void;
   fullScreen?: boolean;
 }) {
-  return (
-    <div className={`fixed inset-0 z-[60] flex ${fullScreen ? "" : "items-end sm:items-center sm:justify-center"}`}>
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
+    <div className={`fixed inset-0 z-[220] flex ${fullScreen ? "" : "items-end sm:items-center sm:justify-center"}`}>
       <div
         className={`absolute inset-0 animate-in fade-in-0 duration-200 ${
           fullScreen ? "bg-background" : "bg-background/75 backdrop-blur-[2px]"
@@ -1750,7 +1753,8 @@ function Panel({
           {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

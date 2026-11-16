@@ -95,3 +95,4 @@
 - [Reel canvas resolution](reel-canvas-resolution.md) — size protected Reel canvases in device pixels, with a strict memory cap, to avoid blurry Android playback.
 - [Native startup critical path](native-startup-critical-path.md) — prefetch chat data on row intent, reuse it on route mount, and keep security/cleanup gates intact.
 - [Supabase browser test isolation](supabase-browser-test-isolation.md) — block external traffic and stub transport rather than methods on the lazy SDK facade.
+- [Settings overlay viewport](settings-overlay-viewport.md) — portal full-screen Settings panels outside the transformed app scroller so they remain fixed and cover navigation.
