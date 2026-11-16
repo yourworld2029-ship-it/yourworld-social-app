@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { Bell, Mic, MicOff, PhoneOff, Phone, Video, VideoOff, SwitchCamera, Zap, ZapOff, Volume2, X, LockKeyhole, Sparkles, RefreshCw } from "lucide-react";
+import { Mic, MicOff, PhoneOff, Phone, Video, VideoOff, SwitchCamera, Zap, ZapOff, Volume2, LockKeyhole, Sparkles, RefreshCw } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { mediaApiUrl } from "@/lib/media-api-url";
 import {
@@ -20,12 +20,9 @@ import {
 } from "@/lib/social-data";
 import { isSecretChatLockedWith } from "@/lib/secret-chats";
 import { isActiveChatFocusedForCall } from "@/lib/active-chat";
-import { getUserPreferences } from "@/lib/user-preferences";
 import { toast } from "sonner";
 import {
   enableCallNotifications,
-  hasSeenCallNotificationBanner,
-  markCallNotificationBannerSeen,
   readCallNotificationAction,
   registerCallServiceWorker,
   getExistingCallPushSubscription,
@@ -38,7 +35,6 @@ import {
   addAndroidCallPushActionListener,
   consumeAndroidCallPushAction,
   dismissAndroidCallNotification,
-  getAndroidCallPushStatus,
   getAndroidCallPushToken,
   isAndroidCallPushAvailable,
   registerAndroidCallPush,
@@ -588,7 +584,6 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const clearedCallPeers = useRef<Set<string>>(new Set());
   const logCallOutcomeRef = useRef<((outcome: CallOutcome) => Promise<void>) | null>(null);
   const pendingNotificationAction = useRef<CallNotificationAction | null>(null);
-  const [showNotificationBanner, setShowNotificationBanner] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const adaptivePerformance = useAdaptivePerformance();
 
@@ -600,26 +595,6 @@ export function CallProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void registerCallServiceWorker();
   }, []);
-
-  useEffect(() => {
-    if (!me || typeof window === "undefined") return;
-    if (isAndroidCallPushAvailable()) {
-      if (!getUserPreferences(me).notificationPreferences.calls) {
-        setShowNotificationBanner(false);
-        return;
-      }
-      void getAndroidCallPushStatus()
-        .then((status) => {
-          setShowNotificationBanner(status?.permission !== "granted");
-        })
-        .catch(() => setShowNotificationBanner(true));
-      return;
-    }
-    if (hasSeenCallNotificationBanner()) return;
-    if ("Notification" in window && Notification.permission === "default") {
-      setShowNotificationBanner(true);
-    }
-  }, [me]);
 
   const activeCallId = call?.callId;
   const activeCallMode = call?.mode;
@@ -792,26 +767,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
       const syncToken = () => {
         void getAndroidCallPushToken()
           .then((token) => {
-            if (!token) {
-              if (getUserPreferences(me).notificationPreferences.calls) {
-                setShowNotificationBanner(true);
-              }
-              return;
-            }
-            return syncAndroidCallPushToken(me, token).then((registered) => {
-              if (registered) {
-                setShowNotificationBanner(false);
-              } else if (getUserPreferences(me).notificationPreferences.calls) {
-                setShowNotificationBanner(true);
-              }
-            });
+            if (!token) return;
+            return syncAndroidCallPushToken(me, token);
           })
-          .catch((error) => {
-            console.debug("[call-notifications] Android registration will retry", error);
-            if (getUserPreferences(me).notificationPreferences.calls) {
-              setShowNotificationBanner(true);
-            }
-          });
+          .catch((error) =>
+            console.debug("[call-notifications] Android registration will retry", error),
+          );
       };
       syncToken();
       window.addEventListener("yw-app-resume", syncToken);
@@ -2396,8 +2357,6 @@ export function CallProvider({ children }: { children: ReactNode }) {
     elapsedSeconds % 60,
   ).padStart(2, "0")}`;
   const enableNotifications = useCallback(async () => {
-    markCallNotificationBannerSeen();
-    setShowNotificationBanner(false);
     if (isAndroidCallPushAvailable()) {
       try {
         const result = await registerAndroidCallPush();
@@ -2407,11 +2366,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
             if (registered) {
               toast.success("Call notifications enabled");
             } else {
-              setShowNotificationBanner(true);
               toast.error("Could not register this device for call notifications");
             }
           } else if (!result.token) {
-            setShowNotificationBanner(true);
             toast.error("Could not register this device for call notifications");
           }
         } else if (result.permission === "denied") {
@@ -2529,35 +2486,6 @@ export function CallProvider({ children }: { children: ReactNode }) {
         onOpenChange={dismissCallPermissionDialog}
         onRetry={() => void retryCallMediaPermission()}
       />
-      {showNotificationBanner && (
-        <div className="fixed inset-x-4 bottom-5 z-[200] mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-white/10 bg-zinc-950/95 p-4 text-white shadow-2xl backdrop-blur-2xl">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-primary/20 text-primary">
-            <Bell className="h-5 w-5" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold">Enable Call &amp; Message Notifications</p>
-            <p className="mt-1 text-xs text-white/60">Get notified when someone calls while YourWorld is closed.</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void enableNotifications()}
-            className="shrink-0 rounded-full bg-primary px-3 py-2 text-xs font-bold text-primary-foreground"
-          >
-            Enable
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              markCallNotificationBannerSeen();
-              setShowNotificationBanner(false);
-            }}
-            aria-label="Dismiss notification prompt"
-            className="absolute right-2 top-2 grid h-6 w-6 place-items-center rounded-full text-white/50 hover:bg-white/10 hover:text-white"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
       {call && phase !== "idle" && (
         <div
           className={`${
