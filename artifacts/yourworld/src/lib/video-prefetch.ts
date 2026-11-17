@@ -17,7 +17,7 @@ import {
 } from "@/lib/adaptive-performance";
 
 // Prefetch is limited to the next video's initial window and a strict byte cap.
-const PREFETCH_TARGET_SECONDS = 3;
+const PREFETCH_TARGET_SECONDS = 2;
 const MAX_PREFETCH_BYTES = 2 * 1024 * 1024;
 const MAX_CONCURRENT_PREFETCHES = 1;
 const MAX_QUEUED_PREFETCHES = 1;

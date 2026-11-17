@@ -208,10 +208,14 @@ test("chat row warms its first page before navigation and reuses the same secure
     new URL("./social-data.ts", import.meta.url),
     "utf8",
   );
-  const pagePrefetch = inbox.indexOf("primeChatThreadMessages(chat.id, me)");
-  const openCleanup = inbox.indexOf("primeChatThreadOpen(chat.id, me)");
+  const pagePrefetchPosition = inbox.indexOf("primeChatThreadMessages(chat.id, me)");
+  const rowPointerDown = inbox.lastIndexOf("onPointerDown={() => {", pagePrefetchPosition);
+  const rowClick = inbox.indexOf("onClick={(e) => {", pagePrefetchPosition);
+  const rowIntent = inbox.slice(rowPointerDown, rowClick);
+  const pagePrefetch = rowIntent.indexOf("primeChatThreadMessages(chat.id, me)");
+  const openCleanup = inbox.indexOf("primeChatThreadOpen(chat.id, me)", rowClick);
 
-  assert.ok(pagePrefetch >= 0 && pagePrefetch < openCleanup);
+  assert.ok(rowPointerDown >= 0 && pagePrefetch >= 0 && openCleanup > pagePrefetchPosition);
   assert.match(inbox, /router\.preloadRoute\(\{\s*to: "\/chat\/\$threadId"/);
   assert.match(chatRoute, /entryPrefetch\?\.page \?\? queryRows\(undefined, entryConversationId\)/);
   assert.match(chatRoute, /entryPrefetch\?\.cleanup \?\?/);

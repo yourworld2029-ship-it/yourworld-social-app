@@ -1,4 +1,4 @@
-export const NEXT_VIDEO_PRELOAD_SECONDS = 3;
+export const NEXT_VIDEO_PRELOAD_SECONDS = 2;
 export const ACTIVE_VIDEO_HEADSTART_SECONDS = 1.5;
 
 export type BufferedRanges = Pick<TimeRanges, "length" | "start" | "end">;

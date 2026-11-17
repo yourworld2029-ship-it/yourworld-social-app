@@ -39,7 +39,7 @@ import { resolveLongVideoUrl } from "@/lib/video-data";
 import { cn } from "@/lib/utils";
 import { releaseListVideo } from "@/lib/media-release";
 import { preloadNextVideo } from "@/lib/next-video-preload";
-import { centeredCandidate } from "@/lib/feed-center-selection";
+import { centeredCandidateWithHysteresis } from "@/lib/feed-center-selection";
 import {
   LazyVideoThumbnail,
   VIDEO_POSTER_FALLBACK,
@@ -478,12 +478,12 @@ export function FeedVideoAutoplayProvider({
         suppressedCandidateRef.current = null;
       }
     }
-    const candidates = [...candidatesRef.current.values()].filter(
-      (candidate) =>
-        candidate.ratio >= candidate.minimumRatio &&
-        candidate.candidateId !== suppressedCandidateRef.current,
+    const selected = centeredCandidateWithHysteresis(
+      [...candidatesRef.current.values()],
+      viewportHeight,
+      activeCandidateRef.current?.candidateId ?? null,
+      suppressedCandidateRef.current,
     );
-    const selected = centeredCandidate(candidates, viewportHeight);
     activateCandidate(selected);
     if (!selected) return;
     const registeredNext = [...candidatesRef.current.values()]

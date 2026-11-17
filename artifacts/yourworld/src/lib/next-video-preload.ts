@@ -15,7 +15,7 @@ import {
   NEXT_VIDEO_PRELOAD_SECONDS,
 } from "./next-video-preload-utils";
 
-/** One auxiliary decoder preloads at most 3s after the active video has headroom. */
+/** One auxiliary decoder preloads at most 2s after the active video has headroom. */
 export function preloadNextVideo(
   url: string,
   posterKey = url,

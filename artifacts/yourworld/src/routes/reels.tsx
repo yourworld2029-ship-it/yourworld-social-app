@@ -13,10 +13,10 @@ import { cloudflareStreamPosterUrl } from "@/lib/cloudflare-stream-media";
 import {
   cacheVideoPoster,
   getVideoPoster,
-  prefetchVideo,
   subscribeVideoPoster,
 } from "@/lib/video-prefetch";
 import { preloadNextVideo } from "@/lib/next-video-preload";
+import { stableVisibleIndex } from "@/lib/feed-center-selection";
 import { canReadPublicVideoPreview } from "@/lib/video-preview-access";
 import {
   Heart,
@@ -256,6 +256,8 @@ function ReelsList() {
   const scoped = Boolean(userId);
   const initialId = initialVideoId || reelId;
   const [active, setActive] = useState(-1);
+  const activeRef = useRef(active);
+  activeRef.current = active;
   // Start with sound on, and keep the viewer's choice as the active reel changes.
   const [reelsMuted, setReelsMuted] = useState(false);
   const nodes = useRef<(HTMLElement | null)[]>([]);
@@ -531,67 +533,6 @@ function ReelsList() {
     return () => { alive = false; dispose?.(); };
   }, [active, nextMediaBucket, nextMediaUrl]);
 
-  const prefetchTargets = useMemo(() => {
-    if (active < 0) return [];
-    const targets: Array<{
-      mediaUrl: string;
-      mediaBucket: "reels" | "videos";
-      durationSeconds: number | null;
-    }> = [];
-    const addTarget = (index: number) => {
-      const item = items[index];
-      if (
-        !item?.isPending &&
-        item?.access === "public" &&
-        item.mediaType?.toLowerCase().startsWith("video") &&
-        item.mediaUrl
-      ) {
-        targets.push({
-          mediaUrl: item.mediaUrl,
-          mediaBucket: item.mediaBucket,
-          durationSeconds: item.reel.durationSeconds ?? null,
-        });
-      }
-    };
-    addTarget(active + 1);
-    return targets;
-  }, [active, items]);
-
-  useEffect(() => {
-    if (!prefetchTargets.length) return;
-    let disposed = false;
-    let controller = new AbortController();
-    const startPrefetch = () => {
-      if (disposed || document.visibilityState === "hidden") return;
-      controller.abort();
-      controller = new AbortController();
-      const requestController = controller;
-      void (async () => {
-        for (const target of prefetchTargets) {
-          if (requestController.signal.aborted) break;
-          try {
-            const url = await resolveMediaUrl(target.mediaUrl, target.mediaBucket);
-            if (!url || requestController.signal.aborted) continue;
-            await prefetchVideo(url, target.durationSeconds, requestController.signal);
-          } catch {
-            // Reel warm-cache reads are opportunistic; playback remains authoritative.
-          }
-        }
-      })();
-    };
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") controller.abort();
-      else startPrefetch();
-    };
-    startPrefetch();
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      disposed = true;
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      controller.abort();
-    };
-  }, [prefetchTargets]);
-
   useEffect(() => {
     if (initialFocusIdRef.current !== (initialId ?? null)) {
       initialFocusIdRef.current = initialId ?? null;
@@ -615,14 +556,11 @@ function ReelsList() {
     const ratios = new Map<number, number>();
     const selectVisible = () => {
       if (initialId && !initialTargetPositionedRef.current) return;
-      let bestIndex = -1;
-      let bestRatio = 0.5;
-      if (document.visibilityState !== "hidden") {
-        for (const [index, ratio] of ratios) {
-          if (ratio > bestRatio) { bestIndex = index; bestRatio = ratio; }
-        }
+      if (document.visibilityState === "hidden") {
+        setActive(-1);
+        return;
       }
-      setActive(bestIndex);
+      setActive(stableVisibleIndex(ratios, activeRef.current));
     };
     const io = new IntersectionObserver(
       (entries) => {
@@ -632,7 +570,7 @@ function ReelsList() {
         }
         selectVisible();
       },
-      { root: scroller, threshold: [0, 0.5, 0.75, 1] },
+      { root: scroller, threshold: [0, 0.25, 0.5, 0.75, 1] },
     );
     nodes.current.forEach((n) => n && io.observe(n));
     document.addEventListener("visibilitychange", selectVisible);
@@ -1262,6 +1200,7 @@ export function ReelMedia({
         thumbnailUrl={posterSrc}
         mediaUrl={url}
         allowFrameCapture={!active && allowFrameCapture}
+        preferVideoFrame
         alt={alt}
         authorName={authorName}
         authorAvatarUrl={authorAvatarUrl}

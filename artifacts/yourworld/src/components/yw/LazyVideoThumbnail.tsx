@@ -48,17 +48,22 @@ export function LazyVideoThumbnail({
   posterTimeSeconds = 1, showPlaceholderWhileLoading = false, mediaBucket,
   avoidBlackFrames = false,
 }: Props) {
+  const posterCacheKey = frameCacheKey || mediaUrl || "";
+  const key = `${bucket}:${thumbnailUrl}:${mediaUrl}:${streamId}:${posterCacheKey}`;
+  const frameMediaKey = `${mediaBucket ?? bucket}:${mediaUrl}`;
   const [resolved, setResolved] = useState<{ key: string; urls: string[] } | null>(null);
   const [failed, setFailed] = useState<string[]>([]);
   const [loaded, setLoaded] = useState<string | null>(null);
-  const [cached, setCached] = useState<string | null>(null);
+  const [cachedState, setCachedState] = useState<{ key: string; url: string | null }>(
+    () => ({ key: posterCacheKey, url: mediaUrl ? getVideoPoster(posterCacheKey) : null }),
+  );
   const [inView, setInView] = useState(loading === "eager");
   const [frameFailed, setFrameFailed] = useState(false);
   const [resolvedFrameMedia, setResolvedFrameMedia] = useState<{ key: string; url: string } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const posterCacheKey = frameCacheKey || mediaUrl || "";
-  const key = `${bucket}:${thumbnailUrl}:${mediaUrl}:${streamId}:${posterCacheKey}`;
-  const frameMediaKey = `${mediaBucket ?? bucket}:${mediaUrl}`;
+  const cached = cachedState.key === posterCacheKey
+    ? cachedState.url
+    : mediaUrl ? getVideoPoster(posterCacheKey) : null;
   useEffect(() => {
     setFailed([]); setLoaded(null); setResolved(null); setFrameFailed(false);
     if (!thumbnailUrl?.trim()) return;
@@ -78,9 +83,14 @@ export function LazyVideoThumbnail({
     return () => { alive = false; };
   }, [key, bucket, thumbnailUrl]);
   useEffect(() => {
-    setCached(mediaUrl ? getVideoPoster(posterCacheKey) : null);
+    setCachedState({
+      key: posterCacheKey,
+      url: mediaUrl ? getVideoPoster(posterCacheKey) : null,
+    });
     if (!mediaUrl) return;
-    return subscribeVideoPoster(posterCacheKey, setCached);
+    return subscribeVideoPoster(posterCacheKey, (url) =>
+      setCachedState({ key: posterCacheKey, url }),
+    );
   }, [mediaUrl, posterCacheKey]);
   useEffect(() => {
     const element = containerRef.current;
@@ -139,7 +149,8 @@ export function LazyVideoThumbnail({
         !allowFrameCapture || frameFailed || (generatePreferredFrame && cached)) return;
     const controller = new AbortController();
     requestVideoFirstFrame(frameMediaSource, controller.signal, (frame) => {
-      if (frame) setCached(frame); else setFrameFailed(true);
+      if (frame) setCachedState({ key: posterCacheKey, url: frame });
+      else setFrameFailed(true);
     }, frameCaptureTimeSeconds, posterCacheKey, avoidBlackFrames);
     return () => controller.abort();
   }, [source, frameMediaSource, posterCacheKey, inView, allowFrameCapture, frameFailed, generatePreferredFrame, cached, frameCaptureTimeSeconds, avoidBlackFrames]);

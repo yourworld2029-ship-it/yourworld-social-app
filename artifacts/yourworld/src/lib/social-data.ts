@@ -311,6 +311,7 @@ export function getLocalMedia(remoteUrl: string) {
 }
 
 const signedCache = new Map<string, { url: string; expiresAt: number }>();
+const pendingSignedUrlRequests = new Map<string, Promise<string>>();
 
 function storagePathFrom(url: string, bucket: string): string | null {
   if (!/^https?:/.test(url)) return url.replace(/^\/+/, "");
@@ -343,15 +344,27 @@ export async function resolveMediaUrl(
   const path = storagePathFrom(url, resolvedBucket);
   if (!path) return url;
 
-  const { data, error } = await supabase.storage
-    .from(resolvedBucket)
-    .createSignedUrl(path, 60 * 60 * 24);
-  if (error || !data?.signedUrl) return url;
-  const next = data.signedUrl;
-  // Keep a safety margin below the one-day signed URL lifetime so a long-lived
-  // SPA never deliberately reuses a URL at the edge of expiry.
-  signedCache.set(url, { url: next, expiresAt: Date.now() + 22 * 60 * 60 * 1000 });
-  return next;
+  const pending = pendingSignedUrlRequests.get(url);
+  if (pending) return pending;
+  const request = (async () => {
+    const { data, error } = await supabase.storage
+      .from(resolvedBucket)
+      .createSignedUrl(path, 60 * 60 * 24);
+    if (error || !data?.signedUrl) return url;
+    const next = data.signedUrl;
+    // Keep a safety margin below the one-day signed URL lifetime so a long-lived
+    // SPA never deliberately reuses a URL at the edge of expiry.
+    signedCache.set(url, { url: next, expiresAt: Date.now() + 22 * 60 * 60 * 1000 });
+    return next;
+  })();
+  pendingSignedUrlRequests.set(url, request);
+  try {
+    return await request;
+  } finally {
+    if (pendingSignedUrlRequests.get(url) === request) {
+      pendingSignedUrlRequests.delete(url);
+    }
+  }
 }
 
 /** Live list of posts of a given kind, with author, like and comment counts. */
@@ -362,10 +375,15 @@ export async function loadSocialPosts(
   page = 0,
   pageSize = SOCIAL_PAGE_SIZE,
   onlyIds?: string[],
-  options: { throwOnPostsError?: boolean } = {},
+  options: {
+    throwOnPostsError?: boolean;
+    currentUserId?: string | null;
+    applyPersonalFeedFilters?: boolean;
+  } = {},
 ): Promise<SocialPage> {
-  const { data: sessionData } = await client.auth.getSession();
-  const uid = sessionData.session?.user.id ?? null;
+  const uid = options.currentUserId !== undefined
+    ? options.currentUserId
+    : (await client.auth.getSession()).data.session?.user.id ?? null;
   let query = client.from("posts").select("*");
   if (kind === "creator-media") query = query.in("kind", ["reel", "video"]);
   else query = query.eq("kind", kind);
@@ -427,6 +445,12 @@ export async function loadSocialPosts(
   const authorIds = [...new Set(visiblePosts.map((p) => p.user_id))];
 
   const isReelOnlyFeed = kind === "reel";
+  const suppressionPromise: Promise<{
+    hiddenPostIds: Set<string>;
+    suppressedCreatorIds: Set<string>;
+  } | null> = options.applyPersonalFeedFilters
+    ? loadFeedSuppressions(client, uid, visiblePosts)
+    : Promise.resolve(null);
   const likesQuery = liveSocialTable(client, "likes")
     .select("post_id,user_id")
     .in("post_id", ids);
@@ -441,10 +465,11 @@ export async function loadSocialPosts(
   const commentsPromise = isReelOnlyFeed
     ? Promise.resolve({ data: [] as Array<{ post_id: string }>, error: null })
     : liveSocialTable(client, "comments").select("post_id").in("post_id", ids);
-  const [profilesResult, likesResult, commentsResult] = await Promise.all([
+  const [profilesResult, likesResult, commentsResult, suppressions] = await Promise.all([
     client.rpc("get_public_profiles", { ids: authorIds }),
     likesPromise,
     commentsPromise,
+    suppressionPromise,
   ]);
   const { data: profiles } = profilesResult;
   const { data: likes, error: likesError } = likesResult;
@@ -494,34 +519,47 @@ export async function loadSocialPosts(
   }));
 
   return {
-    posts: next.filter((post) => !isPostDeleted(post.id)),
+    posts: next.filter((post) =>
+      !isPostDeleted(post.id) &&
+      !suppressions?.hiddenPostIds.has(post.id) &&
+      !suppressions?.suppressedCreatorIds.has(post.user_id),
+    ),
     currentUserId: uid,
     hasMore: posts.length >= pageSize,
   };
 }
 
-async function filterSuppressedVideoPosts(
-  posts: SocialPost[],
+async function loadFeedSuppressions(
+  client: typeof supabase,
   userId: string | null,
-): Promise<SocialPost[]> {
-  if (!userId || posts.length === 0) return posts;
+  posts: Array<Pick<DbPost, "id" | "user_id">>,
+): Promise<{ hiddenPostIds: Set<string>; suppressedCreatorIds: Set<string> }> {
+  const empty = {
+    hiddenPostIds: new Set<string>(),
+    suppressedCreatorIds: new Set<string>(),
+  };
+  if (!userId || posts.length === 0) return empty;
+  const postIds = [...new Set(posts.map((post) => post.id))];
+  const creatorIds = [...new Set(posts.map((post) => post.user_id))];
   const [preferencesResult, mutedResult, hiddenResult] = await Promise.all([
-    supabase.from("user_post_preferences").select("post_id").eq("user_id", userId),
-    supabase.from("user_muted_creators").select("creator_id").eq("user_id", userId),
-    supabase.from("user_hidden_creators").select("creator_id").eq("user_id", userId),
+    client.from("user_post_preferences").select("post_id")
+      .eq("user_id", userId).in("post_id", postIds),
+    client.from("user_muted_creators").select("creator_id")
+      .eq("user_id", userId).in("creator_id", creatorIds),
+    client.from("user_hidden_creators").select("creator_id")
+      .eq("user_id", userId).in("creator_id", creatorIds),
   ]);
   if (preferencesResult.error) throw preferencesResult.error;
   if (mutedResult.error) throw mutedResult.error;
   if (hiddenResult.error) throw hiddenResult.error;
 
-  const hiddenPostIds = new Set((preferencesResult.data ?? []).map((row) => row.post_id));
-  const mutedCreatorIds = new Set([
-    ...(mutedResult.data ?? []).map((row) => row.creator_id),
-    ...(hiddenResult.data ?? []).map((row) => row.creator_id),
-  ]);
-  return posts.filter(
-    (post) => !hiddenPostIds.has(post.id) && !mutedCreatorIds.has(post.user_id),
-  );
+  return {
+    hiddenPostIds: new Set((preferencesResult.data ?? []).map((row) => row.post_id)),
+    suppressedCreatorIds: new Set([
+      ...(mutedResult.data ?? []).map((row) => row.creator_id),
+      ...(hiddenResult.data ?? []).map((row) => row.creator_id),
+    ]),
+  };
 }
 
 function publicOfflineSocialPage(page: SocialPage): SocialPage {
@@ -747,20 +785,19 @@ export function useSocialPosts(
       }
 
       try {
-        const page = await loadSocialPosts(
+        const result = await loadSocialPosts(
           kind,
           supabase,
           userId,
           pageParam,
           SOCIAL_PAGE_SIZE,
           undefined,
-          { throwOnPostsError: true },
+          {
+            throwOnPostsError: true,
+            currentUserId: ownerId,
+            applyPersonalFeedFilters: true,
+          },
         );
-        const visiblePosts = await filterSuppressedVideoPosts(
-          page.posts.filter((post) => !isPostDeleted(post.id)),
-          page.currentUserId,
-        );
-        const result = { ...page, posts: visiblePosts };
         if (cacheKey && ownerId) {
           await writeOfflineMediaPage(cacheKey, publicOfflineSocialPage(result));
         }
@@ -852,10 +889,17 @@ export function useSocialPosts(
         (kind === "creator-media" && (detail.kind === "reel" || detail.kind === "video"));
       if (!matchesKind) return;
 
-      void loadSocialPosts(kind, supabase, userId, 0, 1, [detail.id])
-        .then(async (page) => {
-          const visiblePosts = await filterSuppressedVideoPosts(page.posts, page.currentUserId);
-          const publishedPost = visiblePosts[0];
+      void loadSocialPosts(
+        kind,
+        supabase,
+        userId,
+        0,
+        1,
+        [detail.id],
+        { applyPersonalFeedFilters: true },
+      )
+        .then((page) => {
+          const publishedPost = page.posts[0];
           if (!publishedPost) {
             void queryClient.invalidateQueries({ queryKey });
             return;

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { AuxiliaryVideoSlot } from "./auxiliary-video";
-import { centeredCandidate } from "./feed-center-selection";
+import {
+  centeredCandidate,
+  centeredCandidateWithHysteresis,
+  stableVisibleIndex,
+} from "./feed-center-selection";
 import { cloudflareStreamPosterUrl } from "./cloudflare-stream-media";
 import { canReadPublicVideoPreview } from "./video-preview-access";
 
@@ -13,6 +17,47 @@ test("closest centered card wins even when the previous card remains visible", (
   const centered = card(350, 650, 1);
   assert.equal(centeredCandidate([previous, centered], 1000), centered);
   assert.equal(centeredCandidate([], 1000), null);
+});
+
+test("feed video keeps the active player until its replacement crosses the visibility threshold", () => {
+  const card = (
+    candidateId: string,
+    ratio: number,
+    top: number,
+    order: number,
+  ) => ({
+    candidateId,
+    ratio,
+    minimumRatio: 0.5,
+    order,
+    element: { getBoundingClientRect: () => ({ top, bottom: top + 300 }) as DOMRect },
+  });
+  const active = card("active", 0.49, 0, 0);
+  const next = card("next", 0.49, 350, 1);
+  assert.equal(
+    centeredCandidateWithHysteresis([active, next], 1000, "active", null),
+    active,
+  );
+
+  next.ratio = 0.5;
+  assert.equal(
+    centeredCandidateWithHysteresis([active, next], 1000, "active", null),
+    next,
+  );
+
+  active.ratio = 0;
+  next.ratio = 0.35;
+  assert.equal(
+    centeredCandidateWithHysteresis([active, next], 1000, "active", null),
+    next,
+  );
+});
+
+test("Reels keep the current item during the swipe threshold gap", () => {
+  assert.equal(stableVisibleIndex(new Map([[0, 0.49], [1, 0.49]]), 0), 0);
+  assert.equal(stableVisibleIndex(new Map([[0, 0.49], [1, 0.5]]), 0), 1);
+  assert.equal(stableVisibleIndex(new Map([[0, 0], [1, 0.35]]), 0), 1);
+  assert.equal(stableVisibleIndex(new Map(), 0), -1);
 });
 
 test("one auxiliary slot revokes a preload before allocating a first-frame probe", () => {
