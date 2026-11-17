@@ -44,6 +44,8 @@ import {
   HOME_SHORTS_INTERVAL,
   rankHomeVerticalVideos,
 } from "@/lib/home-short-video-recommendations";
+import { HomeAnnouncements } from "@/components/yw/announcements/HomeAnnouncements";
+import { loadPublishedAnnouncements } from "@/lib/announcements.data";
 
 type FeedItem =
   | {
@@ -120,6 +122,7 @@ const FeedTopBar = React.memo(function FeedTopBar({
         </span>
       </Link>
       <div className="flex shrink-0 items-center gap-1">
+        <HomeAnnouncements loadAnnouncements={loadPublishedAnnouncements} />
         <Link
           to="/search"
           aria-label="Search"

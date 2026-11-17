@@ -9,6 +9,13 @@ import { useAdminAccess } from "@/lib/use-admin-access";
 import { describeAdminResponseShape, findAdminConsolePayload } from "@/lib/admin-console-response";
 import { readAdminConsoleApi } from "@/lib/admin-console-api";
 import { NationalAwardVerificationAdminPanel } from "./admin.national-awards";
+import { AdminAnnouncementsManager } from "@/components/yw/announcements/AdminAnnouncementsManager";
+import type { PublishAnnouncementInput } from "@/components/yw/announcements/announcement-types";
+import { uploadAnnouncementMedia } from "@/lib/announcements.data";
+import {
+  listAdminAnnouncements,
+  publishAnnouncement as publishAnnouncementServerFn,
+} from "@/lib/announcements.functions";
 import {
   resolveAdminPayoutRequest,
   reviewAdminInternationalPayoutKyc,
@@ -38,7 +45,7 @@ export const Route = createFileRoute("/admin")({
   component: AdminConsole,
 });
 
-type Tab = "overview" | "verification" | "reports" | "copyright" | "payouts" | "accounts" | "audit" | "awards" | "referrals";
+type Tab = "overview" | "verification" | "reports" | "copyright" | "payouts" | "accounts" | "audit" | "awards" | "referrals" | "announcements";
 
 function unwrapAdminResult(value: unknown): unknown {
   let current = value;
@@ -168,9 +175,30 @@ function AdminConsole() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [tab, setTab] = useState<Tab>("overview");
   const [mfaVerified, setMfaVerified] = useState<boolean | null>(null);
+  const loadAnnouncementsFn = useServerFn(listAdminAnnouncements);
+  const publishAnnouncementFn = useServerFn(publishAnnouncementServerFn);
   const loadInFlight = useRef<Promise<void> | null>(null);
   const referralLoadInFlight = useRef(false);
   const openMfa = useCallback(() => setMfaOpen(true), []);
+  const loadAnnouncements = useCallback(async () => {
+    try {
+      return await loadAnnouncementsFn({});
+    } catch (error) {
+      if (error instanceof Error && error.message.toLowerCase().includes("mfa")) openMfa();
+      throw error;
+    }
+  }, [loadAnnouncementsFn, openMfa]);
+  const submitAnnouncement = useCallback(
+    async (input: PublishAnnouncementInput) => {
+      try {
+        await publishAnnouncementFn({ data: input });
+      } catch (error) {
+        if (error instanceof Error && error.message.toLowerCase().includes("mfa")) openMfa();
+        throw error;
+      }
+    },
+    [openMfa, publishAnnouncementFn],
+  );
 
   const load = useCallback(() => {
     if (mfaVerified !== true) return Promise.resolve();
@@ -424,6 +452,7 @@ function AdminConsole() {
                 ["audit", "Audit Log"],
                 ["awards", "Award Verification Requests"],
                 ["referrals", "Referral Leaderboard"],
+                ["announcements", "Announcements & Fixtures Manager"],
               ] as Array<[Tab, string]>
             ).map(([value, label]) => (
               <button
@@ -469,6 +498,13 @@ function AdminConsole() {
                 loading={referralLoading}
                 error={referralError}
                 onRetry={() => void loadReferralLeaderboard()}
+              />
+            ) : null}
+            {tab === "announcements" ? (
+              <AdminAnnouncementsManager
+                loadAnnouncements={loadAnnouncements}
+                uploadMedia={uploadAnnouncementMedia}
+                publishAnnouncement={submitAnnouncement}
               />
             ) : null}
           </section>
