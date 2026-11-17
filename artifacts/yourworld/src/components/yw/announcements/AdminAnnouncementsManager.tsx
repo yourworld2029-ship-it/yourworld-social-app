@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { CalendarClock, Check, ImagePlus, Megaphone, RefreshCw, Upload, Video, X } from "lucide-react";
+import { CalendarClock, Check, ImagePlus, Megaphone, RefreshCw, Trash2, Upload, Video, X } from "lucide-react";
 import {
   announcementCategoryLabel,
   formatAnnouncementDate,
@@ -14,6 +14,7 @@ export type AdminAnnouncementsManagerProps = {
   loadAnnouncements: () => Promise<Announcement[]>;
   uploadMedia: (file: File) => Promise<AnnouncementMedia>;
   publishAnnouncement: (input: PublishAnnouncementInput) => Promise<void>;
+  deleteAnnouncement: (announcementId: string) => Promise<void>;
 };
 
 const fieldClass =
@@ -33,6 +34,7 @@ export function AdminAnnouncementsManager({
   loadAnnouncements,
   uploadMedia,
   publishAnnouncement,
+  deleteAnnouncement,
 }: AdminAnnouncementsManagerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const loadAnnouncementsRef = useRef(loadAnnouncements);
@@ -50,6 +52,7 @@ export function AdminAnnouncementsManager({
   const [isActive, setIsActive] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -130,6 +133,23 @@ export function AdminAnnouncementsManager({
       setFeedback({ kind: "error", text: getErrorMessage(error, "Could not publish announcement. Try again.") });
     } finally {
       setPublishing(false);
+    }
+  };
+
+  const handleDelete = async (item: Announcement) => {
+    if (deletingId || !window.confirm(`Permanently delete "${item.title}"? This cannot be undone.`)) return;
+    const previousItems = items;
+    setFeedback(null);
+    setDeletingId(item.id);
+    setItems((current) => current.filter((entry) => entry.id !== item.id));
+    try {
+      await deleteAnnouncement(item.id);
+      setFeedback({ kind: "success", text: "Announcement deleted." });
+    } catch (error) {
+      setItems(previousItems);
+      setFeedback({ kind: "error", text: getErrorMessage(error, "Could not delete this announcement.") });
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -350,6 +370,17 @@ export function AdminAnnouncementsManager({
                         </p>
                       ) : null}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(item)}
+                      disabled={deletingId !== null}
+                      aria-label={`Delete announcement: ${item.title}`}
+                      title="Delete announcement"
+                      className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center gap-2 self-start rounded-xl border border-rose-200/15 bg-rose-200/[0.06] px-2.5 text-xs font-semibold text-rose-100 transition hover:border-rose-200/30 hover:bg-rose-200/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200/60 disabled:cursor-wait disabled:opacity-50 sm:min-w-0"
+                    >
+                      {deletingId === item.id ? <RefreshCw className="size-4 animate-spin" aria-hidden="true" /> : <Trash2 className="size-4" aria-hidden="true" />}
+                      <span className="hidden sm:inline">Delete</span>
+                    </button>
                   </article>
                 );
               })}

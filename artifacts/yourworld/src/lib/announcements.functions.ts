@@ -122,3 +122,19 @@ export const publishAnnouncement = createServerFn({ method: "POST" })
     if (error) throw new Error(error.message);
     return row as Announcement;
   });
+
+export const deleteAnnouncement = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) => z.object({ announcementId: z.string().trim().min(1).max(128) }).parse(data))
+  .handler(async ({ data, context }): Promise<void> => {
+    const admin = await requireAnnouncementsAdmin(context);
+    const { data: deleted, error } = await admin
+      .from("announcements")
+      .delete()
+      .eq("id", data.announcementId)
+      .select("id")
+      .maybeSingle();
+
+    if (error) throw new Error(error.message);
+    if (!deleted) throw new Error("This announcement was already removed or could not be found.");
+  });

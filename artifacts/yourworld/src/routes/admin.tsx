@@ -13,6 +13,7 @@ import { AdminAnnouncementsManager } from "@/components/yw/announcements/AdminAn
 import type { PublishAnnouncementInput } from "@/components/yw/announcements/announcement-types";
 import { uploadAnnouncementMedia } from "@/lib/announcements.data";
 import {
+  deleteAnnouncement as deleteAnnouncementServerFn,
   listAdminAnnouncements,
   publishAnnouncement as publishAnnouncementServerFn,
 } from "@/lib/announcements.functions";
@@ -177,6 +178,7 @@ function AdminConsole() {
   const [mfaVerified, setMfaVerified] = useState<boolean | null>(null);
   const loadAnnouncementsFn = useServerFn(listAdminAnnouncements);
   const publishAnnouncementFn = useServerFn(publishAnnouncementServerFn);
+  const deleteAnnouncementFn = useServerFn(deleteAnnouncementServerFn);
   const loadInFlight = useRef<Promise<void> | null>(null);
   const referralLoadInFlight = useRef(false);
   const openMfa = useCallback(() => setMfaOpen(true), []);
@@ -198,6 +200,17 @@ function AdminConsole() {
       }
     },
     [openMfa, publishAnnouncementFn],
+  );
+  const removeAnnouncement = useCallback(
+    async (announcementId: string) => {
+      try {
+        await deleteAnnouncementFn({ data: { announcementId } });
+      } catch (error) {
+        if (error instanceof Error && error.message.toLowerCase().includes("mfa")) openMfa();
+        throw error;
+      }
+    },
+    [deleteAnnouncementFn, openMfa],
   );
 
   const load = useCallback(() => {
@@ -506,6 +519,7 @@ function AdminConsole() {
                   loadAnnouncements={loadAnnouncements}
                   uploadMedia={uploadAnnouncementMedia}
                   publishAnnouncement={submitAnnouncement}
+                  deleteAnnouncement={removeAnnouncement}
                 />
               ) : (
                 <div role="status" className="rounded-2xl border border-amber-200/15 bg-amber-200/[0.04] p-5">

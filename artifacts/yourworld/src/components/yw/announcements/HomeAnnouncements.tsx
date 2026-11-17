@@ -123,7 +123,7 @@ export function HomeAnnouncements({ loadAnnouncements }: HomeAnnouncementsProps)
           <Megaphone className="size-[21px]" strokeWidth={1.8} aria-hidden="true" />
         </button>
       </DialogTrigger>
-      <DialogContent className="flex max-h-[min(88dvh,780px)] w-[calc(100%-1rem)] max-w-xl flex-col gap-0 overflow-hidden rounded-2xl border-white/10 bg-[#111114] p-0 text-white shadow-2xl sm:w-[calc(100%-2rem)] sm:rounded-3xl">
+      <DialogContent className="flex max-h-[min(88dvh,780px)] w-[calc(100%-1rem)] max-w-xl flex-col gap-0 overflow-hidden rounded-2xl border-white/10 bg-[#111114] p-0 text-white shadow-2xl [color-scheme:dark] [&>button:last-of-type]:grid [&>button:last-of-type]:size-10 [&>button:last-of-type]:place-items-center [&>button:last-of-type]:rounded-full [&>button:last-of-type]:border [&>button:last-of-type]:border-white/15 [&>button:last-of-type]:bg-white/10 [&>button:last-of-type]:text-white [&>button:last-of-type]:opacity-100 [&>button:last-of-type]:hover:bg-white/20 [&>button:last-of-type]:focus-visible:outline-none [&>button:last-of-type]:focus-visible:ring-2 [&>button:last-of-type]:focus-visible:ring-fuchsia-300/70 sm:w-[calc(100%-2rem)] sm:rounded-3xl">
         <DialogHeader className="shrink-0 border-b border-white/[0.07] px-5 py-5 pr-12 text-left sm:px-6">
           <div className="flex items-center gap-3">
             <span className="grid size-10 place-items-center rounded-2xl border border-fuchsia-300/15 bg-fuchsia-300/[0.08] text-fuchsia-100">
