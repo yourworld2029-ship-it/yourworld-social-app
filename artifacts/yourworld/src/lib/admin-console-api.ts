@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 
 export type AdminConsoleReadOperation =
   | "console"
+  | "announcements"
   | "payoutRequests"
   | "internationalPayoutKyc"
   | "sportsVerification"

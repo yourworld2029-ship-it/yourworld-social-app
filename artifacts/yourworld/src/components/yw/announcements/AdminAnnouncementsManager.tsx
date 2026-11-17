@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { CalendarClock, Check, ImagePlus, Megaphone, RefreshCw, Trash2, Upload, Video, X } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   announcementCategoryLabel,
   formatAnnouncementDate,
@@ -66,7 +67,7 @@ export function AdminAnnouncementsManager({
       setItems(result);
     } catch (error) {
       console.error("[AdminAnnouncementsManager] Could not load announcements.", error);
-      setLoadError("The announcement list is temporarily unavailable.");
+      setLoadError(getErrorMessage(error, "The announcement list is temporarily unavailable."));
     } finally {
       loadInFlightRef.current = false;
       setLoading(false);
@@ -211,9 +212,22 @@ export function AdminAnnouncementsManager({
             </label>
             <label className="block text-xs font-semibold text-zinc-300">
               Category
-              <select value={category} onChange={(event) => setCategory(event.target.value as AnnouncementCategory)} className={fieldClass}>
-                {categories.map((value) => <option key={value} value={value}>{announcementCategoryLabel(value)}</option>)}
-              </select>
+              <Select value={category} onValueChange={(value) => setCategory(value as AnnouncementCategory)}>
+                <SelectTrigger className={`${fieldClass} mt-1.5`}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="z-[200] border-white/10 bg-[#17171c] text-white shadow-xl">
+                  {categories.map((value) => (
+                    <SelectItem
+                      key={value}
+                      value={value}
+                      className="cursor-pointer text-white focus:bg-fuchsia-300/15 focus:text-white"
+                    >
+                      {announcementCategoryLabel(value)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </label>
 
             <div>

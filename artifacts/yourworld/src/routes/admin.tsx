@@ -10,11 +10,10 @@ import { describeAdminResponseShape, findAdminConsolePayload } from "@/lib/admin
 import { readAdminConsoleApi } from "@/lib/admin-console-api";
 import { NationalAwardVerificationAdminPanel } from "./admin.national-awards";
 import { AdminAnnouncementsManager } from "@/components/yw/announcements/AdminAnnouncementsManager";
-import type { PublishAnnouncementInput } from "@/components/yw/announcements/announcement-types";
+import type { Announcement, PublishAnnouncementInput } from "@/components/yw/announcements/announcement-types";
 import { uploadAnnouncementMedia } from "@/lib/announcements.data";
 import {
   deleteAnnouncement as deleteAnnouncementServerFn,
-  listAdminAnnouncements,
   publishAnnouncement as publishAnnouncementServerFn,
 } from "@/lib/announcements.functions";
 import {
@@ -176,7 +175,6 @@ function AdminConsole() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [tab, setTab] = useState<Tab>("overview");
   const [mfaVerified, setMfaVerified] = useState<boolean | null>(null);
-  const loadAnnouncementsFn = useServerFn(listAdminAnnouncements);
   const publishAnnouncementFn = useServerFn(publishAnnouncementServerFn);
   const deleteAnnouncementFn = useServerFn(deleteAnnouncementServerFn);
   const loadInFlight = useRef<Promise<void> | null>(null);
@@ -184,12 +182,12 @@ function AdminConsole() {
   const openMfa = useCallback(() => setMfaOpen(true), []);
   const loadAnnouncements = useCallback(async () => {
     try {
-      return await loadAnnouncementsFn({});
+      return await readAdminConsoleApi<Announcement[]>("announcements");
     } catch (error) {
       if (error instanceof Error && error.message.toLowerCase().includes("mfa")) openMfa();
       throw error;
     }
-  }, [loadAnnouncementsFn, openMfa]);
+  }, [openMfa]);
   const submitAnnouncement = useCallback(
     async (input: PublishAnnouncementInput) => {
       try {

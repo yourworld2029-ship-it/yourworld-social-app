@@ -5,6 +5,7 @@ import {
   listAdminPayoutRequests,
   listAdminReferralLeaderboard,
 } from "@/lib/admin-console.functions";
+import { listAdminAnnouncements } from "@/lib/announcements.functions";
 import { listSportsVerificationApplications } from "@/lib/sports-verification.functions";
 import { listNationalAwardVerificationApplications } from "@/lib/national-award.functions";
 import type { AdminConsoleReadOperation } from "@/lib/admin-console-api";
@@ -12,6 +13,7 @@ import { executeAdminRead } from "@/lib/admin-console-read";
 
 const readOperations = {
   console: listAdminConsole,
+  announcements: listAdminAnnouncements,
   payoutRequests: listAdminPayoutRequests,
   internationalPayoutKyc: listAdminInternationalPayoutKyc,
   sportsVerification: listSportsVerificationApplications,
