@@ -27,7 +27,7 @@ export type AdaptivePerformanceSnapshot = {
 
 const MEDIA_BANDWIDTH_SAMPLE_TTL_MS = 60_000;
 const MEDIA_STALL_PENALTY_MS = 15_000;
-const WEAK_MEDIA_BANDWIDTH_BPS = 1_000_000;
+const WEAK_MEDIA_BANDWIDTH_BPS = 1_500_000;
 const FAST_MEDIA_BANDWIDTH_BPS = 8_000_000;
 
 const SERVER_SNAPSHOT: AdaptivePerformanceSnapshot = {
@@ -88,12 +88,15 @@ export function classifyNetworkQuality(input: {
   if (input.saveData || input.effectiveType === "slow-2g" || input.effectiveType === "2g") return "weak";
   const downlink = Number(input.downlink);
   const rtt = Number(input.rtt);
-  if ((Number.isFinite(downlink) && downlink > 0 && downlink < 1.2) ||
-      (Number.isFinite(rtt) && rtt >= 600)) {
+  if ((Number.isFinite(downlink) && downlink > 0 && downlink < 1.5) ||
+      (Number.isFinite(rtt) && rtt >= 450)) {
     return "weak";
   }
-  if (input.effectiveType === "5g" ||
-      (Number.isFinite(downlink) && downlink >= 8 && (!Number.isFinite(rtt) || rtt < 180))) {
+  if (
+    Number.isFinite(downlink) &&
+    downlink >= 8 &&
+    (!Number.isFinite(rtt) || rtt < 180)
+  ) {
     return "fast";
   }
   return "normal";
@@ -124,13 +127,16 @@ export function applyObservedMediaNetworkQuality(
     return baseQuality;
   }
   if (bandwidth < WEAK_MEDIA_BANDWIDTH_BPS) return "weak";
-  if (baseQuality === "weak") return "normal";
+  if (baseQuality === "weak") {
+    return Number(observation.healthySamples) >= 3 ? "normal" : "weak";
+  }
   if (
     bandwidth >= FAST_MEDIA_BANDWIDTH_BPS &&
     Number(observation.healthySamples) >= 3
   ) {
     return "fast";
   }
+  if (baseQuality === "fast") return "normal";
   return baseQuality;
 }
 
@@ -220,10 +226,13 @@ function start() {
   if (started || typeof window === "undefined") return;
   started = true;
   const info = connectionInfo();
-  const update = () => refresh();
-  window.addEventListener("online", update);
-  window.addEventListener("offline", update);
-  info?.addEventListener?.("change", update);
+  const updateForNetworkChange = () => {
+    clearMediaBandwidthSample();
+    refresh();
+  };
+  window.addEventListener("online", updateForNetworkChange);
+  window.addEventListener("offline", updateForNetworkChange);
+  info?.addEventListener?.("change", updateForNetworkChange);
   snapshot = buildSnapshot();
 }
 
@@ -244,6 +253,12 @@ export function getAdaptivePerformanceSnapshot() {
 
 export function useAdaptivePerformance() {
   return useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
+}
+
+export function allowsSpeculativeMediaPrefetch(
+  profile: Pick<AdaptivePerformanceSnapshot, "networkQuality" | "saveData">,
+) {
+  return profile.networkQuality === "fast" && !profile.saveData;
 }
 
 export function reportAdaptiveMediaEvent(event: "stalled" | "waiting" | "playing") {
@@ -272,11 +287,13 @@ export function reportAdaptiveMediaBandwidth(bandwidthBps: number) {
     mediaBandwidthBps = bandwidthBps;
     healthyMediaSamples = 0;
   } else {
-    // Keep the estimate responsive to a sudden slowdown without letting one
-    // unusually fast fragment immediately raise quality across the app.
-    mediaBandwidthBps = mediaBandwidthBps * 0.65 + bandwidthBps * 0.35;
+    // Drop quality immediately after a slowdown; only let faster samples raise
+    // the shared estimate gradually so one fast fragment cannot overreact.
+    mediaBandwidthBps = bandwidthBps < mediaBandwidthBps
+      ? bandwidthBps
+      : mediaBandwidthBps * 0.65 + bandwidthBps * 0.35;
   }
-  healthyMediaSamples = bandwidthBps >= FAST_MEDIA_BANDWIDTH_BPS
+  healthyMediaSamples = bandwidthBps >= WEAK_MEDIA_BANDWIDTH_BPS
     ? Math.min(3, healthyMediaSamples + 1)
     : 0;
   mediaBandwidthSampleAt = now;
@@ -290,6 +307,20 @@ export function reportAdaptiveMediaBandwidth(bandwidthBps: number) {
     }
   }, MEDIA_BANDWIDTH_SAMPLE_TTL_MS);
   unrefTimer(mediaBandwidthTimer);
+  refresh();
+}
+
+function clearMediaBandwidthSample() {
+  if (mediaBandwidthTimer) clearTimeout(mediaBandwidthTimer);
+  mediaBandwidthTimer = null;
+  mediaBandwidthBps = null;
+  mediaBandwidthSampleAt = 0;
+  healthyMediaSamples = 0;
+}
+
+/** Drop throughput learned on a previous network before adapting to a new one. */
+export function resetAdaptiveMediaBandwidth() {
+  clearMediaBandwidthSample();
   refresh();
 }
 

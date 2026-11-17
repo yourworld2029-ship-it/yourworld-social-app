@@ -11,6 +11,10 @@ import {
   isCacheablePublicCloudflareHlsSegment,
   VIDEO_HLS_SEGMENT_CACHE,
 } from "@/lib/hls-prefetch-cache";
+import {
+  allowsSpeculativeMediaPrefetch,
+  getAdaptivePerformanceSnapshot,
+} from "@/lib/adaptive-performance";
 
 // Prefetch is limited to the next video's initial window and a strict byte cap.
 const PREFETCH_TARGET_SECONDS = 3;
@@ -176,6 +180,8 @@ function pump() {
 
 export async function canPrefetchVideo() {
   if (typeof window === "undefined" || typeof navigator === "undefined") return false;
+  const performance = getAdaptivePerformanceSnapshot();
+  if (!allowsSpeculativeMediaPrefetch(performance)) return false;
 
   const browserNavigator = navigator as Navigator & {
     connection?: { effectiveType?: string; saveData?: boolean; downlink?: number };

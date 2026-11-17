@@ -2,6 +2,7 @@ import Hls from "hls.js";
 import {
   getAdaptivePerformanceSnapshot,
   reportAdaptiveMediaBandwidth,
+  resetAdaptiveMediaBandwidth,
 } from "@/lib/adaptive-performance";
 import { HlsPrefetchCacheLoader } from "@/lib/hls-prefetch-cache";
 import {
@@ -327,6 +328,7 @@ export function bindHlsNetworkAwareLevelCap(
     measuredBandwidthBps = null;
     healthyFragments = 0;
     bandwidthVerified = false;
+    resetAdaptiveMediaBandwidth();
     update();
   };
   const dispose = () => {
