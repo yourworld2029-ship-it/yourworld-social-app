@@ -35,6 +35,9 @@ export function AdminAnnouncementsManager({
   publishAnnouncement,
 }: AdminAnnouncementsManagerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const loadAnnouncementsRef = useRef(loadAnnouncements);
+  const loadInFlightRef = useRef(false);
+  loadAnnouncementsRef.current = loadAnnouncements;
   const [items, setItems] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -50,16 +53,22 @@ export function AdminAnnouncementsManager({
   const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const load = useCallback(async () => {
+    if (loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
     setLoading(true);
     setLoadError(null);
     try {
-      setItems(await loadAnnouncements());
+      const result = await loadAnnouncementsRef.current();
+      if (!Array.isArray(result)) throw new Error("Unexpected announcements response.");
+      setItems(result);
     } catch (error) {
-      setLoadError(getErrorMessage(error, "Announcements could not be loaded."));
+      console.error("[AdminAnnouncementsManager] Could not load announcements.", error);
+      setLoadError("The announcement list is temporarily unavailable.");
     } finally {
+      loadInFlightRef.current = false;
       setLoading(false);
     }
-  }, [loadAnnouncements]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -300,9 +309,7 @@ export function AdminAnnouncementsManager({
           ) : loadError && items.length === 0 ? (
             <div className="p-5">
               <p role="alert" className="text-sm text-rose-100">{loadError}</p>
-              <button type="button" onClick={() => void load()} className="mt-3 rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-white/[0.06]">
-                Try again
-              </button>
+              <p className="mt-2 text-xs leading-5 text-zinc-500">Use Refresh list above to try again later.</p>
             </div>
           ) : items.length === 0 ? (
             <div className="px-5 py-10 text-center">

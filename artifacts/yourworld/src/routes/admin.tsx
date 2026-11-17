@@ -501,11 +501,20 @@ function AdminConsole() {
               />
             ) : null}
             {tab === "announcements" ? (
-              <AdminAnnouncementsManager
-                loadAnnouncements={loadAnnouncements}
-                uploadMedia={uploadAnnouncementMedia}
-                publishAnnouncement={submitAnnouncement}
-              />
+              mfaVerified === true ? (
+                <AdminAnnouncementsManager
+                  loadAnnouncements={loadAnnouncements}
+                  uploadMedia={uploadAnnouncementMedia}
+                  publishAnnouncement={submitAnnouncement}
+                />
+              ) : (
+                <div role="status" className="rounded-2xl border border-amber-200/15 bg-amber-200/[0.04] p-5">
+                  <h2 className="text-sm font-semibold text-amber-100">Verify MFA to manage announcements</h2>
+                  <p className="mt-2 text-xs leading-5 text-zinc-400">
+                    Use the Verify MFA button above. The announcement list will load after verification.
+                  </p>
+                </div>
+              )
             ) : null}
           </section>
         </div>

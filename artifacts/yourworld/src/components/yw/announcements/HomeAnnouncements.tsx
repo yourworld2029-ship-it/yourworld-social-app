@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { BellRing, CalendarDays, Megaphone, RefreshCw, Smartphone } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BellRing, CalendarDays, Megaphone, Smartphone } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -86,19 +86,27 @@ export function HomeAnnouncements({ loadAnnouncements }: HomeAnnouncementsProps)
   const [items, setItems] = useState<Announcement[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const loadAnnouncementsRef = useRef(loadAnnouncements);
+  const requestInFlightRef = useRef(false);
+  loadAnnouncementsRef.current = loadAnnouncements;
 
   const load = useCallback(async () => {
+    if (requestInFlightRef.current) return;
+    requestInFlightRef.current = true;
     setLoading(true);
     setError(null);
     try {
-      const result = await loadAnnouncements();
+      const result = await loadAnnouncementsRef.current();
+      if (!Array.isArray(result)) throw new Error("Unexpected announcements response.");
       setItems(result.filter((item) => item.is_active));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Announcements could not be loaded.");
+    } catch (error) {
+      console.error("[HomeAnnouncements] Could not load announcements.", error);
+      setError("Announcements are temporarily unavailable.");
     } finally {
+      requestInFlightRef.current = false;
       setLoading(false);
     }
-  }, [loadAnnouncements]);
+  }, []);
 
   useEffect(() => {
     if (open) void load();
@@ -143,17 +151,12 @@ export function HomeAnnouncements({ loadAnnouncements }: HomeAnnouncementsProps)
               ))}
             </div>
           ) : error && items.length === 0 ? (
-            <div className="rounded-2xl border border-rose-200/15 bg-rose-200/[0.04] px-5 py-8 text-center">
-              <p role="alert" className="text-sm text-rose-100">{error}</p>
-              <button
-                type="button"
-                onClick={() => void load()}
-                disabled={loading}
-                className="mt-4 inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-white/10 px-4 text-xs font-semibold text-zinc-100 transition hover:bg-white/[0.06] disabled:opacity-50"
-              >
-                <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
-                Try again
-              </button>
+            <div role="alert" className="rounded-2xl border border-rose-200/15 bg-rose-200/[0.04] px-5 py-8 text-center">
+              <span className="mx-auto grid size-11 place-items-center rounded-2xl bg-rose-200/[0.06] text-rose-100">
+                <Megaphone className="size-5" aria-hidden="true" />
+              </span>
+              <p className="mt-3 text-sm font-medium text-rose-100">{error}</p>
+              <p className="mt-1 text-xs leading-5 text-zinc-500">Please check back later.</p>
             </div>
           ) : items.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 bg-white/[0.02] px-5 py-10 text-center">
