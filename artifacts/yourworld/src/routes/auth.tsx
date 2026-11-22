@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,7 @@ type AuthSearch = {
   redirect?: string;
   ref?: string;
   referralSignup?: boolean;
+  socialSignup?: boolean;
 };
 
 export const Route = createFileRoute("/auth")({
@@ -22,9 +23,68 @@ export const Route = createFileRoute("/auth")({
     redirect: typeof search.redirect === "string" ? search.redirect : undefined,
     ref: normalizeReferralCode(search.ref) ?? undefined,
     referralSignup: search.referral_signup === "1",
+    socialSignup: search.social_signup === "1",
   }),
   component: AuthPage,
 });
+
+const SIGNUP_CONSENT_KEY = "yourworld:pending-social-signup-consent";
+const SIGNUP_POLICY_VERSION = "2026-09-22";
+
+function createSignupConsentMetadata() {
+  const acceptedAt = new Date().toISOString();
+  return {
+    yourworld_terms_accepted_at: acceptedAt,
+    yourworld_terms_version: SIGNUP_POLICY_VERSION,
+    yourworld_community_guidelines_accepted_at: acceptedAt,
+    yourworld_community_guidelines_version: SIGNUP_POLICY_VERSION,
+    yourworld_age_confirmed_at: acceptedAt,
+    yourworld_age_minimum_confirmed: true,
+  };
+}
+
+function savePendingSocialConsent() {
+  try {
+    window.localStorage.setItem(
+      SIGNUP_CONSENT_KEY,
+      JSON.stringify({ ...createSignupConsentMetadata(), createdAt: Date.now() }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clearPendingSocialConsent() {
+  try {
+    window.localStorage.removeItem(SIGNUP_CONSENT_KEY);
+  } catch {
+    // Nothing else is stored here; the callback will fail closed if unavailable.
+  }
+}
+
+function consumePendingSocialConsent() {
+  try {
+    const raw = window.localStorage.getItem(SIGNUP_CONSENT_KEY);
+    clearPendingSocialConsent();
+    if (!raw) return { status: "missing" as const, metadata: null };
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    const age = Number(value.createdAt);
+    if (
+      value.yourworld_age_minimum_confirmed !== true ||
+      typeof value.yourworld_terms_accepted_at !== "string" ||
+      typeof value.yourworld_community_guidelines_accepted_at !== "string" ||
+      !Number.isFinite(age) ||
+      Date.now() - age > 30 * 60_000
+    ) {
+      return { status: "invalid" as const, metadata: null };
+    }
+    const { createdAt: _createdAt, ...metadata } = value;
+    return { status: "valid" as const, metadata };
+  } catch {
+    return { status: "invalid" as const, metadata: null };
+  }
+}
 
 function signupMetadata(identifier: string, isEmail: boolean) {
   const normalized = identifier.trim().toLowerCase();
@@ -54,7 +114,7 @@ function signupMetadata(identifier: string, isEmail: boolean) {
 }
 
 function AuthPage() {
-  const { redirect, ref: referralCode, referralSignup } = Route.useSearch();
+  const { redirect, ref: referralCode, referralSignup, socialSignup } = Route.useSearch();
   const [mode, setMode] = useState<"signin" | "signup">(
     referralCode ? "signup" : "signin",
   );
@@ -64,8 +124,34 @@ function AuthPage() {
   const [loading, setLoading] = useState(false);
   const [passwordRecoveryOpen, setPasswordRecoveryOpen] = useState(false);
   const navigate = useNavigate();
+  const [acceptedPolicies, setAcceptedPolicies] = useState(false);
+  const [confirmedMinimumAge, setConfirmedMinimumAge] = useState(false);
+  const consentComplete = acceptedPolicies && confirmedMinimumAge;
 
-  const finishAuthentication = async (claimReferral = false) => {
+  const finishAuthentication = async (
+    claimReferral = false,
+    requireSocialConsent = false,
+  ) => {
+    const pendingSocialConsent = consumePendingSocialConsent();
+    if (
+      requireSocialConsent &&
+      pendingSocialConsent.status !== "valid"
+    ) {
+      await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+      toast.error("Signup consent could not be verified. Please try Google or Apple again.");
+      return;
+    }
+    if (pendingSocialConsent.status === "valid") {
+      try {
+        const { error } = await supabase.auth.updateUser({ data: pendingSocialConsent.metadata });
+        if (error) throw error;
+      } catch (error) {
+        console.error("[auth] Could not save required social signup consent", error);
+        await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+        toast.error("We couldn't save your required consent. Please try signing in again.");
+        return;
+      }
+    }
     if (referralCode && claimReferral) {
       const { error } = await supabase.rpc(
         "claim_referral_attribution" as never,
@@ -85,21 +171,37 @@ function AuthPage() {
   useEffect(() => {
     let alive = true;
     void (async () => {
-      const { data } = await supabase.auth.getSession();
-      if (alive && data.session) await finishAuthentication(referralSignup);
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (alive && data.session) {
+          await finishAuthentication(referralSignup, socialSignup);
+        }
+      } catch (error) {
+        console.error("[auth] Could not finish sign in", error);
+        if (alive) toast.error("We couldn't finish sign in. Please try again.");
+      }
     })();
     return () => { alive = false; };
-  }, [navigate, redirect, referralCode, referralSignup]);
+  }, [navigate, redirect, referralCode, referralSignup, socialSignup]);
 
   // Social Logins
   const handleSocialLogin = async (provider: 'google' | 'apple') => {
-    trackEvent("auth_started", { method: provider, mode: "signin" });
+    if (!consentComplete) {
+      toast.error("Accept the Terms and Community Guidelines and confirm your age to continue.");
+      return;
+    }
+    if (!savePendingSocialConsent()) {
+      toast.error("Consent could not be saved on this device. Please enable browser storage and retry.");
+      return;
+    }
+    trackEvent("auth_started", { method: provider, mode });
     setLoading(true);
     try {
       const configuredAppUrl = import.meta.env['VITE_APP_URL'];
       const appOrigin = configuredAppUrl || window.location.origin;
       const callbackUrl = new URL("/auth", appOrigin);
       callbackUrl.searchParams.set("redirect", getAuthReturnTo(redirect));
+      callbackUrl.searchParams.set("social_signup", "1");
       if (referralCode) callbackUrl.searchParams.set("ref", referralCode);
       if (referralCode && mode === "signup") {
         callbackUrl.searchParams.set("referral_signup", "1");
@@ -109,8 +211,12 @@ function AuthPage() {
         provider,
         options: { redirectTo },
       });
-      if (error) toast.error(error.message);
+      if (error) {
+        clearPendingSocialConsent();
+        toast.error(error.message);
+      }
     } catch (error) {
+      clearPendingSocialConsent();
       toast.error(error instanceof Error ? error.message : "Could not start sign in.");
     } finally {
       setLoading(false);
@@ -130,6 +236,10 @@ function AuthPage() {
       toast.error("Passwords do not match.");
       return;
     }
+    if (mode === "signup" && !consentComplete) {
+      toast.error("Accept the Terms and Community Guidelines and confirm your age to sign up.");
+      return;
+    }
 
     setLoading(true);
 
@@ -139,7 +249,10 @@ function AuthPage() {
             email: normalizedEmail,
             password,
             options: {
-              data: signupMetadata(normalizedEmail, true),
+              data: {
+                ...signupMetadata(normalizedEmail, true),
+                ...createSignupConsentMetadata(),
+              },
               emailRedirectTo: (() => {
                 const confirmationUrl = new URL("/auth", window.location.origin);
                 confirmationUrl.searchParams.set("redirect", getAuthReturnTo(redirect));
@@ -263,6 +376,54 @@ function AuthPage() {
                 {authMode === "signin" ? "Sign In" : "Sign Up"}
               </button>
             ))}
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/40 p-3">
+            <p className="text-[11px] leading-4 text-slate-500">
+              Required for sign-up and Google/Apple sign-in. Password sign-in is unaffected.
+            </p>
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-5 text-slate-300">
+              <input
+                type="checkbox"
+                checked={acceptedPolicies}
+                onChange={(event) => setAcceptedPolicies(event.target.checked)}
+                aria-required="true"
+                className="mt-1 h-4 w-4 shrink-0 accent-pink-500"
+              />
+              <span>
+                I agree to the{" "}
+                <Link
+                  to="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-pink-300 underline underline-offset-2"
+                >
+                  Terms of Service
+                </Link>{" "}
+                and{" "}
+                <Link
+                  to="/community-guidelines"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-pink-300 underline underline-offset-2"
+                >
+                  Community Guidelines
+                </Link>
+                .
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-5 text-slate-300">
+              <input
+                type="checkbox"
+                checked={confirmedMinimumAge}
+                onChange={(event) => setConfirmedMinimumAge(event.target.checked)}
+                aria-required="true"
+                className="mt-1 h-4 w-4 shrink-0 accent-pink-500"
+              />
+              <span>
+                I confirm I am at least 13 years old or the minimum age required in my country.
+              </span>
+            </label>
           </div>
 
           {/* One-Tap Social Logins */}

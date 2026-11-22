@@ -44,6 +44,8 @@ export const PUBLIC_ROUTES = [
   "/verify-2fa",
   "/privacy",
   "/delete-account",
+  "/terms",
+  "/community-guidelines",
 ];
 
 function isGuestBrowsableRoute(pathname: string) {

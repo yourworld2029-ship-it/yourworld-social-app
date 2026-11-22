@@ -321,7 +321,10 @@ function RootComponent() {
   const [isNativeApp, setIsNativeApp] = useState(false);
   const isWatchPreview = pathname.startsWith("/watch/");
   const isPublicPolicyPage =
-    pathname === "/privacy" || pathname === "/delete-account";
+    pathname === "/privacy" ||
+    pathname === "/delete-account" ||
+    pathname === "/terms" ||
+    pathname === "/community-guidelines";
   const isChatList = pathname === "/chat" || pathname === "/chat/";
   const isChatConversation = pathname.startsWith("/chat/") && !isChatList;
   const isMomentViewer =
