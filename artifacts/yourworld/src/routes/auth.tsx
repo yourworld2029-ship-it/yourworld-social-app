@@ -95,21 +95,26 @@ function AuthPage() {
   const handleSocialLogin = async (provider: 'google' | 'apple') => {
     trackEvent("auth_started", { method: provider, mode: "signin" });
     setLoading(true);
-    const configuredAppUrl = import.meta.env['VITE_APP_URL'];
-    const appOrigin = configuredAppUrl || window.location.origin;
-    const callbackUrl = new URL("/auth", appOrigin);
-    callbackUrl.searchParams.set("redirect", getAuthReturnTo(redirect));
-    if (referralCode) callbackUrl.searchParams.set("ref", referralCode);
-    if (referralCode && mode === "signup") {
-      callbackUrl.searchParams.set("referral_signup", "1");
+    try {
+      const configuredAppUrl = import.meta.env['VITE_APP_URL'];
+      const appOrigin = configuredAppUrl || window.location.origin;
+      const callbackUrl = new URL("/auth", appOrigin);
+      callbackUrl.searchParams.set("redirect", getAuthReturnTo(redirect));
+      if (referralCode) callbackUrl.searchParams.set("ref", referralCode);
+      if (referralCode && mode === "signup") {
+        callbackUrl.searchParams.set("referral_signup", "1");
+      }
+      const redirectTo = callbackUrl.toString();
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider,
+        options: { redirectTo },
+      });
+      if (error) toast.error(error.message);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not start sign in.");
+    } finally {
+      setLoading(false);
     }
-    const redirectTo = callbackUrl.toString();
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider,
-      options: { redirectTo },
-    });
-    setLoading(false);
-    if (error) toast.error(error.message);
   };
 
   const handlePasswordAuth = async (e: React.FormEvent) => {
@@ -128,97 +133,98 @@ function AuthPage() {
 
     setLoading(true);
 
-    const { data, error } = mode === "signup"
-      ? await supabase.auth.signUp({
-          email: normalizedEmail,
-          password,
-          options: {
-            data: signupMetadata(normalizedEmail, true),
-            emailRedirectTo: (() => {
-              const confirmationUrl = new URL("/auth", window.location.origin);
-              confirmationUrl.searchParams.set("redirect", getAuthReturnTo(redirect));
-              if (referralCode) confirmationUrl.searchParams.set("ref", referralCode);
-              if (referralCode && mode === "signup") {
-                confirmationUrl.searchParams.set("referral_signup", "1");
-              }
-              return confirmationUrl.toString();
-            })(),
-          },
-        })
-      : await supabase.auth.signInWithPassword({
-          email: normalizedEmail,
-          password,
-        });
+    try {
+      const { data, error } = mode === "signup"
+        ? await supabase.auth.signUp({
+            email: normalizedEmail,
+            password,
+            options: {
+              data: signupMetadata(normalizedEmail, true),
+              emailRedirectTo: (() => {
+                const confirmationUrl = new URL("/auth", window.location.origin);
+                confirmationUrl.searchParams.set("redirect", getAuthReturnTo(redirect));
+                if (referralCode) confirmationUrl.searchParams.set("ref", referralCode);
+                if (referralCode && mode === "signup") {
+                  confirmationUrl.searchParams.set("referral_signup", "1");
+                }
+                return confirmationUrl.toString();
+              })(),
+            },
+          })
+        : await supabase.auth.signInWithPassword({
+            email: normalizedEmail,
+            password,
+          });
 
-    if (error) {
-      setLoading(false);
-      toast.error(error.message);
-      return;
-    }
-
-    if (mode === "signup" && !data.session) {
-      setLoading(false);
-      trackEvent("account_created", {
-        method: "email",
-        email_confirmation_required: true,
-      });
-      toast.success("Account created. Check your email to confirm your address.");
-      setMode("signin");
-      setPassword("");
-      setConfirmPassword("");
-      return;
-    }
-
-    if (mode === "signin" && data.session) {
-      const { data: profile, error: profileError } = await supabase
-        .from("profiles")
-        .select("two_factor_enabled")
-        .eq("id", data.session.user.id)
-        .maybeSingle();
-
-      if (profileError) {
-        await supabase.auth.signOut({ scope: "local" });
-        setLoading(false);
-        toast.error("Could not verify your account security settings");
+      if (error) {
+        toast.error(error.message);
         return;
       }
 
-      if (profile?.two_factor_enabled === true) {
-        // Password validation has succeeded, but do not retain its session.
-        // The OTP flow creates the final session only after the second factor.
-        await supabase.auth.signOut({ scope: "local" });
-        const { error: otpError } = await supabase.auth.signInWithOtp({
-          email: normalizedEmail,
-          options: { shouldCreateUser: false },
+      if (mode === "signup" && !data.session) {
+        trackEvent("account_created", {
+          method: "email",
+          email_confirmation_required: true,
         });
-        setLoading(false);
-        if (otpError) {
-          toast.error(otpError.message || "Could not send your 2FA code");
+        toast.success("Account created. Check your email to confirm your address.");
+        setMode("signin");
+        setPassword("");
+        setConfirmPassword("");
+        return;
+      }
+
+      if (mode === "signin" && data.session) {
+        const { data: profile, error: profileError } = await supabase
+          .from("profiles")
+          .select("two_factor_enabled")
+          .eq("id", data.session.user.id)
+          .maybeSingle();
+
+        if (profileError) {
+          await supabase.auth.signOut({ scope: "local" });
+          toast.error("Could not verify your account security settings");
           return;
         }
-        toast.success("Enter the 6-digit code sent to your email");
-        await navigate({
-          to: "/verify-2fa",
-          search: {
-            email: normalizedEmail,
-            redirect: getAuthReturnTo(redirect),
-          },
-          replace: true,
-        });
-        return;
-      }
-    }
 
-    setLoading(false);
-    if (mode === "signup") {
-      trackEvent("account_created", {
-        method: "email",
-        email_confirmation_required: false,
-      });
+        if (profile?.two_factor_enabled === true) {
+          // Password validation has succeeded, but do not retain its session.
+          // The OTP flow creates the final session only after the second factor.
+          await supabase.auth.signOut({ scope: "local" });
+          const { error: otpError } = await supabase.auth.signInWithOtp({
+            email: normalizedEmail,
+            options: { shouldCreateUser: false },
+          });
+          if (otpError) {
+            toast.error(otpError.message || "Could not send your 2FA code");
+            return;
+          }
+          toast.success("Enter the 6-digit code sent to your email");
+          await navigate({
+            to: "/verify-2fa",
+            search: {
+              email: normalizedEmail,
+              redirect: getAuthReturnTo(redirect),
+            },
+            replace: true,
+          });
+          return;
+        }
+      }
+
+      if (mode === "signup") {
+        trackEvent("account_created", {
+          method: "email",
+          email_confirmation_required: false,
+        });
+      }
+      trackEvent("auth_completed", { method: "email", mode });
+      toast.success("Welcome back.");
+      await finishAuthentication(mode === "signup" && Boolean(referralCode));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Authentication request failed.");
+    } finally {
+      setLoading(false);
     }
-    trackEvent("auth_completed", { method: "email", mode });
-    toast.success("Welcome back.");
-    await finishAuthentication(mode === "signup" && Boolean(referralCode));
   };
 
   return (

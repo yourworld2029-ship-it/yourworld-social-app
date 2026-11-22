@@ -45,17 +45,22 @@ function VerifyTwoFactorPage() {
   const resend = async () => {
     if (!email || loading || cooldown > 0) return;
     setLoading(true);
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: { shouldCreateUser: false },
-    });
-    setLoading(false);
-    if (error) {
-      toast.error(error.message || "Could not resend your 2FA code");
-      return;
+    try {
+      const { error } = await supabase.auth.signInWithOtp({
+        email,
+        options: { shouldCreateUser: false },
+      });
+      if (error) {
+        toast.error(error.message || "Could not resend your 2FA code");
+        return;
+      }
+      setCooldown(60);
+      toast.success("A new 2FA code was sent");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not resend your 2FA code");
+    } finally {
+      setLoading(false);
     }
-    setCooldown(60);
-    toast.success("A new 2FA code was sent");
   };
 
   const verify = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -68,21 +73,26 @@ function VerifyTwoFactorPage() {
     }
 
     setLoading(true);
-    const { data, error } = await supabase.auth.verifyOtp({
-      email,
-      token,
-      type: "email",
-    });
-    setLoading(false);
-    if (error || !data.session) {
-      toast.error("That 2FA code is invalid or expired");
-      return;
-    }
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({
+        email,
+        token,
+        type: "email",
+      });
+      if (error || !data.session) {
+        toast.error("That 2FA code is invalid or expired");
+        return;
+      }
 
-    toast.success("Two-factor verification complete");
-    const destination = getAuthReturnTo(redirect);
-    clearAuthReturnTo();
-    await navigate({ to: destination as never, replace: true });
+      toast.success("Two-factor verification complete");
+      const destination = getAuthReturnTo(redirect);
+      clearAuthReturnTo();
+      await navigate({ to: destination as never, replace: true });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not verify your 2FA code.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
