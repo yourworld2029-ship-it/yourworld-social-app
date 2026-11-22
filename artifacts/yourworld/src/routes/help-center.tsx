@@ -122,8 +122,9 @@ function HelpCenterPage() {
 
         <HelpSection icon={ShieldCheck} number="3" title="Safety & Content Reporting">
           <Question question="How do I report inappropriate content or copyright violations?">
-            Use the in-app &quot;Report&quot; button on any post or go to Help &amp; Support &gt;
-            Copyright &amp; DMCA Policy to file a formal takedown request.
+            Use the in-app &quot;Report&quot; button on the content for a community violation. To
+            file a formal copyright takedown, open Settings &gt; Help &amp; Support &gt; Report a
+            problem &gt; Copyright Infringement (DMCA).
           </Question>
         </HelpSection>
 
@@ -140,7 +141,9 @@ function HelpCenterPage() {
             >
               yourworld2029@gmail.com
             </a>
-            . We acknowledge queries within 12–72 hours.
+            . We acknowledge support, privacy, safety, and copyright-report requests within 24–48
+            hours and aim to resolve them within 15 working days, or sooner where law requires.
+            Urgent child-safety reports are prioritized for prompt review and action.
           </p>
         </section>
       </div>

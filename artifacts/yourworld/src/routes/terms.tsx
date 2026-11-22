@@ -46,7 +46,7 @@ function TermsPage() {
           <h1 className="text-xl font-bold">Terms of Service</h1>
         </div>
 
-        <p className="text-xs text-zinc-500 mb-6">Last updated: September 22, 2026</p>
+        <p className="text-xs text-zinc-500 mb-6">Last updated: November 22, 2026</p>
 
         <Section title="1. Acceptance of Terms">
           <p>
@@ -221,7 +221,11 @@ function TermsPage() {
             </div>
             <div>
               <dt className="font-semibold text-white">Response Timelines</dt>
-              <dd>Acknowledgment within 24–48 hours; resolution within 15 working days.</dd>
+              <dd>
+                We acknowledge support, privacy, safety, and copyright-report requests within 24–48
+                hours and aim to resolve them within 15 working days, or sooner where law requires.
+                Urgent child-safety reports are prioritized for prompt review and action.
+              </dd>
             </div>
           </dl>
         </Section>

@@ -98,7 +98,7 @@ function CommunityGuidelinesPage() {
             </div>
             <div>
               <h2 className="text-xl font-bold">YourWorld Community Guidelines</h2>
-              <p className="mt-1 text-xs text-zinc-500">Last updated: September 22, 2026</p>
+              <p className="mt-1 text-xs text-zinc-500">Last updated: November 22, 2026</p>
               <p className="mt-3 text-sm leading-relaxed text-zinc-300">
                 Find our guidelines below to keep YourWorld safe, positive, and inspiring.
               </p>
@@ -158,7 +158,30 @@ function CommunityGuidelinesPage() {
           </ul>
         </GuidelineSection>
 
-        <GuidelineSection icon={Copyright} number="5" title="Intellectual Property">
+        <GuidelineSection icon={ShieldCheck} number="5" title="Child Safety & Exploitation Prevention">
+          <ul className="list-disc space-y-2 pl-5">
+            <GuidelineItem title="No Child Sexual Abuse or Exploitation">
+              Child sexual abuse and exploitation (CSAE) are strictly prohibited. This includes
+              grooming, sexualizing or soliciting minors, trafficking or exploiting a child, and
+              creating, requesting, possessing, uploading, or sharing child sexual abuse material
+              (CSAM).
+            </GuidelineItem>
+            <GuidelineItem title="No Sexual Content Involving Minors">
+              Never use YourWorld to arrange contact with a child for sexual purposes, request
+              intimate images from a child, or expose a child&apos;s private information or imagery.
+            </GuidelineItem>
+            <GuidelineItem title="Report and Enforcement">
+              Report the content with its in-app Report action, report a person from their Chat
+              options, or use Settings &gt; Help &amp; Support &gt; Report a problem. We review
+              child-safety reports promptly, remove or restrict confirmed violating content, and
+              may restrict or terminate accounts. Confirmed CSAM is reported to the National Center
+              for Missing &amp; Exploited Children (NCMEC) or the appropriate regional authority
+              as applicable.
+            </GuidelineItem>
+          </ul>
+        </GuidelineSection>
+
+        <GuidelineSection icon={Copyright} number="6" title="Intellectual Property">
           <ul className="list-disc space-y-2 pl-5">
             <GuidelineItem title="Respect Original Work">
               Only post content you own or are authorized to use (refer to our{" "}
@@ -173,17 +196,27 @@ function CommunityGuidelinesPage() {
         <section className="rounded-2xl border border-indigo-500/20 bg-indigo-500/10 p-5">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-indigo-300" />
-            <h2 className="text-base font-semibold text-white">Report Violations</h2>
+            <h2 className="text-base font-semibold text-white">
+              Report Violations & Child-Safety Contact
+            </h2>
           </div>
           <p className="mt-3 text-sm leading-relaxed text-zinc-300">
-            If you spot any violations, report them via the app. Our compliance desk reviews reports
-            within 12–72 hours. Email:{" "}
+            If a child may be in immediate danger, contact local emergency services or law
+            enforcement. For any policy violation, use the in-app reporting options. We acknowledge
+            support, privacy, safety, and copyright-report requests within 24–48 hours and aim to
+            resolve them within 15 working days, or sooner where law requires. Urgent child-safety
+            reports are prioritized for prompt review and action.
+          </p>
+          <p className="mt-3 text-sm leading-relaxed text-zinc-300">
+            Child Safety Point of Contact: Child Safety &amp; Compliance Desk. Email{" "}
             <a
-              href="mailto:yourworld2029@gmail.com"
+              href="mailto:yourworld2029@gmail.com?subject=Child%20Safety%20Report"
               className="font-semibold text-indigo-200 underline underline-offset-2"
             >
               yourworld2029@gmail.com
             </a>
+            {" "}
+            for potential CSAE/CSAM concerns or urgent safety reports.
           </p>
           <Mail className="sr-only" aria-hidden="true" />
         </section>

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
+import { App } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
 import {
   User, BarChart2, Lock, Bell, HelpCircle, Info, LogOut, ChevronRight, ArrowLeft, X, Wallet,
   Star, Search, Gauge, MessageCircle, Clock3, Languages, ShieldCheck,
@@ -114,11 +116,40 @@ function SettingsPage() {
   const [dmca, setDmca] = useState({ contentLink: "", originalWork: "", description: "", email: "", fullName: "" });
   const [dmcaAgree, setDmcaAgree] = useState(false);
   const [submittingDmca, setSubmittingDmca] = useState(false);
+  const [installedAppVersion, setInstalledAppVersion] = useState<{ version: string; build: string } | null>(null);
+  const [installedAppVersionLoaded, setInstalledAppVersionLoaded] = useState(false);
   const [blockedAccounts, setBlockedAccounts] = useState<BlockedAccount[]>([]);
   const [blockedAccountsLoading, setBlockedAccountsLoading] = useState(false);
   const [blockedAccountsError, setBlockedAccountsError] = useState(false);
   const [unblockingId, setUnblockingId] = useState<string | null>(null);
   const [hiddenWordDraft, setHiddenWordDraft] = useState("");
+
+  useEffect(() => {
+    if (panel !== "about") return;
+    if (!Capacitor.isNativePlatform()) {
+      setInstalledAppVersionLoaded(true);
+      return;
+    }
+    let active = true;
+    setInstalledAppVersionLoaded(false);
+    void App.getInfo()
+      .then((info) => {
+        if (active) {
+          setInstalledAppVersion({ version: info.version, build: info.build });
+          setInstalledAppVersionLoaded(true);
+        }
+      })
+      .catch((error) => {
+        console.error("[settings] Could not read installed app version", error);
+        if (active) {
+          setInstalledAppVersion(null);
+          setInstalledAppVersionLoaded(true);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [panel]);
 
   const addHiddenWord = () => {
     const word = hiddenWordDraft.trim().replace(/\s+/g, " ").slice(0, 60);
@@ -243,24 +274,31 @@ function SettingsPage() {
       // The earlier validation handles malformed URLs; retain the submitted link either way.
     }
     setSubmittingDmca(true);
-    const { error } = await supabase.from("copyright_reports").insert({
-      reporter_user_id: user.id,
-      reporter_full_name: fullName.slice(0, 200),
-      reported_post_id: reportedPostId,
-      infringing_content_link: contentLink.slice(0, 2000),
-      original_work_link: originalWork.slice(0, 2000),
-      reason: description.slice(0, 2000),
-      contact_email: email.slice(0, 255),
-    });
-    setSubmittingDmca(false);
-    if (error) {
-      toast.error("Could not submit report. Please try again.");
-      return;
+    try {
+      const { error } = await supabase.from("copyright_reports").insert({
+        reporter_user_id: user.id,
+        reporter_full_name: fullName.slice(0, 200),
+        reported_post_id: reportedPostId,
+        infringing_content_link: contentLink.slice(0, 2000),
+        original_work_link: originalWork.slice(0, 2000),
+        reason: description.slice(0, 2000),
+        contact_email: email.slice(0, 255),
+      });
+      if (error) {
+        console.error("[settings] Could not submit DMCA report", error);
+        toast.error("Could not submit the DMCA report. Check your connection and try again.");
+        return;
+      }
+      toast.success("DMCA report submitted successfully");
+      setDmca({ contentLink: "", originalWork: "", description: "", email: "", fullName: "" });
+      setDmcaAgree(false);
+      setPanel(null);
+    } catch (error) {
+      console.error("[settings] DMCA report request failed", error);
+      toast.error("Could not submit the DMCA report. Check your connection and try again.");
+    } finally {
+      setSubmittingDmca(false);
     }
-    toast.success("DMCA report submitted successfully");
-    setDmca({ contentLink: "", originalWork: "", description: "", email: "", fullName: "" });
-    setDmcaAgree(false);
-    setPanel(null);
   };
 
 
@@ -1117,8 +1155,22 @@ function SettingsPage() {
         <Panel title={t("about")} onClose={() => setPanel(null)}>
           <Row
             label="YourWorld"
-            hint="Version 1.0.0"
-            onClick={() => toast.info("You are on the latest version of YourWorld (v1.0.0)")}
+            hint={
+              installedAppVersion
+                ? `Version ${installedAppVersion.version} · Build ${installedAppVersion.build}`
+                : Capacitor.isNativePlatform()
+                  ? installedAppVersionLoaded
+                    ? "Installed app version unavailable"
+                    : "Reading installed app version…"
+                  : "Version is shown in the installed app"
+            }
+            onClick={() => {
+              if (installedAppVersion) {
+                toast.info(`YourWorld ${installedAppVersion.version} (Build ${installedAppVersion.build})`);
+                return;
+              }
+              toast.info("The installed app version is available when running the native app.");
+            }}
           />
           <Row label="Terms of Service" onClick={() => navigate({ to: "/terms" })} />
           <Row label="Privacy Policy" onClick={() => navigate({ to: "/privacy" })} />

@@ -46,7 +46,7 @@ function PrivacyPage() {
           <h1 className="text-xl font-bold">Privacy Policy</h1>
         </div>
 
-        <p className="text-xs text-zinc-500 mb-6">Last updated: October 29, 2026</p>
+        <p className="text-xs text-zinc-500 mb-6">Last updated: November 22, 2026</p>
 
         <Section title="1. Information We Collect">
           <p>
@@ -208,8 +208,10 @@ function PrivacyPage() {
           </ul>
           <p>
             In accordance with the Information Technology Act, 2000 and the Digital Personal Data
-            Protection (DPDP) framework, we acknowledge privacy inquiries within 12–72 hours and
-            resolve grievances expeditiously.
+            Protection (DPDP) framework, we acknowledge support, privacy, safety, and copyright-report
+            requests within 24–48 hours and aim to resolve them within 15 working days, or sooner
+            where law requires. Urgent child-safety reports are prioritized for prompt review and
+            action.
           </p>
         </Section>
 

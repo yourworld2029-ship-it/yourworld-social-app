@@ -1,18 +1,20 @@
+import { useMemo, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { DIRECT_DEPENDENCY_LICENSES } from "@/lib/open-source-licenses.generated";
 
 export const Route = createFileRoute("/licenses")({
   head: () => ({
     meta: [
-      { title: "Open Source Licenses — YourWorld" },
+      { title: "Dependency Licenses — YourWorld" },
       {
         name: "description",
         content:
-          "Open source licenses and attributions for the libraries and components used in YourWorld.",
+          "License texts and notices for the direct dependencies used in YourWorld.",
       },
-      { property: "og:title", content: "Open Source Licenses — YourWorld" },
+      { property: "og:title", content: "Dependency Licenses — YourWorld" },
       {
         property: "og:description",
-        content: "Open source licenses and attributions for YourWorld.",
+        content: "License texts and notices for YourWorld dependencies.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -21,99 +23,88 @@ export const Route = createFileRoute("/licenses")({
   component: LicensesPage,
 });
 
-type License = {
-  name: string;
-  license: string;
-  notice: string;
-};
-
-const LICENSES: License[] = [
-  {
-    name: "React",
-    license: "MIT License",
-    notice: "Copyright (c) Meta Platforms, Inc. and affiliates.",
-  },
-  {
-    name: "TanStack Router / TanStack Start",
-    license: "MIT License",
-    notice: "Copyright (c) Tanner Linsley.",
-  },
-  {
-    name: "Supabase JavaScript Client",
-    license: "MIT License",
-    notice: "Copyright (c) Supabase, Inc.",
-  },
-  {
-    name: "Tailwind CSS",
-    license: "MIT License",
-    notice: "Copyright (c) Adam Wathan and Tailwind Labs LLC.",
-  },
-  {
-    name: "Lucide React Icons",
-    license: "ISC License",
-    notice: "Copyright (c) Lucide Contributors.",
-  },
-  {
-    name: "shadcn/ui Components",
-    license: "MIT License",
-    notice: "Copyright (c) shadcn.",
-  },
-  {
-    name: "Sonner (toasts)",
-    license: "MIT License",
-    notice: "Copyright (c) Emil Kowalski.",
-  },
-  {
-    name: "Zod",
-    license: "MIT License",
-    notice: "Copyright (c) Colin McDonnell.",
-  },
-];
-
-const MIT_TEXT = `Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
-
 function LicensesPage() {
+  const [search, setSearch] = useState("");
+  const filteredLicenses = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return DIRECT_DEPENDENCY_LICENSES;
+    return DIRECT_DEPENDENCY_LICENSES.filter((item) =>
+      `${item.name} ${item.version} ${item.license} ${item.notice}`.toLowerCase().includes(query),
+    );
+  }, [search]);
+
   return (
-    <div className="min-h-screen bg-[#09090b] text-white font-sans p-4">
-      <div className="max-w-2xl mx-auto">
-        <h1 className="text-2xl font-bold mt-2 mb-1">Open Source Licenses</h1>
+    <main className="min-h-screen bg-[#09090b] p-4 font-sans text-white">
+      <div className="mx-auto max-w-2xl">
+        <h1 className="text-2xl font-bold mt-2 mb-1">Dependency Licenses</h1>
         <p className="text-sm text-zinc-400 mb-6">
-          YourWorld is built with the following open source software. We are
-          grateful to their authors and communities.
+          License details and notices for all {DIRECT_DEPENDENCY_LICENSES.length} direct
+          dependencies used by YourWorld.
+        </p>
+
+        <label className="mb-3 block">
+          <span className="sr-only">Search dependencies</span>
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search package or license"
+            data-testid="input-license-search"
+            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-3 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-indigo-400"
+          />
+        </label>
+        <p className="mb-3 text-xs text-zinc-500" data-testid="text-license-count">
+          Showing {filteredLicenses.length} of {DIRECT_DEPENDENCY_LICENSES.length} dependencies
         </p>
 
         <div className="space-y-3">
-          {LICENSES.map((lib) => (
+          {filteredLicenses.map((lib) => (
             <div
               key={lib.name}
               className="rounded-2xl border border-zinc-800 bg-[#141418] p-4"
+              data-testid={`card-license-${lib.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}
             >
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-sm">{lib.name}</span>
-                <span className="text-[11px] font-medium text-indigo-400">
-                  {lib.license}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-semibold text-sm">{lib.name}</h2>
+                <span className="text-[11px] font-medium text-indigo-300">{lib.license}</span>
               </div>
-              <p className="text-[11px] text-zinc-500 mt-1">{lib.notice}</p>
+              <p className="mt-1 text-[11px] text-zinc-500">
+                Version {lib.version}
+                {lib.notice ? ` · ${lib.notice}` : ""}
+              </p>
+              <details className="mt-3 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3">
+                <summary className="cursor-pointer text-xs font-medium text-zinc-200">
+                  {lib.license === "Private workspace package"
+                    ? "Package license status"
+                    : "View complete license text"}
+                </summary>
+                {lib.sourceUrl ? (
+                  <a
+                    href={lib.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="mt-3 inline-block text-xs text-indigo-300 underline underline-offset-2"
+                  >
+                    Upstream license source
+                  </a>
+                ) : null}
+                <pre className="mt-3 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-zinc-400 font-mono">
+                  {lib.licenseText}
+                </pre>
+              </details>
             </div>
           ))}
-        </div>
-
-        <div className="rounded-2xl border border-zinc-800 bg-[#141418] p-4 mt-6">
-          <h2 className="text-sm font-semibold mb-2">MIT License (Full Text)</h2>
-          <pre className="whitespace-pre-wrap text-[11px] leading-relaxed text-zinc-400 font-mono">
-{MIT_TEXT}
-          </pre>
+          {filteredLicenses.length === 0 ? (
+            <p className="rounded-2xl border border-zinc-800 bg-[#141418] p-4 text-sm text-zinc-400">
+              No dependency matches that search.
+            </p>
+          ) : null}
         </div>
 
         <p className="text-[11px] text-zinc-600 mt-6 text-center">
           YourWorld © 2026. All rights reserved.
         </p>
       </div>
-    </div>
+    </main>
   );
 }
