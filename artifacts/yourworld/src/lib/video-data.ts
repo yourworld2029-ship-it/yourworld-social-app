@@ -480,9 +480,6 @@ export async function publishLongVideo(opts: {
   originalWidth?: number | null;
   originalHeight?: number | null;
   scheduledAt?: string | null;
-  access?: "public" | "vip" | "paid";
-  price?: number | null;
-  isPaid?: boolean;
   paidPromotion?: boolean;
   officialSponsorshipId?: string | null;
   generatedThumbnailPromise?: Promise<Blob | null>;
@@ -554,7 +551,7 @@ export async function publishLongVideo(opts: {
               detail,
               byteProgress,
             ),
-          (opts.access ?? "public") !== "public",
+          false,
           opts.signal,
         )
       : uploadToStorage(
@@ -568,7 +565,7 @@ export async function publishLongVideo(opts: {
               detail,
               byteProgress,
             ),
-          (opts.access ?? "public") !== "public",
+          false,
           opts.signal,
           true,
         );
@@ -724,9 +721,9 @@ export async function publishLongVideo(opts: {
         original_height: uploadedHeight,
         source_quality_tier: sourceQualityTierFromDimensions(uploadedWidth, uploadedHeight),
         scheduled_at: opts.scheduledAt ?? null,
-        video_access: opts.access ?? "public",
-        price: opts.price ?? null,
-        is_paid: opts.isPaid ?? opts.access === "paid",
+        video_access: "public",
+        price: null,
+        is_paid: false,
         paid_promotion: !!opts.paidPromotion,
         review_status: needsReview ? "pending_review" : "approved",
         review_note: needsReview
@@ -744,17 +741,6 @@ export async function publishLongVideo(opts: {
     if (uploadedSourcePath && missingColumn(result.error) === "video_url") {
       insertError = {
         message: "The video source could not be saved for downloads. Please try again after the video schema update is available.",
-      };
-    } else if (
-      !result.error &&
-      opts.access &&
-      opts.access !== "public" &&
-      (result.removedColumns as string[] | undefined)?.some((column) =>
-        column === "video_access" || column === "price" || column === "audience",
-      )
-    ) {
-      insertError = {
-        message: "This project could not persist video access controls. Choose Public or try again after the schema is available.",
       };
     } else {
       insertError = result.error

@@ -3,7 +3,6 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
   Camera,
-  ChevronDown,
   Clock,
   Image as ImageIcon,
   Loader2,
@@ -16,7 +15,6 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { computeVideoPurchaseSplit, inr, inrWhole } from "@/lib/payout-math";
 import {
   VIDEO_CATEGORIES,
   formatDuration,
@@ -44,9 +42,6 @@ import {
   supportsNativeVideoOptimization,
 } from "@/lib/native-video-optimization";
 
-type AccessOption = "public" | "vip" | "paid";
-const MIN_PAID_VIDEO_PRICE = 10;
-const MAX_PAID_VIDEO_PRICE = 9999;
 const MIN_FREE_STORAGE_BYTES = 400_000_000;
 const LOW_STORAGE_MESSAGE = "Please free up device storage and try again.";
 
@@ -126,16 +121,6 @@ function VideoUploadPage() {
   const [busy, setBusy] = useState(false);
   const [compressionPending, setCompressionPending] = useState(false);
   const [nativeOptimizationProgress, setNativeOptimizationProgress] = useState(0);
-
-  const [access, setAccess] = useState<AccessOption>("public");
-  const [price, setPrice] = useState("");
-  const [accessOpen, setAccessOpen] = useState(false);
-
-  const accessOptions: { value: AccessOption; label: string; hint: string }[] = [
-    { value: "public", label: "Public (Free)", hint: "Anyone can watch for free" },
-    { value: "paid", label: "Paid (Pay-per-view)", hint: "Charge a one-time fee" },
-    { value: "vip", label: "Subscribers Only", hint: "Only subscribers can watch" },
-  ];
 
   useEffect(() => {
     mountedRef.current = true;
@@ -428,18 +413,6 @@ function VideoUploadPage() {
       toast.error("Add the series title and episode or part number.");
       return;
     }
-    const parsedInputPrice = price.trim() ? Number(price) : 0;
-    if (
-      access === "paid" &&
-      (!Number.isFinite(parsedInputPrice) ||
-        parsedInputPrice < MIN_PAID_VIDEO_PRICE ||
-        parsedInputPrice > MAX_PAID_VIDEO_PRICE)
-    ) {
-      toast.error(`Enter a price between ₹${MIN_PAID_VIDEO_PRICE} and ₹${MAX_PAID_VIDEO_PRICE}.`);
-      return;
-    }
-    const parsedPrice = access === "paid" ? parsedInputPrice : 0;
-
     const readyVideo = compressionResultRef.current;
     const pendingCompression = compressionPromiseRef.current;
     const needsCompression = !readyVideo;
@@ -488,9 +461,6 @@ function VideoUploadPage() {
       originalWidth: readyVideo?.width ?? dimensions?.width ?? null,
       originalHeight: readyVideo?.height ?? dimensions?.height ?? null,
       scheduledAt: scheduleSnapshot ? scheduleSnapshot.toISOString() : null,
-      access,
-      price: parsedPrice,
-      isPaid: access === "paid",
       paidPromotion: paidPromotionSnapshot,
       generatedThumbnailPromise,
     };
@@ -913,93 +883,6 @@ function VideoUploadPage() {
             </div>
           )}
         </div>
-
-        {/* ACCESS CONTROL & PRICING */}
-        <Field label="Access Control & Pricing">
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setAccessOpen((o) => !o)}
-              className="flex h-11 w-full items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/60 px-3.5 text-sm text-white active:scale-[0.99]"
-            >
-              <span className="font-medium">
-                {accessOptions.find((o) => o.value === access)?.label}
-              </span>
-              <ChevronDown
-                size={16}
-                className={`text-zinc-400 transition-transform ${accessOpen ? "rotate-180" : ""}`}
-              />
-            </button>
-            {accessOpen && (
-              <div className="absolute z-30 mt-1 w-full overflow-hidden rounded-xl border border-zinc-800 bg-[#1a1a1d] shadow-xl">
-                {accessOptions.map((o) => (
-                  <button
-                    key={o.value}
-                    type="button"
-                    onClick={() => {
-                      setAccess(o.value);
-                      if (o.value === "public") {
-                        setPrice("0");
-                      } else if (o.value === "paid" && price === "0") {
-                        setPrice("");
-                      }
-                      setAccessOpen(false);
-                    }}
-                    className={`flex w-full flex-col items-start gap-0.5 px-3.5 py-2.5 text-left transition-colors ${
-                      access === o.value ? "bg-zinc-800/70" : "hover:bg-zinc-800/40"
-                    }`}
-                  >
-                    <span className="text-sm font-semibold text-white">{o.label}</span>
-                    <span className="text-[11px] text-zinc-400">{o.hint}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          {access === "paid" && (
-            <div className="mt-3">
-              <label className="pb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
-                Enter Price (₹)
-              </label>
-              <Input
-                type="number"
-                inputMode="numeric"
-                min={MIN_PAID_VIDEO_PRICE}
-                max={MAX_PAID_VIDEO_PRICE}
-                step={1}
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                placeholder="e.g. 49, 99, 199"
-                className="h-11 rounded-xl border-zinc-800 bg-zinc-900/60 placeholder:text-zinc-500"
-              />
-              <p className="mt-2 text-[11px] leading-relaxed text-zinc-400">
-                Viewers must pay this amount via UPI to unlock and watch your video.
-              </p>
-              {Number(price) > 0 && Number.isFinite(Number(price)) ? (
-                <div className="mt-3 text-[11px] leading-relaxed text-zinc-300">
-                  {(() => {
-                    const split = computeVideoPurchaseSplit(Number(price));
-                    return (
-                      <p>
-                        Total Price:{" "}
-                        <span className="font-semibold text-zinc-200">{inr(split.totalAmount)}</span>{" "}
-                        | Platform Fee:{" "}
-                        <span className="font-semibold text-zinc-200">
-                          {inr(split.platformFee)}
-                        </span>{" "}
-                        (15%) | Estimated Creator Net:{" "}
-                        <span className="font-semibold text-emerald-300">
-                          {inrWhole(split.estimatedCreatorNet)}
-                        </span>{" "}
-                        (after standard gateway &amp; tax processing)
-                      </p>
-                    );
-                  })()}
-                </div>
-              ) : null}
-            </div>
-          )}
-        </Field>
 
         {/* PAID PROMOTION DISCLOSURE */}
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-4">

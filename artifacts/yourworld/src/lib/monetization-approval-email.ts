@@ -15,10 +15,6 @@ const activeEarningStreams = [
     name: "Shorts & Reels",
     description: "Direct brand sponsorships, paid promotions, and product deals.",
   },
-  {
-    name: "Paid Courses",
-    description: "Sell masterclasses and skill workshops.",
-  },
 ];
 
 const indiaKycChecklist = [

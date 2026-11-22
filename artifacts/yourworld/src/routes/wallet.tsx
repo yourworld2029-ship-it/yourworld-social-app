@@ -42,13 +42,12 @@ export const Route = createFileRoute("/wallet")({
       { title: "Monetization & Wallet — YourWorld" },
       {
         name: "description",
-        content:
-          "Track creator earnings, course sales, VIP memberships, payouts and download GST/TDS tax invoices.",
+        content: "Track creator earnings, payouts and download GST/TDS tax invoices.",
       },
       { property: "og:title", content: "Monetization & Wallet — YourWorld" },
       {
         property: "og:description",
-        content: "Earnings, courses, payouts and tax invoices for YourWorld creators.",
+        content: "Creator earnings, payouts and tax invoices for YourWorld creators.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
@@ -299,7 +298,6 @@ function WalletPage() {
   const [gross, setGross] = useState<GrossBySource>({ ads: 0, course: 0, vip: 0 });
   const [videoNet, setVideoNet] = useState(0);
   const [heldEarnings, setHeldEarnings] = useState(0);
-  const [cumulativeDirectSalesNet, setCumulativeDirectSalesNet] = useState(0);
   const [details, setDetails] = useState<Details>(emptyDetails);
   const [bankPassbookFile, setBankPassbookFile] = useState<File | null>(null);
   const [panCardFile, setPanCardFile] = useState<File | null>(null);
@@ -433,24 +431,6 @@ function WalletPage() {
       }, 0);
       setHeldEarnings(round2(heldBalance));
 
-      const cumulativeDirectGross: GrossBySource = { ads: 0, course: 0, vip: 0 };
-      let cumulativeVideoNet = 0;
-      const currentAllEarnings = currentCurrencyAllEarnings.filter(
-        (row) => row.moderation_hold_status !== "held",
-      );
-      for (const typedRow of currentAllEarnings) {
-        if (typedRow.source === "video") {
-          cumulativeVideoNet += Number(typedRow.creator_amount ?? 0);
-          continue;
-        }
-        const key = typedRow.source as keyof GrossBySource;
-        if (key === "course" || key === "vip") {
-          cumulativeDirectGross[key] += Number(typedRow.gross_amount ?? 0);
-        }
-      }
-      setCumulativeDirectSalesNet(
-        round2(computeBreakdown(cumulativeDirectGross).creatorShare + cumulativeVideoNet),
-      );
       if (det) {
         setDetails({
           creator_email: det.email ?? "",
@@ -588,16 +568,9 @@ function WalletPage() {
     nationalAwardApproved ? "National Awardee Benefit" : null,
   ].filter((tag): tag is string => Boolean(tag));
   const canApply = meetsMonetizationTargets(stats, requirements);
-  const directSalesBalance =
-    computeBreakdown({
-    ads: 0,
-    course: gross.course,
-    vip: gross.vip,
-    }).creatorShare + videoNet;
   const totalNetCreatorEarnings = round2(b.creatorShare + videoNet);
   const totalTds = round2(b.tds + videoNet * TDS_RATE);
   const totalNetPayout = round2(totalNetCreatorEarnings - totalTds);
-  const directSalesUnlocked = cumulativeDirectSalesNet >= payoutMinimum;
   const previewMode = payoutPreviewRequested && adminAccess.status === "allowed";
   const formCountry = previewMode ? payoutPreviewCountry : country;
   const formCurrency = payoutCurrencyForCountry(formCountry);
@@ -609,7 +582,8 @@ function WalletPage() {
     previewMode &&
     !(formCurrency === "INR" && indiaLiveForm) &&
     !(isUsForm && usLiveForm);
-  const showWallet = previewMode || eligible || canApply || directSalesUnlocked;
+  // Keep access to existing balances while new paid digital-sales options are disabled.
+  const showWallet = previewMode || eligible || canApply || totalNetCreatorEarnings > 0;
 
   const saveDetails = async () => {
     if (!user?.id) return;
@@ -1062,17 +1036,6 @@ function WalletPage() {
               {applying ? "Applying…" : "Apply for Monetization Program"}
             </button>
 
-            <section className="rounded-2xl border border-zinc-800 bg-[#141418] p-4">
-              <h2 className="text-sm font-bold">Day 1 Direct Earnings</h2>
-              <p className="pt-1.5 text-sm font-semibold text-zinc-200">
-                Current sales balance: {formatPayoutAmount(directSalesBalance, payoutCurrency)}
-              </p>
-              <p className="pt-1.5 text-[11px] leading-relaxed text-zinc-500">
-                Earn {formatPayoutAmount(payoutMinimum, payoutCurrency)} from courses/memberships to unlock withdrawal (Current:{" "}
-                {formatPayoutAmount(directSalesBalance, payoutCurrency)} /{" "}
-                {formatPayoutAmount(payoutMinimum, payoutCurrency)})
-              </p>
-            </section>
           </>
         ) : (
           <>
@@ -1123,12 +1086,13 @@ function WalletPage() {
               </section>
             ) : null}
             {/* Revenue breakdown */}
-            <section className={`grid grid-cols-2 gap-3 sm:grid-cols-4 ${previewMode ? "hidden" : ""}`}>
+            <section className={`grid grid-cols-2 gap-3 ${previewMode ? "hidden" : ""}`}>
               {[
                 { label: "Ad & View Earnings", v: b.creatorBySource.ads },
-                { label: "Course Earnings", v: b.creatorBySource.course },
-                { label: "VIP Memberships", v: b.creatorBySource.vip },
-                { label: "Paid Video Net", v: videoNet },
+                {
+                  label: "Existing Creator Earnings",
+                  v: round2(b.creatorBySource.course + b.creatorBySource.vip + videoNet),
+                },
               ].map((c) => (
                 <div key={c.label} className="rounded-2xl border border-zinc-800 bg-[#141418] p-3">
                   <p className="text-[10px] font-semibold uppercase tracking-wide text-zinc-500">

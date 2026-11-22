@@ -72,9 +72,10 @@ function CreatorMonetizationTermsPage() {
         <div className="space-y-3">
           <PolicySection number="1" title="Revenue Sharing">
             <p>
-              <strong className="text-white">Direct Sales (Courses, VIP Batches):</strong> Creator
-              receives 85% of the base list price. A 2% processing fee is collected from buyers to
-              cover gateway transaction processing. Platform retains a 15% service fee.
+              Paid digital offerings—including pay-per-view videos, courses, batches, and
+              memberships—are currently unavailable for purchase in YourWorld. If digital
+              purchases are introduced, they will use the in-app purchase method required by the
+              applicable app store.
             </p>
             <p>
               <strong className="text-white">Long-video advertising:</strong> Eligible standard
@@ -102,7 +103,7 @@ function CreatorMonetizationTermsPage() {
 
           <PolicySection number="4" title="Content Integrity">
             <p>
-              Creators warrant that all uploaded courses and videos are original. Piracy or
+              Creators warrant that all uploaded videos are original. Piracy or
               community guideline violations will lead to wallet suspension.
             </p>
           </PolicySection>

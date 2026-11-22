@@ -7,8 +7,6 @@ const activeStreams = [
   "Automated ad revenue share",
   "Shorts & Reels",
   "Direct brand sponsorships, paid promotions, and product deals",
-  "Paid Courses",
-  "masterclasses and skill workshops",
 ];
 
 test("INR monetization email matches the India payout form and only lists active earning streams", () => {
@@ -39,9 +37,11 @@ test("INR monetization email matches the India payout form and only lists active
   assert.ok(email.html.includes("Happy creating! Keep inspiring the community."));
   assert.doesNotMatch(email.text, /VIP|live streaming|gifting/i);
   assert.doesNotMatch(email.html, /VIP|live streaming|gifting/i);
+  assert.doesNotMatch(email.text, /paid courses|masterclasses|memberships/i);
+  assert.doesNotMatch(email.html, /paid courses|masterclasses|memberships/i);
 });
 
-test("USD monetization email uses country-specific KYC and the same three earning streams", () => {
+test("USD monetization email uses country-specific KYC and the same earning streams", () => {
   const email = buildMonetizationApprovalEmail("USD");
 
   assert.equal(email.subject, "Your YourWorld monetization eligibility checklist");
@@ -54,4 +54,6 @@ test("USD monetization email uses country-specific KYC and the same three earnin
   assert.ok(!email.text.includes("₹5,000"));
   assert.doesNotMatch(email.text, /VIP|live streaming|gifting/i);
   assert.doesNotMatch(email.html, /VIP|live streaming|gifting/i);
+  assert.doesNotMatch(email.text, /paid courses|masterclasses|memberships/i);
+  assert.doesNotMatch(email.html, /paid courses|masterclasses|memberships/i);
 });
