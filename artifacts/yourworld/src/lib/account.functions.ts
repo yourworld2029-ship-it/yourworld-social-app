@@ -4,16 +4,19 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 const STORAGE_LIST_PAGE_SIZE = 100;
 const STORAGE_DELETE_BATCH_SIZE = 100;
 
-async function removeUserStorageFiles(userId: string) {
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { data: buckets, error: bucketsError } = await supabaseAdmin.storage.listBuckets();
-  if (bucketsError) {
-    throw new Error("Could not check account files. Your account was not deleted; please retry.");
-  }
+type UserStorageFile = { bucketId: string; bucketName: string; path: string };
+type SupabaseAdminClient = typeof import("@/integrations/supabase/client.server").supabaseAdmin;
 
+async function listUserStorageFiles(
+  userId: string,
+  supabaseAdmin: SupabaseAdminClient,
+): Promise<UserStorageFile[]> {
+  const { data: buckets, error: bucketsError } = await supabaseAdmin.storage.listBuckets();
+  if (bucketsError) throw bucketsError;
+
+  const files: UserStorageFile[] = [];
   for (const bucket of buckets ?? []) {
     const folders = [userId];
-    const files: string[] = [];
 
     while (folders.length) {
       const folder = folders.pop()!;
@@ -21,31 +24,59 @@ async function removeUserStorageFiles(userId: string) {
         const { data: entries, error } = await supabaseAdmin.storage
           .from(bucket.id)
           .list(folder, { limit: STORAGE_LIST_PAGE_SIZE, offset });
-        if (error) {
-          throw new Error(
-            `Could not check account files in ${bucket.name}. Your account was not deleted; please retry.`,
-          );
-        }
+        if (error) throw error;
 
         for (const entry of entries ?? []) {
           const path = `${folder}/${entry.name}`;
           if (entry.id === null) folders.push(path);
-          else files.push(path);
+          else files.push({ bucketId: bucket.id, bucketName: bucket.name, path });
         }
         if (!entries || entries.length < STORAGE_LIST_PAGE_SIZE) break;
       }
     }
+  }
+  return files;
+}
 
-    for (let index = 0; index < files.length; index += STORAGE_DELETE_BATCH_SIZE) {
-      const { error } = await supabaseAdmin.storage
-        .from(bucket.id)
-        .remove(files.slice(index, index + STORAGE_DELETE_BATCH_SIZE));
-      if (error) {
-        throw new Error(
-          `Could not remove all account files from ${bucket.name}. Your account was not deleted; please retry.`,
-        );
+async function removeUserStorageFiles(userId: string) {
+  let supabaseAdmin: SupabaseAdminClient;
+  let files: UserStorageFile[];
+  try {
+    // Inventory every user-scoped path first. If even one bucket cannot be
+    // checked, nothing is removed and the database deletion is not attempted.
+    ({ supabaseAdmin } = await import("@/integrations/supabase/client.server"));
+    files = await listUserStorageFiles(userId, supabaseAdmin);
+  } catch (error) {
+    console.error("[account] storage inventory failed", error);
+    throw new Error(
+      "Could not verify all account media. Your account was not deleted and no files were removed. Please retry.",
+    );
+  }
+
+  const filesByBucket = new Map<string, UserStorageFile[]>();
+  for (const file of files) {
+    const bucketFiles = filesByBucket.get(file.bucketId) ?? [];
+    bucketFiles.push(file);
+    filesByBucket.set(file.bucketId, bucketFiles);
+  }
+
+  try {
+    for (const bucketFiles of filesByBucket.values()) {
+      for (let index = 0; index < bucketFiles.length; index += STORAGE_DELETE_BATCH_SIZE) {
+        const batch = bucketFiles.slice(index, index + STORAGE_DELETE_BATCH_SIZE);
+        const { error } = await supabaseAdmin.storage
+          .from(batch[0]!.bucketId)
+          .remove(batch.map((file) => file.path));
+        if (error) {
+          throw new Error(`Storage removal failed in ${batch[0]!.bucketName}`, { cause: error });
+        }
       }
     }
+  } catch (error) {
+    console.error("[account] storage cleanup failed", error);
+    throw new Error(
+      "Account deletion stopped because media cleanup was incomplete. Your database account remains active; some files may already have been removed. Please retry.",
+    );
   }
 }
 
@@ -58,19 +89,27 @@ export const deleteMyAccount = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { supabase, userId } = context;
-    // Supabase Storage bytes must be removed through the Storage API, not by
-    // deleting storage.objects rows in SQL. All app uploads are user-folder scoped.
+    // Preflight and remove user-scoped Storage objects through the Storage API.
+    // Never delete storage.objects rows directly; the SQL RPC remains the final,
+    // atomic database step and is not called if Storage cleanup cannot finish.
     await removeUserStorageFiles(userId);
     const db = supabase as unknown as {
       rpc: (name: string) => Promise<{ error: { message?: string } | null }>;
     };
-    const { error } = await db.rpc("delete_my_account");
-    if (error) {
-      console.error("[account] deletion failed", {
-        userId,
-        message: error.message,
-      });
-      throw new Error(error.message || "Could not delete your account");
+    let result: { error: { message?: string } | null };
+    try {
+      result = await db.rpc("delete_my_account");
+    } catch (error) {
+      console.error("[account] database deletion failed", error);
+      throw new Error(
+        "We could not confirm whether account deletion completed. Try signing in to check; if the account is still active, retry deletion. Media may already have been removed.",
+      );
+    }
+    if (result.error) {
+      console.error("[account] database deletion transaction failed", result.error);
+      throw new Error(
+        "The account deletion transaction failed, so your account remains active. Media may already have been removed. Please retry.",
+      );
     }
     return { deleted: true as const };
   });

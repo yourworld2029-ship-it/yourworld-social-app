@@ -125,9 +125,9 @@ function TermsPage() {
           <p>
             Payouts, where offered, are processed according to the applicable eligibility requirements and
             schedule. YourWorld does not promise earnings, guaranteed reach, views, impressions, followers,
-            engagement, or sales. All consumer purchases (such as digital tips, coins, or virtual goods) provide
-            immediate access and are non-refundable once delivered, except in verifiable cases of duplicate billing
-            or technical failed transactions.
+            engagement, or sales. Paid digital content, tips, coins, and other virtual goods are not currently
+            offered for purchase in the app. Any future digital purchases will use the billing method required
+            by the applicable app store and will have a clearly disclosed refund policy.
           </p>
         </Section>
 
@@ -168,10 +168,9 @@ function TermsPage() {
           </p>
           <p>
             Upon suspension or termination of an account due to policy violations, illegal conduct, copyright
-            infringement, or fraudulent behavior, any accumulated virtual wallet balance, unredeemed coins, or
-            promotional credits shall be forfeited. YourWorld Social explicitly reserves the right to freeze,
-            withhold, or offset pending payouts and balances against damages, chargebacks, third-party claims, or
-            administrative and legal expenses.
+            infringement, or fraudulent behavior, pending creator earnings or payouts may be held or adjusted
+            as permitted by the applicable Creator Monetization Terms and law. No user-purchased digital coins
+            or promotional credits are currently offered in the app.
           </p>
         </Section>
 

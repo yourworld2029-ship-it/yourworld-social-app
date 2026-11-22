@@ -113,9 +113,10 @@ function HelpCenterPage() {
             Payout requests are reviewed from the 1st through the 5th of each month after verification
             and the minimum balance is reached: ₹5,000 in India or $70 USD outside India.
           </Question>
-          <Question question="Are digital coin purchases refundable?">
-            All virtual items and digital coin purchases provide instant utility and are non-refundable
-            once delivered, except in verified cases of technical duplicate charges.
+          <Question question="Can I buy digital coins or paid content?">
+            Digital coins, paid videos, courses, and memberships are not currently offered for
+            purchase in YourWorld. Any future digital purchases will use the billing method required
+            by the applicable app store.
           </Question>
         </HelpSection>
 
