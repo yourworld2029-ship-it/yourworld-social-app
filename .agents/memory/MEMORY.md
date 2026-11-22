@@ -96,3 +96,4 @@
 - [Native startup critical path](native-startup-critical-path.md) — prefetch chat data on row intent, reuse it on route mount, and keep security/cleanup gates intact.
 - [Supabase browser test isolation](supabase-browser-test-isolation.md) — block external traffic and stub transport rather than methods on the lazy SDK facade.
 - [Settings overlay viewport](settings-overlay-viewport.md) — portal full-screen Settings panels outside the transformed app scroller so they remain fixed and cover navigation.
+- [Replit preview diagnostics](replit-preview-diagnostics.md) — injected preview scripts and canceled screenshot requests can create dev-only hydration and SSR abort logs.
