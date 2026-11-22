@@ -30,6 +30,7 @@ export const HLS_STALL_RECOVERY_MS = 8_000;
 export const HLS_FATAL_NETWORK_RETRY_DELAYS_MS = [750, 1_500, 3_000, 6_000] as const;
 export const HLS_UNVERIFIED_HEIGHT_CAP = 240;
 export const HLS_MOBILE_HEIGHT_CAP = 720;
+export const HLS_CONSTRAINED_DEVICE_HEIGHT_CAP = 480;
 export const HLS_DATA_SAVER_HEIGHT_CAP = 480;
 
 function isMobilePlaybackDevice() {
@@ -115,10 +116,15 @@ function getNetworkConnection() {
 
 export function getHlsNetworkHeightCap(
   measuredBandwidthBps?: number | null,
-  policy?: { dataSaverEnabled?: boolean; mobilePlayback?: boolean },
+  policy?: {
+    dataSaverEnabled?: boolean;
+    mobilePlayback?: boolean;
+    constrainedDevice?: boolean;
+  },
 ) {
   const connection = getNetworkConnection();
-  const networkQuality = getAdaptivePerformanceSnapshot().networkQuality;
+  const performance = getAdaptivePerformanceSnapshot();
+  const networkQuality = performance.networkQuality;
   const effectiveType = connection?.effectiveType?.toLowerCase();
   const downlink = connection?.downlink;
 
@@ -167,9 +173,14 @@ export function getHlsNetworkHeightCap(
     cap = 1080;
   }
 
-  return (policy?.mobilePlayback ?? isMobilePlaybackDevice())
-    ? Math.min(cap, HLS_MOBILE_HEIGHT_CAP)
-    : cap;
+  let deviceCap = cap;
+  if (policy?.mobilePlayback ?? isMobilePlaybackDevice()) {
+    deviceCap = Math.min(deviceCap, HLS_MOBILE_HEIGHT_CAP);
+  }
+  if (policy?.constrainedDevice ?? performance.deviceCapability === "constrained") {
+    deviceCap = Math.min(deviceCap, HLS_CONSTRAINED_DEVICE_HEIGHT_CAP);
+  }
+  return deviceCap;
 }
 
 export function selectHlsLevelIndex(
@@ -230,6 +241,8 @@ export function createVideoHlsConfig(
   policy: { longVideo?: boolean } = {},
 ) {
   const longVideo = policy.longVideo === true;
+  const constrainedDevice =
+    getAdaptivePerformanceSnapshot().deviceCapability === "constrained";
   // Treat 4G and unmeasured Wi-Fi as weak until real fragment throughput proves
   // otherwise. This gives the first manifest/segments enough time to arrive.
   const lowBandwidth =
@@ -260,9 +273,11 @@ export function createVideoHlsConfig(
     fragLoadingMaxRetry: maxRetries,
     fragLoadingRetryDelay: 750,
     fragLoadingMaxRetryTimeout: requestTimeoutMs,
-    maxBufferLength: longVideo ? 6 : 8,
-    maxMaxBufferLength: longVideo ? 8 : lowBandwidth ? 16 : 12,
-    maxBufferSize: longVideo ? 4 * 1024 * 1024 : (lowBandwidth ? 6 : 8) * 1024 * 1024,
+    maxBufferLength: longVideo || constrainedDevice ? 6 : 8,
+    maxMaxBufferLength: longVideo ? 8 : constrainedDevice ? 10 : lowBandwidth ? 16 : 12,
+    maxBufferSize: longVideo || constrainedDevice
+      ? 4 * 1024 * 1024
+      : (lowBandwidth ? 6 : 8) * 1024 * 1024,
     backBufferLength: 0,
     capLevelToPlayerSize: true,
     abrBandWidthFactor: 0.7,
@@ -283,14 +298,16 @@ export function bindHlsNetworkAwareLevelCap(
   let bandwidthVerified = false;
   const update = () => {
     const observedCap = getHlsNetworkHeightCap(measuredBandwidthBps);
+    const constrainedDevice =
+      getAdaptivePerformanceSnapshot().deviceCapability === "constrained";
     const cap = bandwidthVerified
       ? observedCap
       : Math.min(observedCap, HLS_UNVERIFIED_HEIGHT_CAP);
     const capIndex = selectHlsLevelIndex(hls.levels, cap);
     hls.autoLevelCapping = capIndex;
-    hls.config.maxBufferLength = longVideo ? 6 : 8;
-    hls.config.maxMaxBufferLength = longVideo ? 8 : cap <= 480 ? 16 : 12;
-    hls.config.maxBufferSize = longVideo
+    hls.config.maxBufferLength = longVideo || constrainedDevice ? 6 : 8;
+    hls.config.maxMaxBufferLength = longVideo ? 8 : constrainedDevice ? 10 : cap <= 480 ? 16 : 12;
+    hls.config.maxBufferSize = longVideo || constrainedDevice
       ? 4 * 1024 * 1024
       : (cap <= 480 ? 6 : 8) * 1024 * 1024;
     const currentResolution = hls.currentLevel < 0

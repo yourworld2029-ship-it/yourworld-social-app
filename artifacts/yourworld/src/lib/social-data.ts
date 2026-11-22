@@ -799,7 +799,9 @@ export function useSocialPosts(
           },
         );
         if (cacheKey && ownerId) {
-          await writeOfflineMediaPage(cacheKey, publicOfflineSocialPage(result));
+          // Keep offline snapshots fresh without delaying the visible feed.
+          void writeOfflineMediaPage(cacheKey, publicOfflineSocialPage(result))
+            .catch(() => undefined);
         }
         return result;
       } catch (error) {

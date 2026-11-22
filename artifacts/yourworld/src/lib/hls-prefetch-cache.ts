@@ -78,6 +78,17 @@ function createCacheLoadStats(bytes: number, durationMs: number): LoaderStats {
 }
 
 const DefaultHlsLoader = Hls.DefaultConfig.loader;
+let segmentCachePromise: Promise<Cache> | null = null;
+
+function openSegmentCache() {
+  if (!segmentCachePromise) {
+    segmentCachePromise = caches.open(VIDEO_HLS_SEGMENT_CACHE).catch((error) => {
+      segmentCachePromise = null;
+      throw error;
+    });
+  }
+  return segmentCachePromise;
+}
 
 /** Serves prefetched public Cloudflare HLS segments from CacheStorage first. */
 export class HlsPrefetchCacheLoader extends DefaultHlsLoader {
@@ -141,7 +152,7 @@ export class HlsPrefetchCacheLoader extends DefaultHlsLoader {
   }
 
   private async loadFromPrefetchCache(url: string, signal: AbortSignal) {
-    const cache = await caches.open(VIDEO_HLS_SEGMENT_CACHE);
+    const cache = await openSegmentCache();
     if (signal.aborted) return null;
     const response = await cache.match(url);
     if (!response) return null;

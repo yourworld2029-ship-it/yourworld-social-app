@@ -1138,7 +1138,9 @@ export function useLongVideos() {
                 };
               }),
           };
-          await writeOfflineMediaPage(cacheKey, offlinePage);
+          // Offline persistence is opportunistic; don't hold first paint on
+          // IndexedDB/CacheStorage writes on low-end phones or slow storage.
+          void writeOfflineMediaPage(cacheKey, offlinePage).catch(() => undefined);
         }
         return page;
       } catch (error) {

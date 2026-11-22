@@ -7,6 +7,7 @@ import {
   getHlsFatalNetworkRetryDelayMs,
   getHlsNetworkHeightCap,
   HLS_FATAL_NETWORK_RETRY_DELAYS_MS,
+  HLS_CONSTRAINED_DEVICE_HEIGHT_CAP,
   HLS_LOW_BANDWIDTH_REQUEST_TIMEOUT_MS,
   HLS_REQUEST_TIMEOUT_MS,
   isHlsRequestTimeout,
@@ -84,6 +85,14 @@ test("mobile playback is capped at 720p and Data Saver at 480p", () => {
   assert.equal(
     getHlsNetworkHeightCap(500_000, { mobilePlayback: true, dataSaverEnabled: false }),
     240,
+  );
+  assert.equal(
+    getHlsNetworkHeightCap(8_000_000, {
+      mobilePlayback: true,
+      dataSaverEnabled: false,
+      constrainedDevice: true,
+    }),
+    HLS_CONSTRAINED_DEVICE_HEIGHT_CAP,
   );
 });
 

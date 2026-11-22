@@ -446,23 +446,33 @@ function AdaptiveMediaController() {
       handlers.delete(video);
       videos.delete(video);
     };
-    let scanFrame = 0;
-    const scan = () => {
-      scanFrame = 0;
-      // Removed list players must not stay retained by the monitor's Set/Map.
-      videos.forEach((video) => { if (!video.isConnected) forgetVideo(video); });
-      document.querySelectorAll("video").forEach(observeVideo);
+    const visitVideos = (root: Node, visit: (video: HTMLVideoElement) => void) => {
+      if (root instanceof HTMLVideoElement) visit(root);
+      if (root instanceof Element || root instanceof DocumentFragment) {
+        root.querySelectorAll("video").forEach(visit);
+      }
     };
-    scan();
+
+    // Scan the current document once. Later DOM changes are handled by their
+    // added/removed subtrees instead of repeatedly querying the whole app tree.
+    document.querySelectorAll("video").forEach(observeVideo);
     const mutation = typeof MutationObserver !== "undefined"
-      ? new MutationObserver(() => {
-          if (!scanFrame) scanFrame = requestAnimationFrame(scan);
+      ? new MutationObserver((records) => {
+          records.forEach((record) => {
+            record.removedNodes.forEach((node) => {
+              visitVideos(node, (video) => {
+                if (!video.isConnected) forgetVideo(video);
+              });
+            });
+            record.addedNodes.forEach((node) => {
+              visitVideos(node, observeVideo);
+            });
+          });
         })
       : null;
     mutation?.observe(document.body, { childList: true, subtree: true });
     return () => {
       mutation?.disconnect();
-      cancelAnimationFrame(scanFrame);
       io?.disconnect();
       handlers.forEach((handler, video) => {
         video.removeEventListener("play", handler.play);
