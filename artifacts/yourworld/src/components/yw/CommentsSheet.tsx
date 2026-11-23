@@ -12,12 +12,14 @@ import { YwAvatar } from "@/components/yw/Avatar";
 import type { User } from "@/lib/yw-data";
 import { usePostComments, timeAgo, resolveMediaUrl, MAX_PINNED_COMMENTS } from "@/lib/social-data";
 import { useMyProfile } from "@/lib/profile-data";
-import { ChevronDown, ChevronUp, Heart, LoaderCircle, Pin, PinOff, Reply, SendHorizonal, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Flag, Heart, LoaderCircle, Pin, PinOff, Reply, SendHorizonal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth, useResumeAuthAction } from "@/lib/auth-store";
 import { commentMatchesUserFilters, useUserPreferences } from "@/lib/user-preferences";
 import { commentMayNeedTranslation, useAppLanguage } from "@/lib/app-language";
 import { translateComment } from "@/lib/translate-comment";
+import { submitPublicContentReport } from "@/lib/video-context-actions";
+import { CHILD_SAFETY_REPORT_REASON } from "@/lib/moderation-policy";
 
 type DisplayComment = {
   id: string;
@@ -93,6 +95,9 @@ export function CommentsSheet({
   const [expandedThreads, setExpandedThreads] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState(initialOpen);
   const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<DisplayComment | null>(null);
+  const [reportReason, setReportReason] = useState("");
+  const [reportSubmitting, setReportSubmitting] = useState(false);
   const [commentTranslations, setCommentTranslations] = useState<
     Record<
       string,
@@ -385,6 +390,27 @@ export function CommentsSheet({
     toast.success("Comment deleted");
   };
 
+  const submitCommentReport = async () => {
+    if (!reportTarget || !user?.id || !reportReason || reportSubmitting) return;
+    setReportSubmitting(true);
+    try {
+      await submitPublicContentReport({
+        reporterId: user.id,
+        creatorId: reportTarget.user.id,
+        contentId: reportTarget.id,
+        contentType: "comment",
+        reason: reportReason,
+      });
+      setReportTarget(null);
+      setReportReason("");
+      toast.success("Report submitted. Our team will review it.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not submit the report.");
+    } finally {
+      setReportSubmitting(false);
+    }
+  };
+
   const toggleCommentLike = (c: DisplayComment) => {
     if (!user) {
       requestAuthAction({
@@ -559,6 +585,23 @@ export function CommentsSheet({
             </div>
           </div>
           <div className="mt-1 flex shrink-0 items-start gap-2">
+            {!c.mine && isRealUser(c.user.id) ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!user) {
+                    toast.error("Sign in to report comments.");
+                    return;
+                  }
+                  setReportReason("");
+                  setReportTarget(c);
+                }}
+                aria-label="Report comment"
+                className="shrink-0 text-muted-foreground transition-colors hover:text-destructive"
+              >
+                <Flag className="h-4 w-4" />
+              </button>
+            ) : null}
             {canModerate && (
               <button
                 onClick={() => void togglePin(c)}
@@ -642,6 +685,61 @@ export function CommentsSheet({
           </div>
         </div>
       </DrawerContent>
+      {reportTarget ? (
+        <div
+          className="fixed inset-0 z-[120] grid place-items-center bg-black/75 px-5"
+          onClick={() => !reportSubmitting && setReportTarget(null)}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="report-comment-title"
+            onClick={(event) => event.stopPropagation()}
+            className="max-h-[85dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-zinc-800 bg-zinc-950 p-4 text-white shadow-2xl"
+          >
+            <h2 id="report-comment-title" className="text-base font-bold">Report comment</h2>
+            <p className="mt-1 text-xs text-zinc-400">
+              Do not attach or share illegal imagery. Child-safety reports are prioritized.
+            </p>
+            <div role="radiogroup" aria-label="Report reason" className="mt-3 space-y-2">
+              {["Spam", "Harassment", "Inappropriate content", CHILD_SAFETY_REPORT_REASON].map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  role="radio"
+                  aria-checked={reportReason === reason}
+                  onClick={() => setReportReason(reason)}
+                  className={`w-full rounded-xl border px-3 py-2.5 text-left text-sm ${
+                    reportReason === reason
+                      ? "border-violet-500 bg-violet-500/15"
+                      : "border-zinc-800 bg-zinc-900"
+                  }`}
+                >
+                  {reason}
+                </button>
+              ))}
+            </div>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                disabled={reportSubmitting}
+                onClick={() => setReportTarget(null)}
+                className="flex-1 rounded-xl border border-zinc-700 px-3 py-2.5 text-sm disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!reportReason || reportSubmitting}
+                onClick={() => void submitCommentReport()}
+                className="flex-1 rounded-xl bg-violet-600 px-3 py-2.5 text-sm font-semibold disabled:opacity-50"
+              >
+                {reportSubmitting ? "Submitting…" : "Submit report"}
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : null}
     </Drawer>
   );
 }

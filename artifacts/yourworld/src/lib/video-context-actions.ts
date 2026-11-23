@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { CHILD_SAFETY_REPORT_REASON } from "@/lib/moderation-policy";
 
 export const VIDEO_FEED_SUPPRESSION_EVENT = "yw:video-feed-suppression";
 
@@ -153,5 +154,38 @@ export async function submitVideoReport(input: {
   if (existing) return;
 
   const { error } = await supabase.from("user_reports").insert(values);
+  if (error) throw error;
+}
+
+export async function submitPublicContentReport(input: {
+  reporterId: string;
+  creatorId: string;
+  contentId: string;
+  contentType: "post" | "moment" | "comment";
+  reason: string;
+  description?: string;
+}) {
+  if (input.reporterId === input.creatorId) {
+    throw new Error("You can't report your own content.");
+  }
+  const { data: existing, error: lookupError } = await supabase
+    .from("user_reports")
+    .select("id")
+    .eq("reporter_id", input.reporterId)
+    .eq("reported_content_id", input.contentId)
+    .eq("surface", "social")
+    .maybeSingle();
+  if (lookupError) throw lookupError;
+  if (existing) return;
+  const { error } = await supabase.from("user_reports").insert({
+    reporter_id: input.reporterId,
+    reported_user_id: input.creatorId,
+    reported_content_id: input.contentId,
+    content_type: input.contentType,
+    reported_post_id: input.contentType === "post" ? input.contentId : null,
+    description: input.description?.trim() || null,
+    surface: "social",
+    reason: input.reason || CHILD_SAFETY_REPORT_REASON,
+  });
   if (error) throw error;
 }

@@ -93,9 +93,10 @@ function PostCreatePage() {
           onProgress,
           signal,
         }),
-    ).then(({ error, cancelled }) => {
+    ).then(({ error, cancelled, pendingReview }) => {
       if (cancelled) return;
       if (error) toast.error(error);
+      else if (pendingReview) toast.info("Video uploaded and hidden while it waits for safety review.");
       else toast.success("Posted — it's live on your feed");
     });
 

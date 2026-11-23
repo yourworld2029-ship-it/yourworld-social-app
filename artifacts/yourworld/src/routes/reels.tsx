@@ -117,6 +117,7 @@ import {
   submitVideoReport,
   togglePostFavorite,
 } from "@/lib/video-context-actions";
+import { CHILD_SAFETY_REPORT_REASON } from "@/lib/moderation-policy";
 import { setLongVideoCreatorHidden } from "@/lib/long-video-preferences";
 import {
   AlertDialog,
@@ -2554,7 +2555,7 @@ function ReelItem({
           <AlertDialogHeader>
             <AlertDialogTitle>Report this Reel</AlertDialogTitle>
             <AlertDialogDescription>
-              Choose the reason that best describes this Reel.
+              Choose the reason that best describes this Reel. Do not attach or share illegal imagery.
             </AlertDialogDescription>
             <div
               role="radiogroup"
@@ -2566,6 +2567,7 @@ function ReelItem({
                 "Spam or Scam",
                 "Hate speech or Harassment",
                 "Intellectual Property / Copyright",
+                CHILD_SAFETY_REPORT_REASON,
               ].map((reason) => (
                 <label
                   key={reason}

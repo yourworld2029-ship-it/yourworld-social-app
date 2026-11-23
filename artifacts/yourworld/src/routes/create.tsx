@@ -397,7 +397,7 @@ function DirectReelUploadPage() {
       removeOptimisticPost(optimisticId);
       return;
     }
-    void uploadPromise.then(({ error: uploadError, cancelled, collaborationError }) => {
+    void uploadPromise.then(({ error: uploadError, cancelled, collaborationError, pendingReview }) => {
       if (cancelled) {
         removeOptimisticPost(optimisticId);
         return;
@@ -407,7 +407,11 @@ function DirectReelUploadPage() {
         toast.error(uploadError);
         return;
       }
-      toast.success("Reel published");
+      if (pendingReview) {
+        toast.info("Reel uploaded and hidden while it waits for safety review.");
+      } else {
+        toast.success("Reel published");
+      }
       if (collaborationError) {
         toast.error("Reel published, but the collaboration invite could not be sent.");
       }

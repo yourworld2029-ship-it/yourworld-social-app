@@ -25,6 +25,7 @@ import {
   ChevronUp,
   Plus,
   Share2,
+  Flag,
 } from "lucide-react";
 import { downloadMomentMedia, downloadOriginalMomentMedia } from "@/lib/yw-download";
 import { toast } from "sonner";
@@ -34,6 +35,8 @@ import { ShareSheet } from "@/components/yw/ShareSheet";
 import { SharedMomentPill } from "@/components/yw/SharedMomentPill";
 import { getMomentPlaybackWindow } from "@/lib/moment-parts";
 import { historyBackOr } from "@/lib/navigation";
+import { submitPublicContentReport } from "@/lib/video-context-actions";
+import { CHILD_SAFETY_REPORT_REASON } from "@/lib/moderation-policy";
 import {
   ProtectedCanvasImage,
   ProtectedCanvasText,
@@ -151,6 +154,9 @@ function MomentViewRoute() {
   const [replying, setReplying] = useState(false);
   const [replyFocused, setReplyFocused] = useState(false);
   const [showViewers, setShowViewers] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState("");
+  const [reportSubmitting, setReportSubmitting] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playbackBlockedRef = useRef(false);
@@ -210,6 +216,27 @@ function MomentViewRoute() {
     },
     [navigate],
   );
+
+  const submitMomentReport = async () => {
+    if (!current?.author?.id || !user?.id || !reportReason || reportSubmitting) return;
+    setReportSubmitting(true);
+    try {
+      await submitPublicContentReport({
+        reporterId: user.id,
+        creatorId: current.author.id,
+        contentId: current.id,
+        contentType: "moment",
+        reason: reportReason,
+      });
+      setReportOpen(false);
+      setReportReason("");
+      toast.success("Report submitted. Our team will review it.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not submit the report.");
+    } finally {
+      setReportSubmitting(false);
+    }
+  };
 
   const openGroup = useCallback(
     (dir: 1 | -1) => {
@@ -884,6 +911,23 @@ function MomentViewRoute() {
           </div>
 
           <div className="pointer-events-auto flex items-center gap-2">
+            {!current.mine ? (
+              <button
+                type="button"
+                aria-label="Report Moment"
+                onClick={() => {
+                  if (!user?.id) {
+                    toast.error("Sign in to report this Moment.");
+                    return;
+                  }
+                  setReportReason("");
+                  setReportOpen(true);
+                }}
+                className="rounded-full border border-white/25 bg-white/10 p-2.5 text-white transition-transform duration-150 active:scale-90"
+              >
+                <Flag className="h-4 w-4" />
+              </button>
+            ) : null}
              <button
               type="button"
               aria-label={muted ? "Unmute" : "Mute"}
@@ -1197,6 +1241,61 @@ function MomentViewRoute() {
                 </>
               ) : null}
             </div>
+          </div>
+        ) : null}
+        {reportOpen ? (
+          <div
+            className="fixed inset-0 z-[100100] grid place-items-center bg-black/80 px-5"
+            onClick={() => !reportSubmitting && setReportOpen(false)}
+          >
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="report-moment-title"
+              onClick={(event) => event.stopPropagation()}
+              className="max-h-[85dvh] w-full max-w-sm overflow-y-auto rounded-2xl border border-zinc-700 bg-zinc-950 p-4 text-white shadow-2xl"
+            >
+              <h2 id="report-moment-title" className="text-base font-bold">Report Moment</h2>
+              <p className="mt-1 text-xs text-zinc-400">
+                Do not attach or share illegal imagery. Child-safety reports are prioritized.
+              </p>
+              <div role="radiogroup" aria-label="Report reason" className="mt-3 space-y-2">
+                {["Spam", "Harassment", "Inappropriate content", CHILD_SAFETY_REPORT_REASON].map((reason) => (
+                  <button
+                    key={reason}
+                    type="button"
+                    role="radio"
+                    aria-checked={reportReason === reason}
+                    onClick={() => setReportReason(reason)}
+                    className={`w-full rounded-xl border px-3 py-2.5 text-left text-sm ${
+                      reportReason === reason
+                        ? "border-violet-500 bg-violet-500/15"
+                        : "border-zinc-800 bg-zinc-900"
+                    }`}
+                  >
+                    {reason}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-4 flex gap-2">
+                <button
+                  type="button"
+                  disabled={reportSubmitting}
+                  onClick={() => setReportOpen(false)}
+                  className="flex-1 rounded-xl border border-zinc-700 px-3 py-2.5 text-sm disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!reportReason || reportSubmitting}
+                  onClick={() => void submitMomentReport()}
+                  className="flex-1 rounded-xl bg-violet-600 px-3 py-2.5 text-sm font-semibold disabled:opacity-50"
+                >
+                  {reportSubmitting ? "Submitting…" : "Submit report"}
+                </button>
+              </div>
+            </section>
           </div>
         ) : null}
       </div>

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { hasAdminConsoleAccess } from "@/lib/admin-access-policy";
 import { escapeEmailHtml, sendTransactionalEmail } from "@/lib/email.server";
+import { isUrgentChildSafetyReport } from "@/lib/moderation-policy";
+import { cloudflareStreamUidFromUrl } from "@/lib/cloudflare-stream-media";
 
 type AdminClient = Awaited<ReturnType<typeof getAdminClient>>;
 type AdminRpcClient = {
@@ -98,6 +100,7 @@ export type AdminConsoleData = {
   loadErrors: {
     overview: string | null;
     userReports: string | null;
+    moderationQueue: string | null;
     copyrightReports: string | null;
     other: string | null;
     profileLookup: string | null;
@@ -120,6 +123,17 @@ export type AdminConsoleData = {
     createdAt: string;
     reviewedAt: string | null;
     resolutionReason: string | null;
+    isChildSafetyReport: boolean;
+  }>;
+  pendingModerationPosts: Array<{
+    id: string;
+    userId: string;
+    profile: AdminProfile | null;
+    kind: string;
+    title: string | null;
+    description: string | null;
+    reviewNote: string | null;
+    createdAt: string;
   }>;
   copyrightReports: Array<{
     id: string;
@@ -192,6 +206,7 @@ export const listAdminConsole = createServerFn({ method: "POST" })
     const [
       pendingVerification,
       userReportsResult,
+      pendingModerationResult,
       copyrightReportsResult,
       pendingUserReportsResult,
       pendingCopyrightReportsResult,
@@ -206,6 +221,12 @@ export const listAdminConsole = createServerFn({ method: "POST" })
         .eq("review_status", "pending")
         .not("submitted_at", "is", null),
       admin.from("user_reports").select("*").order("created_at", { ascending: false }).limit(100),
+      admin
+        .from("posts")
+        .select("id,user_id,kind,title,caption,review_note,created_at")
+        .eq("review_status", "pending_review")
+        .order("created_at", { ascending: true })
+        .limit(100),
       admin.from("copyright_reports").select("*").order("created_at", { ascending: false }).limit(100),
       admin.from("user_reports").select("id", { count: "exact", head: true }).eq("status", "pending"),
       admin.from("copyright_reports").select("id", { count: "exact", head: true }).eq("status", "pending"),
@@ -230,12 +251,14 @@ export const listAdminConsole = createServerFn({ method: "POST" })
     ]);
 
     const userReportRows = (userReportsResult.data ?? []) as Array<Record<string, unknown>>;
+    const pendingModerationRows = (pendingModerationResult.data ?? []) as Array<Record<string, unknown>>;
     const copyrightRows = (copyrightReportsResult.data ?? []) as Array<Record<string, unknown>>;
     const monetizationRows = (monetizationResult.data ?? []) as Array<Record<string, unknown>>;
     const restrictionRows = (restrictionsResult.data ?? []) as Array<Record<string, unknown>>;
     const payoutHoldRows = (payoutHoldsResult.data ?? []) as Array<Record<string, unknown>>;
     const ids = [
       ...userReportRows.flatMap((row) => [String(row.reporter_id ?? ""), String(row.reported_user_id ?? "")]),
+      ...pendingModerationRows.map((row) => String(row.user_id ?? "")),
       ...copyrightRows.map((row) => String(row.reporter_user_id ?? "")),
       ...monetizationRows.map((row) => String(row.user_id ?? "")),
       ...restrictionRows.map((row) => String(row.user_id ?? "")),
@@ -282,6 +305,7 @@ export const listAdminConsole = createServerFn({ method: "POST" })
       loadErrors: {
         overview: overviewErrors.length ? overviewErrors.join("; ") : null,
         userReports: userReportsResult.error?.message ?? null,
+        moderationQueue: pendingModerationResult.error?.message ?? null,
         copyrightReports: copyrightReportsResult.error?.message ?? null,
         other: otherErrors.length ? otherErrors.join("; ") : null,
         profileLookup: profileLookupError,
@@ -307,6 +331,21 @@ export const listAdminConsole = createServerFn({ method: "POST" })
         createdAt: String(row.created_at),
         reviewedAt: (row.reviewed_at as string | null) ?? null,
         resolutionReason: (row.resolution_reason as string | null) ?? null,
+        isChildSafetyReport: isUrgentChildSafetyReport(String(row.reason ?? "")),
+      })).sort((a, b) =>
+        Number(b.isChildSafetyReport && b.status === "pending") -
+          Number(a.isChildSafetyReport && a.status === "pending") ||
+        Date.parse(b.createdAt) - Date.parse(a.createdAt),
+      ),
+      pendingModerationPosts: pendingModerationRows.map((row) => ({
+        id: String(row.id),
+        userId: String(row.user_id),
+        profile: profiles.get(String(row.user_id)) ?? null,
+        kind: String(row.kind ?? "video"),
+        title: (row.title as string | null) ?? null,
+        description: (row.caption as string | null) ?? null,
+        reviewNote: (row.review_note as string | null) ?? null,
+        createdAt: String(row.created_at),
       })),
       copyrightReports: copyrightRows.map((row) => ({
         id: String(row.id),
@@ -362,6 +401,48 @@ export const listAdminConsole = createServerFn({ method: "POST" })
     } satisfies AdminConsoleData;
   });
 
+const pendingPreviewSchema = z.object({ postId: z.string().uuid() });
+
+export const getPendingModerationPreview = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) => pendingPreviewSchema.parse(data))
+  .handler(async ({ data, context }) => {
+    const admin = await requireOwnerAdmin(context);
+    const { data: post, error } = await admin
+      .from("posts")
+      .select("id,kind,media_type,review_status,media_url,video_url,thumbnail_url")
+      .eq("id", data.postId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (
+      !post ||
+      !(
+        post.kind === "video" ||
+        post.kind === "reel" ||
+        (post.kind === "post" && post.media_type?.toLowerCase().startsWith("video"))
+      ) ||
+      post.review_status !== "pending_review"
+    ) {
+      throw new Error("This post is no longer waiting for review.");
+    }
+    let mediaUrl = typeof post.media_url === "string" ? post.media_url : null;
+    if (!mediaUrl && typeof post.video_url === "string") {
+      const match = post.video_url.match(/^(videos|reels)\/(.+)$/);
+      if (match) {
+        const { data: signed, error: signError } = await admin.storage
+          .from(match[1]!)
+          .createSignedUrl(match[2]!, 60);
+        if (signError) throw new Error(signError.message);
+        mediaUrl = signed.signedUrl;
+      }
+    }
+    if (!mediaUrl) throw new Error("A review preview is not available for this video.");
+    return {
+      mediaUrl,
+      thumbnailUrl: typeof post.thumbnail_url === "string" ? post.thumbnail_url : null,
+    };
+  });
+
 export const listAdminReferralLeaderboard = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<AdminReferralLeaderboardEntry[]> => {
@@ -394,9 +475,202 @@ export const listAdminReferralLeaderboard = createServerFn({ method: "GET" })
 
 const reviewUserReportSchema = z.object({
   reportId: z.string().uuid(),
-  action: z.enum(["resolve", "dismiss"]),
+  action: z.enum(["resolve", "dismiss", "remove"]),
   reason: z.string().trim().min(1).max(2000),
 });
+
+type ModerationStorageReference = { bucket: string; path: string };
+
+function reportedStorageReference(
+  reference: unknown,
+  allowedBuckets: ReadonlySet<string>,
+  ownerId: string,
+): ModerationStorageReference | null {
+  if (typeof reference !== "string" || !reference) return null;
+  for (const bucket of allowedBuckets) {
+    if (reference.startsWith(`${bucket}/`)) {
+      const path = reference.slice(bucket.length + 1);
+      if (!path.includes("..") && path.startsWith(`${ownerId}/`)) {
+        return { bucket, path };
+      }
+    }
+  }
+  let url: URL;
+  try {
+    url = new URL(reference);
+  } catch {
+    return null;
+  }
+  const match = url.pathname.match(
+    /^\/storage\/v1\/object\/(?:sign|public|authenticated)\/([^/]+)\/(.+)$/,
+  );
+  if (!match) return null;
+  let bucket = "";
+  let path = "";
+  try {
+    bucket = decodeURIComponent(match[1]!);
+    path = decodeURIComponent(match[2]!);
+  } catch {
+    return null;
+  }
+  if (!allowedBuckets.has(bucket) || path.includes("..") || !path.startsWith(`${ownerId}/`)) {
+    return null;
+  }
+  return { bucket, path };
+}
+
+async function deleteReportedStorage(
+  admin: AdminClient,
+  references: Array<{ value: unknown; buckets: ReadonlySet<string>; ownerId: string }>,
+) {
+  const grouped = new Map<string, Set<string>>();
+  for (const item of references) {
+    const ref = reportedStorageReference(item.value, item.buckets, item.ownerId);
+    if (!ref) continue;
+    const paths = grouped.get(ref.bucket) ?? new Set<string>();
+    paths.add(ref.path);
+    grouped.set(ref.bucket, paths);
+  }
+  for (const [bucket, paths] of grouped) {
+    const { error } = await admin.storage.from(bucket).remove([...paths]);
+    if (error && Number((error as { statusCode?: string }).statusCode) !== 404) {
+      throw new Error(`The content was hidden, but its stored media could not be removed from ${bucket}.`);
+    }
+  }
+}
+
+async function deleteReportedStreamAsset(streamUid: unknown) {
+  if (typeof streamUid !== "string" || !streamUid.trim()) return;
+  const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"];
+  const token = process.env["CLOUDFLARE_STREAM_API_TOKEN"];
+  if (!accountId || !token) {
+    throw new Error("The Stream asset is hidden, but its Cloudflare deletion is not configured.");
+  }
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/stream/${encodeURIComponent(streamUid)}`,
+    { method: "DELETE", headers: { Authorization: `Bearer ${token}` } },
+  );
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`The Stream asset is hidden, but Cloudflare returned ${response.status} during deletion.`);
+  }
+}
+
+async function removeReportedContent(
+  admin: AdminClient,
+  report: {
+    reportedContentId: string | null;
+    contentType: string | null;
+    messageId: string | null;
+  },
+) {
+  const contentId = report.messageId ?? report.reportedContentId;
+  if (!contentId) throw new Error("This report does not identify removable content.");
+  const type = String(report.contentType ?? "").toLowerCase();
+
+  if (type === "comment") {
+    const { error } = await admin.from("comments").delete().eq("id", contentId);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  if (type === "moment") {
+    const { data: row, error: readError } = await admin
+      .from("moments")
+      .select("id,user_id,media_url")
+      .eq("id", contentId)
+      .maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (row) {
+      const { error: hideError } = await admin
+        .from("moments")
+        .update({ archived: true })
+        .eq("id", contentId);
+      if (hideError) throw new Error(hideError.message);
+      await deleteReportedStorage(admin, [
+        { value: row.media_url, buckets: new Set(["moments"]), ownerId: row.user_id },
+      ]);
+      const { error } = await admin.from("moments").delete().eq("id", contentId);
+      if (error) throw new Error(error.message);
+      return;
+    }
+    const { data: legacy, error: legacyReadError } = await admin
+      .from("posts")
+      .select("id,user_id,media_url,audio_url")
+      .eq("id", contentId)
+      .eq("kind", "moment")
+      .maybeSingle();
+    if (legacyReadError) throw new Error(legacyReadError.message);
+    if (!legacy) return;
+    const { error: hideError } = await admin
+      .from("posts")
+      .update({ review_status: "rejected" })
+      .eq("id", contentId);
+    if (hideError) throw new Error(hideError.message);
+    await deleteReportedStorage(admin, [
+      { value: legacy.media_url, buckets: new Set(["moments"]), ownerId: legacy.user_id },
+      { value: legacy.audio_url, buckets: new Set(["moments"]), ownerId: legacy.user_id },
+    ]);
+    const { error: deleteError } = await admin.from("posts").delete().eq("id", contentId);
+    if (deleteError) throw new Error(deleteError.message);
+    return;
+  }
+  if (["post", "video", "long_video", "reel"].includes(type)) {
+    const { data: row, error: readError } = await admin
+      .from("posts")
+      .select("id,user_id,kind,media_url,thumbnail_url,video_url,cover_image,cover_image_url,cloudflare_stream_uid")
+      .eq("id", contentId)
+      .maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (!row) return;
+    // Hide the post before storage cleanup so a cleanup failure cannot leave it
+    // available in public feeds.
+    const { error: hideError } = await admin
+      .from("posts")
+      .update({ review_status: "rejected" })
+      .eq("id", contentId);
+    if (hideError) throw new Error(hideError.message);
+    await deleteReportedStreamAsset(
+      row.cloudflare_stream_uid ?? cloudflareStreamUidFromUrl(row.media_url),
+    );
+    await deleteReportedStorage(admin, [
+      { value: row.media_url, buckets: new Set(["videos", "reels"]), ownerId: row.user_id },
+      { value: row.video_url, buckets: new Set(["videos", "reels"]), ownerId: row.user_id },
+      { value: row.thumbnail_url, buckets: new Set(["videos", "thumbnails"]), ownerId: row.user_id },
+      { value: row.cover_image, buckets: new Set(["videos", "thumbnails"]), ownerId: row.user_id },
+      { value: row.cover_image_url, buckets: new Set(["videos", "thumbnails"]), ownerId: row.user_id },
+    ]);
+    const { error } = await admin.from("posts").delete().eq("id", contentId);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  if (type === "message") {
+    const { data: row, error: readError } = await admin
+      .from("messages")
+      .select("id,sender_id,media_url,voice_note_url,metadata")
+      .eq("id", contentId)
+      .maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (!row) return;
+    const metadata =
+      row.metadata && typeof row.metadata === "object"
+        ? row.metadata as Record<string, unknown>
+        : {};
+    await deleteReportedStorage(admin, [
+      { value: row.media_url, buckets: new Set(["messages"]), ownerId: row.sender_id },
+      { value: row.voice_note_url, buckets: new Set(["voice_notes"]), ownerId: row.sender_id },
+      {
+        value: typeof metadata.media_path === "string" && typeof metadata.media_bucket === "string"
+          ? `https://invalid.local/storage/v1/object/public/${metadata.media_bucket}/${metadata.media_path}`
+          : null,
+        buckets: new Set(["messages", "voice_notes"]),
+        ownerId: row.sender_id,
+      },
+    ]);
+    const { error } = await admin.from("messages").delete().eq("id", contentId);
+    if (error) throw new Error(error.message);
+    return;
+  }
+  throw new Error("This report type requires an account restriction or specialist review.");
+}
 
 export const reviewUserReport = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -404,10 +678,10 @@ export const reviewUserReport = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const admin = await requireOwnerAdmin(context);
     const now = new Date().toISOString();
-    const status = data.action === "resolve" ? "resolved" : "dismissed";
+    const status = data.action === "dismiss" ? "dismissed" : "resolved";
     const { data: pendingReport, error: readError } = await admin
       .from("user_reports")
-      .select("reported_content_id,content_type")
+      .select("reported_user_id,reported_content_id,content_type,message_id")
       .eq("id", data.reportId)
       .eq("status", "pending")
       .maybeSingle();
@@ -426,6 +700,13 @@ export const reviewUserReport = createServerFn({ method: "POST" })
       });
       if (holdError) throw new Error(holdError.message);
     }
+    if (data.action === "remove") {
+      await removeReportedContent(admin, {
+        reportedContentId: pendingReport.reported_content_id ?? null,
+        contentType: pendingReport.content_type ?? null,
+        messageId: pendingReport.message_id ?? null,
+      });
+    }
     const { data: report, error: reportError } = await admin
       .from("user_reports")
       .update({ status, resolution_reason: data.reason, reviewed_at: now, reviewed_by: context.userId })
@@ -440,6 +721,47 @@ export const reviewUserReport = createServerFn({ method: "POST" })
       reportedContentId: report.reported_content_id ?? null,
     });
     return { status };
+  });
+
+const reviewPendingPostSchema = z.object({
+  postId: z.string().uuid(),
+  action: z.enum(["approve", "reject"]),
+  reason: z.string().trim().min(1).max(2000),
+});
+
+export const reviewPendingModerationPost = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) => reviewPendingPostSchema.parse(data))
+  .handler(async ({ data, context }) => {
+    const admin = await requireOwnerAdmin(context);
+    const { data: post, error: readError } = await admin
+      .from("posts")
+      .select("id,user_id,kind,review_status")
+      .eq("id", data.postId)
+      .maybeSingle();
+    if (readError) throw new Error(readError.message);
+    if (!post || post.review_status !== "pending_review") {
+      throw new Error("This content is no longer waiting for review.");
+    }
+    const nextStatus = data.action === "approve" ? "approved" : "rejected";
+    const { data: updated, error: updateError } = await admin
+      .from("posts")
+      .update({ review_status: nextStatus, review_note: data.reason })
+      .eq("id", data.postId)
+      .eq("review_status", "pending_review")
+      .select("id")
+      .maybeSingle();
+    if (updateError) throw new Error(updateError.message);
+    if (!updated) throw new Error("This content was already reviewed.");
+    await writeAudit(
+      admin,
+      context,
+      post.user_id,
+      `content_moderation_${data.action}`,
+      data.reason,
+      { postId: data.postId, kind: post.kind },
+    );
+    return { status: nextStatus };
   });
 
 const copyrightReviewSchema = z.object({

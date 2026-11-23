@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createFileRoute, Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
+import Hls from "hls.js";
 import { ArrowLeft, CheckCircle2, LockKeyhole, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -18,8 +19,10 @@ import {
 } from "@/lib/announcements.functions";
 import {
   resolveAdminPayoutRequest,
+  getPendingModerationPreview,
   reviewAdminInternationalPayoutKyc,
   reviewCopyrightReport,
+  reviewPendingModerationPost,
   reviewUserReport,
   updateAccountRestriction,
   updatePayoutHold,
@@ -489,7 +492,7 @@ function AdminConsole() {
                 onOpenReview={() => void navigate({ to: "/admin/sports-verification" })}
               />
             ) : null}
-            {tab === "reports" ? <ReportsTab data={data} loading={loading} error={loadError ?? data?.loadErrors.userReports ?? null} onChanged={() => void load()} /> : null}
+            {tab === "reports" ? <ReportsTab data={data} loading={loading} error={loadError ?? data?.loadErrors.userReports ?? data?.loadErrors.moderationQueue ?? null} onChanged={() => void load()} /> : null}
             {tab === "copyright" ? <CopyrightTab data={data} loading={loading} error={loadError ?? data?.loadErrors.copyrightReports ?? null} onChanged={() => void load()} /> : null}
             {tab === "payouts" ? (
               <PayoutsTab
@@ -747,32 +750,179 @@ function ReportsTab({
   onChanged: () => void;
 }) {
   return (
-    <Panel title="User Reports" description="Resolve or dismiss user-submitted reports. Account restrictions are separate decisions and require their own reason.">
+    <Panel title="User Reports & Safety Review" description="Child-safety reports are prioritized. Review reported content or approve/reject posts held when automated safety checks are unavailable or inconclusive.">
       {error ? <p role="alert" className="mb-3 rounded-xl border border-red-300/20 bg-red-300/[0.06] p-3 text-xs text-red-200">{error}</p> : null}
       {!data ? (
         <Empty text={loading ? "Loading user reports…" : error ? "Reports could not be loaded. Verify MFA, then use Refresh." : "No reports loaded. Use Refresh to try again."} />
       ) : error ? (
         <Empty text="Reports could not be loaded. Use Refresh to try again." />
-      ) : loading && data.userReports.length === 0 ? (
+      ) : loading && data.userReports.length === 0 && data.pendingModerationPosts.length === 0 ? (
         <Empty text="Checking for new reports…" />
-      ) : !data.userReports.length ? (
-        <Empty text="No user reports." />
       ) : (
-        data.userReports.map((report) => <UserReportCard key={report.id} report={report} onChanged={onChanged} />)
+        <>
+          <section className="mb-5 rounded-xl border border-amber-300/20 bg-amber-300/[0.04] p-3">
+            <h3 className="mb-2 text-sm font-semibold text-amber-100">
+              Waiting for safety review ({data.pendingModerationPosts.length})
+            </h3>
+            {!data.pendingModerationPosts.length ? (
+              <p className="text-xs text-zinc-500">No posts are waiting for review.</p>
+            ) : (
+              data.pendingModerationPosts.map((post) => (
+                <PendingModerationCard key={post.id} post={post} onChanged={onChanged} />
+              ))
+            )}
+          </section>
+          {data.userReports.length ? (
+            data.userReports.map((report) => <UserReportCard key={report.id} report={report} onChanged={onChanged} />)
+          ) : (
+            <Empty text="No user reports." />
+          )}
+        </>
       )}
     </Panel>
+  );
+}
+
+function PendingModerationCard({
+  post,
+  onChanged,
+}: {
+  post: AdminConsoleData["pendingModerationPosts"][number];
+  onChanged: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<{ mediaUrl: string; thumbnailUrl: string | null } | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const review = async (action: "approve" | "reject") => {
+    if (!reason.trim()) return toast.error("A review reason is required.");
+    if (action === "reject" && !window.confirm("Reject this post from public viewing?")) return;
+    setBusy(true);
+    try {
+      await reviewPendingModerationPost({ data: { postId: post.id, action, reason } });
+      toast.success(action === "approve" ? "Post approved and published." : "Post rejected and kept hidden.");
+      onChanged();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not review this post.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const loadPreview = async () => {
+    if (previewBusy) return;
+    setPreviewBusy(true);
+    try {
+      setPreview(await getPendingModerationPreview({ data: { postId: post.id } }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not load a secure review preview.");
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+  return (
+    <article className="mb-2 rounded-xl border border-white/10 bg-black/20 p-3">
+      <p className="text-sm font-semibold text-white">
+        {post.title?.trim() || post.kind} · {displayProfile(post.profile)}
+      </p>
+      <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-xs text-zinc-400">
+        {post.description?.trim() || "No description"}
+      </p>
+      {post.reviewNote ? <p className="mt-1 text-[11px] text-amber-200/80">{post.reviewNote}</p> : null}
+      {preview ? (
+        <ModerationVideoPreview
+          src={preview.mediaUrl}
+          poster={preview.thumbnailUrl}
+          title={post.title || "Video awaiting safety review"}
+        />
+      ) : (
+        <button
+          type="button"
+          disabled={previewBusy}
+          onClick={() => void loadPreview()}
+          className="mt-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-semibold text-indigo-200 disabled:opacity-50"
+        >
+          {previewBusy ? "Loading secure preview…" : "Load secure preview"}
+        </button>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <input
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          placeholder="Required review reason"
+          className="min-w-[200px] flex-1 rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-xs text-white outline-none"
+        />
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void review("approve")}
+          className="rounded-xl bg-emerald-400 px-3 py-2 text-xs font-bold text-black disabled:opacity-50"
+        >
+          Approve
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void review("reject")}
+          className="rounded-xl border border-red-400/30 px-3 py-2 text-xs font-semibold text-red-200 disabled:opacity-50"
+        >
+          Reject
+        </button>
+      </div>
+    </article>
+  );
+}
+
+function ModerationVideoPreview({
+  src,
+  poster,
+  title,
+}: {
+  src: string;
+  poster: string | null;
+  title: string;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !src) return;
+    if (Hls.isSupported() && /\.m3u8(?:$|[?#])/i.test(src)) {
+      const hls = new Hls({ enableWorker: true, lowLatencyMode: false });
+      hls.loadSource(src);
+      hls.attachMedia(video);
+      return () => hls.destroy();
+    }
+    video.src = src;
+    return () => {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [src]);
+  return (
+    <video
+      ref={videoRef}
+      controls
+      playsInline
+      preload="metadata"
+      poster={poster ?? undefined}
+      aria-label={title}
+      className="mt-3 max-h-[360px] w-full rounded-xl bg-black object-contain"
+    />
   );
 }
 
 function UserReportCard({ report, onChanged }: { report: AdminConsoleData["userReports"][number]; onChanged: () => void }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
-  const review = async (action: "resolve" | "dismiss") => {
+  const review = async (action: "resolve" | "dismiss" | "remove") => {
     if (!reason.trim()) return toast.error("A review reason is required.");
+    if (action === "remove" && !window.confirm("Permanently remove the reported content? This cannot be undone.")) {
+      return;
+    }
     setBusy(true);
     try {
       await reviewUserReport({ data: { reportId: report.id, action, reason } });
-      toast.success(`Report ${action === "resolve" ? "resolved" : "dismissed"}.`);
+      toast.success(action === "remove" ? "Content removed and report resolved." : `Report ${action === "resolve" ? "resolved" : "dismissed"}.`);
       onChanged();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not review report.");
@@ -783,19 +933,40 @@ function UserReportCard({ report, onChanged }: { report: AdminConsoleData["userR
   const contentId = report.reportedContentId ?? report.reportedPostId;
   const typeValue = report.contentType?.toLowerCase() ?? "";
   const watchType = typeValue.includes("reel") ? "reel" : typeValue.includes("video") ? "video" : null;
-  const contentLabel = watchType === "reel" ? "Reel" : watchType === "video" ? "Video" : contentId ? "Post" : report.surface;
+  const contentLabel =
+    typeValue === "message" ? "Private message" :
+    typeValue === "comment" ? "Comment" :
+    typeValue === "moment" ? "Moment" :
+    watchType === "reel" ? "Reel" :
+    watchType === "video" ? "Video" :
+    contentId ? "Post" : report.surface;
+  const removable = Boolean(contentId && ["post", "video", "long_video", "reel", "moment", "comment", "message"].includes(typeValue));
   return (
     <CaseCard
       title={`${displayProfile(report.reportedUser)} · ${contentLabel}`}
       status={report.status}
       createdAt={report.createdAt}
     >
+      {report.isChildSafetyReport && report.status === "pending" ? (
+        <p className="mb-2 inline-flex items-center rounded-full border border-red-400/35 bg-red-400/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-red-200">
+          Urgent child-safety priority
+        </p>
+      ) : null}
       <p className="text-sm text-zinc-300">{report.reason}</p>
       {report.description ? <p className="mt-2 whitespace-pre-wrap text-sm text-zinc-400">{report.description}</p> : null}
       <p className="mt-2 text-xs text-zinc-500">Reporter: {displayProfile(report.reporter)}</p>
+      <p className="mt-1 break-all text-[11px] text-zinc-600">
+        Reported account ID: {report.reportedUserId}
+      </p>
       {contentId ? (
         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
           <span className="break-all text-zinc-500">Reported content ID: {contentId}</span>
+          {typeValue === "message" ? (
+            <span className="text-zinc-500">
+              Message content is not copied into the moderation list.
+              {report.threadId ? ` Thread: ${report.threadId}` : ""}
+            </span>
+          ) : null}
           {watchType ? (
             <Link
               to="/watch/$contentId"
@@ -808,7 +979,27 @@ function UserReportCard({ report, onChanged }: { report: AdminConsoleData["userR
           ) : null}
         </div>
       ) : null}
-      {report.status === "pending" ? <DecisionControls reason={reason} setReason={setReason} busy={busy} onResolve={() => void review("resolve")} onDismiss={() => void review("dismiss")} /> : null}
+      {report.status === "pending" ? (
+        <>
+          <DecisionControls
+            reason={reason}
+            setReason={setReason}
+            busy={busy}
+            onResolve={() => void review("resolve")}
+            onDismiss={() => void review("dismiss")}
+          />
+          {removable ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void review("remove")}
+              className="mt-2 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-200 disabled:opacity-50"
+            >
+              Remove content and resolve
+            </button>
+          ) : null}
+        </>
+      ) : null}
     </CaseCard>
   );
 }

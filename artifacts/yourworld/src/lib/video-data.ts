@@ -37,11 +37,11 @@ import {
   optimizeVideoBlob,
 } from "@/lib/video-compression";
 import { LONG_VIDEO_SIZE_LIMIT_MESSAGE } from "@/lib/video-upload-limits";
-import { generateVideoThumbnail, sampleVideoFrames } from "@/lib/video-frames";
+import { generateVideoThumbnail } from "@/lib/video-frames";
 import {
   uploadVideoThumbnail,
 } from "@/lib/video-thumbnails";
-import { scanVideoContent, type ModerationVerdict } from "@/lib/moderation.functions";
+import { reviewUploadedPublicVideoPost } from "@/lib/moderation.functions";
 import { missingColumn, normalizePostRow, postKind, writeCompat } from "@/lib/supabase-compat";
 import {
   hasRestrictedLongVideoAudience,
@@ -415,15 +415,6 @@ async function uploadLongVideoWithStorageRetry(
 }
 
 /** Uploads a long-form video (and optional custom thumbnail) and stores the post. */
-const BRAND_PROMO_HINTS = [
-  "sponsored by",
-  "paid partnership",
-  "brand deal",
-  "promo code",
-  "affiliate link",
-  "use my code",
-];
-
 async function verifyUploadedVideoUrl(
   url: string,
   signal?: AbortSignal,
@@ -486,7 +477,7 @@ export async function publishLongVideo(opts: {
   sourceSizeBytes?: number | null;
   onProgress?: ProgressFn;
   signal?: AbortSignal;
-}): Promise<{ error: string | null }> {
+}): Promise<{ error: string | null; pendingReview?: boolean }> {
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
   if (sessionError) {
     console.error("Could not authorize video publishing", sessionError);
@@ -655,42 +646,6 @@ export async function publishLongVideo(opts: {
   }
   if (opts.signal?.aborted) return { error: "Upload cancelled" };
 
-  // Automated content scan (safety + brand/sponsorship detection) before publishing.
-  let scan: ModerationVerdict | null = null;
-  try {
-    const frames = await sampleVideoFrames(mediaUrl, 3);
-    scan = await scanVideoContent({
-      data: {
-        title: opts.title ?? "",
-        description: opts.description ?? "",
-        tags: opts.tags ?? [],
-        paidPromotion: !!opts.paidPromotion,
-        frames,
-      },
-    });
-  } catch {
-    scan = null;
-  }
-
-  if (scan?.decision === "block") {
-    return {
-      error:
-        scan.reason ||
-        "This video can't be published because it appears to violate our content safety guidelines.",
-    };
-  }
-
-  // Routine compliance routing: third-party promotions declared without an
-  // official in-app sponsorship go through review before they go live.
-  const needsReview =
-    (!!opts.paidPromotion && !opts.officialSponsorshipId) ||
-    BRAND_PROMO_HINTS.some((k) =>
-      `${opts.title} ${opts.description ?? ""}`.toLowerCase().includes(k),
-    ) ||
-    scan?.decision === "review" ||
-    !!scan?.sponsorship ||
-    (scan?.brands?.length ?? 0) > 0;
-
   if (opts.signal?.aborted) return { error: "Upload cancelled" };
   const postId = crypto.randomUUID();
   let insertError: { message: string } | null = null;
@@ -725,10 +680,8 @@ export async function publishLongVideo(opts: {
         price: null,
         is_paid: false,
         paid_promotion: !!opts.paidPromotion,
-        review_status: needsReview ? "pending_review" : "approved",
-        review_note: needsReview
-          ? "Video under routine compliance check before publishing."
-          : null,
+        review_status: "pending_review",
+        review_note: "Waiting for automated safety review.",
         series_title: opts.seriesTitle?.trim() || null,
         episode_number: opts.episodeNumber?.trim() || null,
         allow_download: true,
@@ -754,15 +707,34 @@ export async function publishLongVideo(opts: {
     };
   }
 
+  let needsReview = true;
   if (insertError) console.error("Long-video database insert failed", insertError);
   else {
-    rememberLocalMedia(mediaUrl, opts.fileUrl);
-    if (!opts.scheduledAt && !needsReview) {
-      announcePublishedPost({ id: postId, kind: "video", mediaType: "video" });
+    try {
+      const verdict = await reviewUploadedPublicVideoPost({
+        data: { postId },
+      });
+      needsReview = verdict.status !== "approved";
+    } catch (error) {
+      // The database trigger keeps this post pending if the review request
+      // cannot reach the moderation server.
+      console.warn("Long-video safety review did not complete; post remains hidden", error);
+      needsReview = true;
     }
-    opts.onProgress?.(100);
+    if (needsReview) {
+      opts.onProgress?.(100, "Uploaded; waiting for safety review");
+    } else {
+      rememberLocalMedia(mediaUrl, opts.fileUrl);
+      if (!opts.scheduledAt) {
+        announcePublishedPost({ id: postId, kind: "video", mediaType: "video" });
+      }
+      opts.onProgress?.(100);
+    }
   }
-  return { error: insertError?.message ?? null };
+  return {
+    error: insertError?.message ?? null,
+    pendingReview: !insertError && needsReview && !opts.scheduledAt,
+  };
 }
 
 /** Live list of published long videos (scheduled ones appear at their release time). */

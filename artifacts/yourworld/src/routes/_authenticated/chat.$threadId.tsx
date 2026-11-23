@@ -91,6 +91,7 @@ import {
 import { PinDialog } from "@/components/yw/PinDialog";
 import { toast } from "sonner";
 import { isChatMediaDoubleTap } from "@/lib/chat-media-gestures";
+import { CHILD_SAFETY_REPORT_REASON } from "@/lib/moderation-policy";
 import {
   acceptSocialMessageRequest,
   declineSocialMessageRequest,
@@ -180,6 +181,7 @@ const SOCIAL_USER_REPORT_REASONS = [
   "Harassment",
   "Inappropriate Content",
   "Scams",
+  CHILD_SAFETY_REPORT_REASON,
 ] as const;
 
 type ReplyPreview = {
@@ -2428,6 +2430,7 @@ function NativeChatThreadPage() {
   const [blockConfirmOpen, setBlockConfirmOpen] = useState(false);
   const [blockSubmitting, setBlockSubmitting] = useState(false);
   const [reportUserOpen, setReportUserOpen] = useState(false);
+  const [reportMessageId, setReportMessageId] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState<(typeof SOCIAL_USER_REPORT_REASONS)[number] | "">("");
   const [reportSubmitting, setReportSubmitting] = useState(false);
 
@@ -2536,13 +2539,21 @@ function NativeChatThreadPage() {
 
     setReportSubmitting(true);
     try {
-      const error = await reportSocialUser(currentUserId, peer.peerId, threadId, reportReason);
+      const messageId = reportMessageId;
+      const error = await reportSocialUser(
+        currentUserId,
+        peer.peerId,
+        threadId,
+        reportReason,
+        messageId ?? undefined,
+      );
       if (error) {
         toast.error(error);
         return;
       }
-      setReported(true);
+      if (!messageId) setReported(true);
       setReportUserOpen(false);
+      setReportMessageId(null);
       setReportReason("");
       toast.success("Report submitted. Our team will review it.");
     } catch (error) {
@@ -4087,6 +4098,7 @@ function NativeChatThreadPage() {
                     toast.info("You have already reported this user.");
                     return;
                   }
+                  setReportMessageId(null);
                   setReportReason("");
                   setReportUserOpen(true);
                 }}
@@ -4147,7 +4159,7 @@ function NativeChatThreadPage() {
           >
             <div className="mb-3 flex items-center justify-between">
               <h2 id="report-user-title" className="text-base font-bold text-white">
-                Report User
+                {reportMessageId ? "Report message" : "Report User"}
               </h2>
               <button
                 type="button"
@@ -4159,6 +4171,11 @@ function NativeChatThreadPage() {
                 <X size={18} />
               </button>
             </div>
+            <p className="mb-3 text-xs leading-relaxed text-zinc-400">
+              {reportMessageId
+                ? "Only the message reference and your reason are sent for review. Do not forward or attach illegal imagery."
+                : "Do not forward or attach illegal imagery. Child-safety reports are prioritized."}
+            </p>
             <div role="radiogroup" aria-label="Report reason" className="space-y-2">
               {SOCIAL_USER_REPORT_REASONS.map((reason) => {
                 const selected = reportReason === reason;
@@ -4935,6 +4952,22 @@ function NativeChatThreadPage() {
             >
               <Trash2 size={18} /> Delete for me
             </button>
+            {messages.find((message) => message.id === actionSheetId)?.sender === "them" &&
+            currentUserId &&
+            peer.peerId ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setActionSheetId(null);
+                  setReportMessageId(actionSheetId);
+                  setReportReason("");
+                  setReportUserOpen(true);
+                }}
+                className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-red-300 hover:bg-red-950/30"
+              >
+                <Flag size={18} /> Report message
+              </button>
+            ) : null}
             <button
               onClick={() => { setSelectMode(true); setSelectedIds([actionSheetId]); setActionSheetId(null); }}
               className="w-full flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-zinc-200 hover:bg-zinc-800"

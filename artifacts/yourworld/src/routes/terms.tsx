@@ -178,8 +178,10 @@ function TermsPage() {
           <p>
             YourWorld is provided "as is" and "as available" without warranties of any kind, whether express or
             implied. YourWorld Social operates as an intermediary under Section 79 of the Information Technology
-            Act, 2000, and does not actively monitor or endorse user-generated content. To the maximum extent
-            permitted by applicable law, YourWorld Social shall not be liable for any indirect, incidental,
+            Act, 2000. User content is not endorsed by YourWorld. Long-video uploads receive automated safety
+            checks; if a check is unavailable or inconclusive, the video remains hidden for moderator review.
+            We also review user-submitted safety reports, while other user content may appear before manual review.
+            To the maximum extent permitted by applicable law, YourWorld Social shall not be liable for any indirect, incidental,
             special, consequential, or punitive damages arising out of or related to your use of the platform.
           </p>
         </Section>

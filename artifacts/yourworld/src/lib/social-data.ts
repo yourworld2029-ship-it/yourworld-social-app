@@ -68,6 +68,7 @@ import {
 } from "@/lib/reel-editor";
 import { getReelVideoSizeError } from "@/lib/video-upload-limits";
 import { isReelRow } from "@/lib/long-video-utils";
+import { isVisibleModerationStatus } from "@/lib/moderation-policy";
 import {
   isPublicFreeMediaRow,
   isStablePublicStreamManifest,
@@ -77,6 +78,7 @@ import {
 } from "@/lib/offline-media-cache";
 import { canCachePublicScreenImage } from "@/lib/screen-image-cache";
 import { cloudflareStreamPosterUrl } from "@/lib/cloudflare-stream-media";
+import { reviewUploadedPublicVideoPost } from "@/lib/moderation.functions";
 import { sourceQualityTierFromDimensions } from "@/lib/video-quality";
 import {
   AFTER_VIEW_DELAY_MS,
@@ -436,6 +438,9 @@ export async function loadSocialPosts(
 
   const visiblePosts = posts.filter((post) =>
     !isPostDeleted(post.id) &&
+    isVisibleModerationStatus(
+      (post as unknown as Record<string, unknown>).review_status,
+    ) &&
     (kind !== "reel" || isReelRow(post as unknown as Record<string, unknown>)),
   );
   if (!visiblePosts.length) {
@@ -1601,15 +1606,17 @@ export async function reportSocialUser(
   reportedUserId: string,
   threadId: string,
   reason: string,
+  reportedMessageId?: string,
 ) {
-  const { data: existing, error: lookupError } = await supabase
+  let lookup = supabase
     .from("user_reports")
     .select("id")
     .eq("reporter_id", reporterId)
-    .eq("reported_user_id", reportedUserId)
-    .eq("surface", "social")
-    .is("reported_content_id", null)
-    .maybeSingle();
+    .eq("surface", "social");
+  lookup = reportedMessageId
+    ? lookup.eq("reported_content_id", reportedMessageId)
+    : lookup.eq("reported_user_id", reportedUserId).is("reported_content_id", null);
+  const { data: existing, error: lookupError } = await lookup.maybeSingle();
   if (lookupError) return lookupError.message;
 
   // User-owned report rows are insert-only under RLS. A duplicate tap is an
@@ -1621,6 +1628,13 @@ export async function reportSocialUser(
     reported_user_id: reportedUserId,
     surface: "social",
     thread_id: threadId,
+    ...(reportedMessageId
+      ? {
+          message_id: reportedMessageId,
+          reported_content_id: reportedMessageId,
+          content_type: "message",
+        }
+      : {}),
     reason,
   });
   return result.error?.message ?? null;
@@ -1628,6 +1642,7 @@ export async function reportSocialUser(
 
 /** Uploads a rendered reel and inserts it into the posts table (kind = "reel"). */
 export async function publishReel(opts: {
+  id?: string;
   fileUrl: string;
   file?: Blob | null;
   thumbnail?: Blob | string | null;
@@ -1635,6 +1650,7 @@ export async function publishReel(opts: {
   hashtags?: string[];
   audio?: string | null;
   allowDownload?: boolean;
+  paidPromotion?: boolean;
   location?: string | null;
   link?: string | null;
   audience?: "everyone" | "close_friends";
@@ -1644,7 +1660,7 @@ export async function publishReel(opts: {
   originalWidth?: number | null;
   originalHeight?: number | null;
   onProgress?: ProgressFn;
-}): Promise<{ error: string | null }> {
+}): Promise<{ error: string | null; pendingReview?: boolean }> {
   const selectedFileSizeError = opts.file
     ? getReelVideoSizeError(opts.file.size)
     : null;
@@ -1768,7 +1784,9 @@ export async function publishReel(opts: {
   }
   const thumbnailUrl = thumbnail.url;
 
+  const postId = opts.id ?? crypto.randomUUID();
   const result = await writeCompat((payload) => supabase.from("posts").insert(payload as never), {
+    id: postId,
     user_id: uid,
     kind: "reel",
     media_url: mediaUrl,
@@ -1782,6 +1800,7 @@ export async function publishReel(opts: {
     hashtags: opts.hashtags ?? [],
     audio: opts.audio ?? null,
     allow_download: opts.allowDownload ?? true,
+    paid_promotion: opts.paidPromotion ?? false,
     location: opts.location ?? null,
     link: opts.link ?? null,
     audience: opts.audience ?? "everyone",
@@ -1801,8 +1820,20 @@ export async function publishReel(opts: {
       ? { message: "The video source could not be saved for offline downloads. Please update the video schema and try again." }
       : result.error;
   if (error) console.error("Reel database insert failed", error);
-  else rememberLocalMedia(mediaUrl, opts.fileUrl);
-  return { error: error?.message ?? null };
+  let pendingReview = false;
+  if (!error) {
+    rememberLocalMedia(mediaUrl, opts.fileUrl);
+    try {
+      const moderation = await reviewUploadedPublicVideoPost({
+        data: { postId },
+      });
+      pendingReview = moderation.status !== "approved";
+    } catch (moderationError) {
+      console.warn("Reel safety review is pending", moderationError);
+      pendingReview = true;
+    }
+  }
+  return { error: error?.message ?? null, pendingReview: !error && pendingReview };
 }
 
 /** Publishes the selected Reel directly to Stream without a Supabase video copy. */
@@ -1821,7 +1852,7 @@ export async function publishDirectReel(opts: {
   thumbnail?: Blob | null;
   onProgress?: ProgressFn;
   signal?: AbortSignal;
-}): Promise<{ error: string | null; collaborationError?: string | null }> {
+}): Promise<{ error: string | null; collaborationError?: string | null; pendingReview?: boolean }> {
   const sizeError = getReelVideoSizeError(opts.file.size);
   if (sizeError) return { error: sizeError };
 
@@ -1935,7 +1966,19 @@ export async function publishDirectReel(opts: {
   const error = result.error;
   if (error) console.error("Direct reel database insert failed", error);
   let collaborationError: string | null = null;
-  if (!error && opts.collaboratorUserId) {
+  let pendingReview = false;
+  if (!error) {
+    try {
+      const moderation = await reviewUploadedPublicVideoPost({
+        data: { postId },
+      });
+      pendingReview = moderation.status !== "approved";
+    } catch (moderationError) {
+      console.warn("Reel safety review is pending", moderationError);
+      pendingReview = true;
+    }
+  }
+  if (!error && !pendingReview && opts.collaboratorUserId) {
     const { error: inviteError } = await supabase.rpc("create_reel_collaboration_invite", {
       p_post_id: postId,
       p_collaborator_id: opts.collaboratorUserId,
@@ -1945,16 +1988,21 @@ export async function publishDirectReel(opts: {
       console.error("Direct Reel collaboration invite failed", inviteError);
     }
   }
-  if (!error) {
+  if (!error && !pendingReview) {
     announcePublishedPost({
       id: postId,
       kind: "reel",
       mediaType: "video",
       optimisticId: opts.optimisticId,
     });
+  } else if (!error) {
+    removeOptimisticPost(opts.optimisticId);
+    if (opts.collaboratorUserId) {
+      collaborationError = "The collaboration invite was not sent because the Reel is awaiting safety review.";
+    }
   }
   if (!opts.signal?.aborted) opts.onProgress?.(100);
-  return { error: error?.message ?? null, collaborationError };
+  return { error: error?.message ?? null, collaborationError, pendingReview: !error && pendingReview };
 }
 
 /** Uploads a photo/video and inserts it into the posts table (kind = "post"). */
@@ -1970,7 +2018,7 @@ export async function publishPost(opts: {
   audience?: "everyone" | "close_friends";
   onProgress?: ProgressFn;
   signal?: AbortSignal;
-}): Promise<{ error: string | null }> {
+}): Promise<{ error: string | null; pendingReview?: boolean }> {
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
   if (sessionError) {
     console.error("Could not authorize post publishing", sessionError);
@@ -2119,12 +2167,27 @@ export async function publishPost(opts: {
     missingColumn(result.error) === "video_url"
       ? { message: "The video source could not be saved for offline downloads. Please update the video schema and try again." }
       : result.error;
-  if (error) console.error("Post database insert failed", error);
-  else {
+  let pendingReview = false;
+  if (error) {
+    console.error("Post database insert failed", error);
+  } else {
     rememberLocalMedia(mediaUrl, opts.fileUrl);
-    if (postId) announcePublishedPost({ id: postId, kind: "post", mediaType: "video" });
+    if (postId && opts.mediaType === "video") {
+      try {
+        const moderation = await reviewUploadedPublicVideoPost({
+          data: { postId },
+        });
+        pendingReview = moderation.status !== "approved";
+      } catch (moderationError) {
+        console.warn("Video post safety review is pending", moderationError);
+        pendingReview = true;
+      }
+      if (!pendingReview) {
+        announcePublishedPost({ id: postId, kind: "post", mediaType: "video" });
+      }
+    }
   }
-  return { error: error?.message ?? null };
+  return { error: error?.message ?? null, pendingReview: !error && pendingReview };
 }
 
 type ConversationRow = {

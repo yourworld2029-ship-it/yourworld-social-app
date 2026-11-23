@@ -171,12 +171,14 @@ function CommunityGuidelinesPage() {
               intimate images from a child, or expose a child&apos;s private information or imagery.
             </GuidelineItem>
             <GuidelineItem title="Report and Enforcement">
-              Report the content with its in-app Report action, report a person from their Chat
-              options, or use Settings &gt; Help &amp; Support &gt; Report a problem. We review
+              Report public content with its in-app Report action, report a private Chat message
+              from its long-press menu, report a person from Chat options, or use Settings
+              &gt; Help &amp; Support &gt; Report a problem. We review
               child-safety reports promptly, remove or restrict confirmed violating content, and
               may restrict or terminate accounts. Confirmed CSAM is reported to the National Center
               for Missing &amp; Exploited Children (NCMEC) or the appropriate regional authority
-              as applicable.
+              as applicable. Do not download, forward, or attach suspected illegal imagery to a
+              report; select the content or message and choose the child-safety reason instead.
             </GuidelineItem>
           </ul>
         </GuidelineSection>

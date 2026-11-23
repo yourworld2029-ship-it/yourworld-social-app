@@ -529,7 +529,7 @@ function VideoUploadPage() {
       uploadSubmittedRef.current = false;
       return;
     }
-    void uploadPromise.then(({ error, cancelled }) => {
+    void uploadPromise.then(({ error, cancelled, pendingReview }) => {
       if (cancelled) return;
       if (error) {
         toast.error(error);
@@ -545,7 +545,9 @@ function VideoUploadPage() {
       toast.success(
         scheduleSnapshot
           ? `Scheduled for ${scheduleSnapshot.toLocaleString()}`
-          : "Published — it's live on your feed",
+          : pendingReview
+            ? "Uploaded and sent for safety review. It will stay hidden until approved."
+            : "Published — it's live on your feed",
       );
     });
 

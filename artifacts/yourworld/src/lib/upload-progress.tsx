@@ -30,6 +30,7 @@ export type UploadRunResult = {
   error: string | null;
   cancelled?: boolean;
   collaborationError?: string | null;
+  pendingReview?: boolean;
 };
 
 export type UploadTask = {
