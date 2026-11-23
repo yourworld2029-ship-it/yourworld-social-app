@@ -8,6 +8,8 @@ export const VIDEO_GATEWAY_FALLBACK_RATE = 0.0236;
 export const TDS_RATE = 0.01; // Section 194-O
 export const MIN_PAYOUT = 5000;
 export const MIN_PAYOUT_BY_CURRENCY = { INR: 5000, USD: 70 } as const;
+export const INTERNATIONAL_PAYOUT_PAUSE_MESSAGE =
+  "New payout requests for creators outside India are temporarily paused while country-specific tax treatment is verified. Existing balances and submitted requests remain unchanged.";
 
 export type PayoutCurrency = keyof typeof MIN_PAYOUT_BY_CURRENCY;
 
@@ -31,6 +33,20 @@ export function meetsMonetizationTargets(
 export function payoutCurrencyForCountry(country: string | null | undefined): PayoutCurrency {
   const normalized = country?.trim().toLowerCase() ?? "";
   return normalized && normalized !== "india" && normalized !== "in" ? "USD" : "INR";
+}
+
+export function isIndiaPayoutCountry(country: string | null | undefined) {
+  const normalized = country?.trim().toLowerCase() ?? "";
+  return normalized === "india" || normalized === "in";
+}
+
+export function payoutRequestPauseMessage(country: string | null | undefined) {
+  const normalized = country?.trim() ?? "";
+  if (isIndiaPayoutCountry(country)) return null;
+  if (!normalized) {
+    return "New payout requests are paused because your saved payout country could not be confirmed as India. Existing balances and submitted requests remain unchanged.";
+  }
+  return INTERNATIONAL_PAYOUT_PAUSE_MESSAGE;
 }
 
 export function isUnitedStatesPayoutCountry(country: string | null | undefined) {

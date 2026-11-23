@@ -9,10 +9,12 @@ import {
   computeBreakdown,
   earningsForCurrency,
   formatPayoutAmount,
+  isIndiaPayoutCountry,
   isUnitedStatesPayoutCountry,
   meetsMonetizationTargets,
   minimumPayout,
   payoutCurrencyForCountry,
+  payoutRequestPauseMessage,
   round2,
   TDS_RATE,
   type GrossBySource,
@@ -563,6 +565,8 @@ function WalletPage() {
     : sportsRequirements;
   const payoutCurrency: PayoutCurrency = payoutCurrencyForCountry(country);
   const payoutMinimum = minimumPayout(payoutCurrency);
+  const payoutRequestPause = payoutRequestPauseMessage(country);
+  const payoutRequestsPaused = countryLoaded && Boolean(payoutRequestPause);
   const benefitTags = [
     sportsRequirements.badgeTag,
     nationalAwardApproved ? "National Awardee Benefit" : null,
@@ -887,6 +891,10 @@ function WalletPage() {
   };
 
   const withdraw = async () => {
+    if (payoutRequestPause) {
+      toast.error(payoutRequestPause);
+      return;
+    }
     if (!termsAccepted) {
       toast.error("Accept the Creator Monetization Terms before requesting a payout");
       return;
@@ -1067,9 +1075,25 @@ function WalletPage() {
                 {formatPayoutAmount(totalNetCreatorEarnings, payoutCurrency)}
               </p>
               <p className="pt-1 text-[11px] text-zinc-500">
-                Available net creator earnings, before any payout-time TDS deduction.
+                {isIndiaPayoutCountry(country)
+                  ? "Available net creator earnings, before any payout-time tax withholding."
+                  : "Your existing creator earnings remain unchanged while country-specific tax treatment is reviewed."}
               </p>
             </section>
+            {payoutRequestsPaused && !previewMode ? (
+              <section
+                role="status"
+                className="rounded-2xl border border-amber-400/30 bg-amber-400/[0.07] p-4"
+              >
+                <p className="text-sm font-semibold text-amber-100">
+                  Payout requests temporarily paused
+                </p>
+                <p className="pt-1 text-xs leading-relaxed text-amber-100/75">
+                  {payoutRequestPause} Existing payout history remains available; nothing has been
+                  removed or forfeited.
+                </p>
+              </section>
+            ) : null}
             {heldEarnings > 0 ? (
               <section className="rounded-2xl border border-amber-400/30 bg-amber-400/[0.07] p-4">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-200">
@@ -1112,14 +1136,23 @@ function WalletPage() {
                     {formatPayoutAmount(totalNetCreatorEarnings, payoutCurrency)}
                   </span>
                 </div>
-                <div className="flex justify-between gap-3 text-zinc-400">
-                  <span>TDS under Section 194-O (1%)</span>
-                  <span>- {formatPayoutAmount(totalTds, payoutCurrency)}</span>
-                </div>
-                <div className="flex justify-between gap-3 border-t border-indigo-300/20 pt-2 font-semibold text-white">
-                  <span>Net payout to bank</span>
-                  <span>{formatPayoutAmount(totalNetPayout, payoutCurrency)}</span>
-                </div>
+                {isIndiaPayoutCountry(country) ? (
+                  <>
+                    <div className="flex justify-between gap-3 text-zinc-400">
+                      <span>Estimated payout-time withholding</span>
+                      <span>- {formatPayoutAmount(totalTds, payoutCurrency)}</span>
+                    </div>
+                    <div className="flex justify-between gap-3 border-t border-indigo-300/20 pt-2 font-semibold text-white">
+                      <span>Estimated net payout</span>
+                      <span>{formatPayoutAmount(totalNetPayout, payoutCurrency)}</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-between gap-3 border-t border-indigo-300/20 pt-2 text-zinc-300">
+                    <span>New payout requests</span>
+                    <span className="font-semibold text-amber-200">Temporarily paused</span>
+                  </div>
+                )}
               </div>
             </section>
 
@@ -1942,6 +1975,7 @@ function WalletPage() {
                 onClick={withdraw}
                 disabled={
                   processing ||
+                  payoutRequestsPaused ||
                   totalNetCreatorEarnings < payoutMinimum ||
                   kycStatus !== "verified" ||
                   !termsAccepted
@@ -1951,10 +1985,14 @@ function WalletPage() {
                 {processing ? <Loader2 className="animate-spin" size={16} /> : <Coins size={16} />}
                 {processing
                   ? "Submitting payout request…"
-                  : `Request Payout (Net ${formatPayoutAmount(totalNetPayout, payoutCurrency)})`}
+                  : payoutRequestsPaused
+                    ? "Payout Requests Temporarily Paused"
+                    : `Request Payout (Net ${formatPayoutAmount(totalNetPayout, payoutCurrency)})`}
               </button>
               <p className="pt-2 text-center text-[11px] text-zinc-500">
-                {!termsAccepted
+                {payoutRequestsPaused
+                  ? payoutRequestPause
+                  : !termsAccepted
                   ? "Accept the Creator Monetization Terms before requesting a payout"
                   : kycStatus !== "verified"
                   ? "KYC verification is required before requesting a payout"

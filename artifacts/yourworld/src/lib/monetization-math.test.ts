@@ -6,11 +6,13 @@ import {
   computeVideoPurchaseSplit,
   earningsForCurrency,
   formatPayoutAmount,
+  isIndiaPayoutCountry,
   isUnitedStatesPayoutCountry,
   meetsMonetizationTargets,
   minimumPayout,
   MIN_PAYOUT,
   payoutCurrencyForCountry,
+  payoutRequestPauseMessage,
 } from "./payout-math";
 
 test("direct checkout uses the 80/20 share and adds a separate 2% gateway fee", () => {
@@ -83,6 +85,13 @@ test("payout threshold and currency follow the saved profile country", () => {
   assert.equal(payoutCurrencyForCountry("India"), "INR");
   assert.equal(payoutCurrencyForCountry("Kenya"), "USD");
   assert.equal(payoutCurrencyForCountry(""), "INR");
+  assert.equal(isIndiaPayoutCountry(" India "), true);
+  assert.equal(isIndiaPayoutCountry("IN"), true);
+  assert.equal(isIndiaPayoutCountry("Kenya"), false);
+  assert.equal(isIndiaPayoutCountry(""), false);
+  assert.equal(payoutRequestPauseMessage("India"), null);
+  assert.match(payoutRequestPauseMessage("Kenya") ?? "", /temporarily paused/);
+  assert.match(payoutRequestPauseMessage("") ?? "", /could not be confirmed as India/);
   assert.equal(minimumPayout("INR"), 5000);
   assert.equal(minimumPayout("USD"), 70);
   assert.equal(isUnitedStatesPayoutCountry("United States"), true);

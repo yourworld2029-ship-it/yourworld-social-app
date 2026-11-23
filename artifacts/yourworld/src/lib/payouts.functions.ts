@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { sendTransactionalEmail } from "@/lib/email.server";
 import { buildMonetizationApprovalEmail } from "@/lib/monetization-approval-email";
+import { payoutRequestPauseMessage } from "@/lib/payout-math";
 import { z } from "zod";
 
 export type PayoutRequestResult = {
@@ -111,6 +112,15 @@ export const saveInternationalPayoutProfile = createServerFn({ method: "POST" })
 export const submitPayoutRequest = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    const { data: profile, error: profileError } = await context.supabase
+      .from("profiles")
+      .select("country")
+      .eq("id", context.userId)
+      .maybeSingle();
+    if (profileError) throw new Error(profileError.message);
+    const pauseMessage = payoutRequestPauseMessage(profile?.country);
+    if (pauseMessage) throw new Error(pauseMessage);
+
     const db = context.supabase as unknown as {
       rpc: (
         functionName: string,
