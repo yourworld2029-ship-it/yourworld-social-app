@@ -46,7 +46,7 @@ function TermsPage() {
           <h1 className="text-xl font-bold">Terms of Service</h1>
         </div>
 
-        <p className="text-xs text-zinc-500 mb-6">Last updated: November 22, 2026</p>
+        <p className="text-xs text-zinc-500 mb-6">Last updated: November 23, 2026</p>
 
         <Section title="1. Acceptance of Terms">
           <p>
@@ -217,7 +217,10 @@ function TermsPage() {
             <div>
               <dt className="font-semibold text-white">Official Support & Grievance Email</dt>
               <dd>
-                <a href="mailto:yourworld2029@gmail.com" className="text-indigo-400 underline">
+                <a
+                  href="mailto:yourworld2029@gmail.com?subject=India%20Statutory%20Grievance"
+                  className="text-indigo-400 underline"
+                >
                   yourworld2029@gmail.com
                 </a>
               </dd>
@@ -229,9 +232,19 @@ function TermsPage() {
             <div>
               <dt className="font-semibold text-white">Response Timelines</dt>
               <dd>
-                We acknowledge support, privacy, safety, and copyright-report requests within 24–48
-                hours and aim to resolve them within 15 working days, or sooner where law requires.
-                Urgent child-safety reports are prioritized for prompt review and action.
+                For a formal India grievance under Rule 3(2)(a)(i) of the Information Technology
+                (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021, we acknowledge
+                it within 24 hours and resolve it within 7 calendar days of receipt. Removal
+                requests in the categories covered by that Rule&apos;s first proviso are handled as
+                expeditiously as possible and resolved within 36 hours. For complaints covered by
+                Rule 3(2)(b), including qualifying reports of private-area imagery, nudity, sexual
+                acts, or electronic impersonation, we take all reasonable and practicable measures
+                to remove or disable access within 2 hours where applicable. For general support,
+                privacy, safety, or copyright-report requests that are not formal statutory
+                grievances, we acknowledge within 24–48 hours and aim to resolve them within 15
+                working days. This general support target does not extend or replace a shorter
+                statutory deadline. Urgent child-safety reports are prioritized for prompt review
+                and action.
               </dd>
             </div>
           </dl>

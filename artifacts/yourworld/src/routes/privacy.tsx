@@ -269,17 +269,30 @@ function PrivacyPage() {
             <li>Enterprise: YourWorld Social</li>
             <li>
               Official Email:{" "}
-              <a href="mailto:Yourworld2029@gmail.com" className="text-indigo-400 underline">
+              <a
+                href="mailto:Yourworld2029@gmail.com?subject=India%20Statutory%20Grievance"
+                className="text-indigo-400 underline"
+              >
                 Yourworld2029@gmail.com
               </a>
             </li>
             <li>Jurisdiction / Location: Hisar, Haryana, India</li>
           </ul>
           <p>
-            In accordance with the Information Technology Act, 2000 and the Digital Personal Data
-            Protection (DPDP) framework, we acknowledge support, privacy, safety, and copyright-report
-            requests within 24–48 hours and aim to resolve them within 15 working days, or sooner
-            where law requires. Urgent child-safety reports are prioritized for prompt review and
+            For a formal India grievance under Rule 3(2)(a)(i) of the Information Technology
+            (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021, we acknowledge it
+            within 24 hours and resolve it within 7 calendar days of receipt. Removal requests in
+            the categories covered by that Rule&apos;s first proviso are handled as expeditiously
+            as possible and resolved within 36 hours. For complaints covered by Rule 3(2)(b),
+            including qualifying reports of private-area imagery, nudity, sexual acts, or electronic
+            impersonation, we take all reasonable and practicable measures to remove or disable
+            access within 2 hours where applicable.
+          </p>
+          <p>
+            For general support, privacy, safety, or copyright-report requests that are not formal
+            statutory grievances, we acknowledge within 24–48 hours and aim to resolve them within
+            15 working days. This general support target does not extend or replace a shorter
+            statutory deadline. Urgent child-safety reports are prioritized for prompt review and
             action.
           </p>
         </Section>

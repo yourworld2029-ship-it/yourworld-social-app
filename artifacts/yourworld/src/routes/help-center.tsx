@@ -126,6 +126,20 @@ function HelpCenterPage() {
             file a formal copyright takedown, open Settings &gt; Help &amp; Support &gt; Report a
             problem &gt; Copyright Infringement (DMCA).
           </Question>
+          <Question question="How do I file a formal grievance in India?">
+            In Settings, open Help &amp; Support &gt; Report a problem &gt; India Statutory
+            Grievance, or email the published grievance contact at{" "}
+            <a
+              href="mailto:yourworld2029@gmail.com?subject=India%20Statutory%20Grievance"
+              className="text-indigo-300 underline"
+            >
+              yourworld2029@gmail.com
+            </a>
+            . Formal grievances are acknowledged within 24 hours and resolved within 7 calendar
+            days. Covered removal requests are acted on promptly and resolved within 36 hours;
+            qualifying complaints under Rule 3(2)(b) require action to remove or disable access
+            within 2 hours where applicable.
+          </Question>
         </HelpSection>
 
         <section className="rounded-2xl border border-indigo-500/20 bg-indigo-500/10 p-5">
@@ -141,9 +155,11 @@ function HelpCenterPage() {
             >
               yourworld2029@gmail.com
             </a>
-            . We acknowledge support, privacy, safety, and copyright-report requests within 24–48
-            hours and aim to resolve them within 15 working days, or sooner where law requires.
-            Urgent child-safety reports are prioritized for prompt review and action.
+            . For general support, privacy, safety, or copyright-report requests that are not formal
+            statutory grievances, we acknowledge within 24–48 hours and aim to resolve them within
+            15 working days. This general support target does not extend or replace a shorter
+            statutory deadline. Formal India grievances follow the timelines above; urgent
+            child-safety reports are prioritized for prompt review and action.
           </p>
         </section>
       </div>

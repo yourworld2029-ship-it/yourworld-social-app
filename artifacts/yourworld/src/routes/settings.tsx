@@ -1084,6 +1084,16 @@ function SettingsPage() {
               window.location.href = "mailto:Yourworld2029@gmail.com?subject=" + encodeURIComponent("Community Violation Report");
             }}
           />
+          <Row
+            label="India Statutory Grievance"
+            hint="Formal complaint to the Grievance Officer"
+            onClick={() => {
+              setPanel(null);
+              window.location.href =
+                "mailto:Yourworld2029@gmail.com?subject=" +
+                encodeURIComponent("India Statutory Grievance");
+            }}
+          />
         </Panel>
       )}
 
