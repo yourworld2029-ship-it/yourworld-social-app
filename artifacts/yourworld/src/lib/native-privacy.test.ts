@@ -163,9 +163,12 @@ test("privacy disclosures name observed data, fingerprinting purposes, and activ
     "saving media to the gallery may request storage access at",
     "Supabase",
     "Cloudflare Stream",
+    "Google Gemini",
+    "selected video frames",
     "Firebase Cloud Messaging",
     "Gmail SMTP",
     "Replit-injected Umami analytics",
+    "EU/UK Privacy Rights Request",
   ]) {
     assert.ok(policy.includes(text), `Privacy policy should disclose ${text}.`);
   }

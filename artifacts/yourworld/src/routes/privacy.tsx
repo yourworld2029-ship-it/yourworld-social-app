@@ -59,6 +59,12 @@ function PrivacyPage() {
             of residence.
           </p>
           <p>
+            For eligible video posts and Reels, the YourWorld server may send up to three selected
+            video frames, together with the submitted title, description, tags, and paid-promotion
+            declaration, to Google Gemini for automated safety, brand, and promotion review. The
+            review request does not include private Chat message contents.
+          </p>
+          <p>
             During sign-up, YourWorld checks the device language/region and time zone locally to
             choose the age-confirmation prompt (13+ generally, or 16+ when Australian settings are
             detected). Those device settings are not sent to YourWorld for this check. We store the
@@ -116,9 +122,10 @@ function PrivacyPage() {
             We use this information to create and secure accounts; show profiles, feeds, and content
             according to their audience settings; deliver chat, calls, uploads, and notifications;
             operate creator and monetization features; validate video watch sessions and view
-            credits; respond to reports and support requests; prevent fraud, abuse, and security
-            incidents; and enforce our policies. Published-web analytics may also measure app
-            interactions using event names and limited, non-content attributes.
+            credits; run automated safety, brand, and promotion checks on eligible video posts;
+            respond to reports and support requests; prevent fraud, abuse, and security incidents;
+            and enforce our policies. Published-web analytics may also measure app interactions
+            using event names and limited, non-content attributes.
           </p>
         </Section>
 
@@ -196,6 +203,10 @@ function PrivacyPage() {
               Cloudflare's TURN service may relay call media when a direct connection is unavailable.
             </li>
             <li>
+              <strong>Google Gemini</strong> for automated review of selected video frames and
+              submitted video metadata for safety, brand, and paid-promotion signals.
+            </li>
+            <li>
               <strong>Firebase Cloud Messaging (Google)</strong> for Android push-notification
               delivery. When web push is enabled, browser and operating-system push services also
               deliver notifications.
@@ -241,14 +252,33 @@ function PrivacyPage() {
             subject to limited retention required by law, fraud prevention, security, dispute
             resolution, or backups, after which retained data is deleted or anonymized.
           </p>
+          <p>
+            If you are in the European Economic Area or the United Kingdom, applicable law may also
+            give you rights to request access, correction, erasure, restriction, or portability of
+            your personal data; to object to processing where that right applies; to withdraw consent
+            where processing is based on consent; and to complain to your local data protection
+            authority or, in the UK, the Information Commissioner&apos;s Office. To make a privacy
+            rights request, email{" "}
+            <a
+              href="mailto:yourworld2029@gmail.com?subject=EU%2FUK%20Privacy%20Rights%20Request"
+              className="text-indigo-400 underline"
+            >
+              yourworld2029@gmail.com
+            </a>{" "}
+            with the subject “EU/UK Privacy Rights Request,” your account username or email, and the
+            right you want to exercise. We may request information needed to verify your request.
+          </p>
         </Section>
 
         <Section title="7. Cookies & Local Storage">
           <p>
             We use local storage and cookies for authentication sessions and app preferences. The
             browser may also store the pseudonymous video-validation fingerprint described above.
-            Android stores its fingerprint in encrypted app-private storage. Persistent authentication
-            can keep you signed in across sessions unless you manually log out.
+            Android stores its fingerprint in encrypted app-private storage. The app also uses
+            browser storage and IndexedDB for preferences, session/navigation state, local caches,
+            and metadata for media a user chooses to keep offline. Persistent authentication can
+            keep you signed in across sessions unless you manually log out; offline media remains
+            until it is removed in the app or app data is cleared.
           </p>
         </Section>
 
