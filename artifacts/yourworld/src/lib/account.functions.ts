@@ -1,5 +1,11 @@
 import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import {
+  readAppleRevocationConfig,
+  revokeAppleAuthorizationToken,
+  type AppleTokenTypeHint,
+} from "@/lib/apple-token-revocation.server";
 
 const STORAGE_LIST_PAGE_SIZE = 100;
 const STORAGE_DELETE_BATCH_SIZE = 100;
@@ -86,13 +92,35 @@ async function removeUserStorageFiles(userId: string) {
  * auth middleware, so the database function can resolve auth.uid() itself.
  */
 export const deleteMyAccount = createServerFn({ method: "POST" })
+  .validator(
+    z.object({
+      appleAuthorizationToken: z.string().min(1).max(8192).optional(),
+      appleTokenTypeHint: z.enum(["access_token", "refresh_token"]).optional(),
+    }),
+  )
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .handler(async ({ data, context }) => {
     const { supabase, userId } = context;
+    const { data: authData, error: authError } = await supabase.auth.getUser();
+    if (authError || authData.user?.id !== userId) {
+      throw new Error("Could not verify your account before deletion. Please sign in again and retry.");
+    }
+    const hasAppleIdentity =
+      authData.user.app_metadata.provider === "apple" ||
+      authData.user.identities?.some((identity) => identity.provider === "apple") === true;
+
     // Preflight and remove user-scoped Storage objects through the Storage API.
     // Never delete storage.objects rows directly; the SQL RPC remains the final,
     // atomic database step and is not called if Storage cleanup cannot finish.
     await removeUserStorageFiles(userId);
+    const appleAuthorizationRevoked = hasAppleIdentity
+      ? await revokeAppleAuthorizationToken(
+          data.appleAuthorizationToken,
+          (data.appleTokenTypeHint ?? "refresh_token") as AppleTokenTypeHint,
+          readAppleRevocationConfig(process.env),
+        )
+      : false;
+
     const db = supabase as unknown as {
       rpc: (name: string) => Promise<{ error: { message?: string } | null }>;
     };
@@ -111,5 +139,8 @@ export const deleteMyAccount = createServerFn({ method: "POST" })
         "The account deletion transaction failed, so your account remains active. Media may already have been removed. Please retry.",
       );
     }
-    return { deleted: true as const };
+    return {
+      deleted: true as const,
+      appleManualActionRequired: hasAppleIdentity && !appleAuthorizationRevoked,
+    };
   });

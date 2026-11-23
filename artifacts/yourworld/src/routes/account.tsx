@@ -990,11 +990,33 @@ function AccountPage() {
     if (deleting) return;
     setDeleting(true);
     try {
-      await runDeleteAccount();
+      const { data: sessionData } = await supabase.auth.getSession();
+      const session = sessionData.session;
+      const hasAppleIdentity =
+        session?.user.app_metadata.provider === "apple" ||
+        session?.user.identities?.some((identity) => identity.provider === "apple") === true;
+      const appleAuthorizationToken = hasAppleIdentity
+        ? session?.provider_refresh_token || session?.provider_token || undefined
+        : undefined;
+      const result = await runDeleteAccount({
+        data: {
+          appleAuthorizationToken,
+          appleTokenTypeHint: session?.provider_refresh_token
+            ? "refresh_token"
+            : "access_token",
+        },
+      });
       await queryClient.cancelQueries();
       queryClient.clear();
       await signOut("local");
-      toast.success("Your account has been deleted");
+      if (result.appleManualActionRequired) {
+        toast.success("Your account has been deleted", {
+          description:
+            "To revoke Sign in with Apple access, remove YourWorld from your Apple ID sign-in settings.",
+        });
+      } else {
+        toast.success("Your account has been deleted");
+      }
       navigate({ to: "/auth", search: { redirect: undefined }, replace: true });
     } catch (error) {
       console.error("[account] delete request failed", error);
