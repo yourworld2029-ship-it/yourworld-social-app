@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { Capacitor } from "@capacitor/core";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +11,7 @@ import { trackEvent } from "@/lib/analytics";
 import { PasswordSecurityModal } from "@/components/yw/PasswordSecurityModal";
 import { clearAuthReturnTo, getAuthReturnTo } from "@/lib/auth-intents";
 import { normalizeReferralCode } from "@/lib/referral-code";
+import { getDeviceMinimumSignupAge, type SignupMinimumAge } from "@/lib/age-requirements";
 
 type AuthSearch = {
   redirect?: string;
@@ -31,7 +33,7 @@ export const Route = createFileRoute("/auth")({
 const SIGNUP_CONSENT_KEY = "yourworld:pending-social-signup-consent";
 const SIGNUP_POLICY_VERSION = "2026-09-22";
 
-function createSignupConsentMetadata() {
+function createSignupConsentMetadata(minimumAge: SignupMinimumAge) {
   const acceptedAt = new Date().toISOString();
   return {
     yourworld_terms_accepted_at: acceptedAt,
@@ -40,14 +42,18 @@ function createSignupConsentMetadata() {
     yourworld_community_guidelines_version: SIGNUP_POLICY_VERSION,
     yourworld_age_confirmed_at: acceptedAt,
     yourworld_age_minimum_confirmed: true,
+    yourworld_minimum_age_requirement: minimumAge,
   };
 }
 
-function savePendingSocialConsent() {
+function savePendingSocialConsent(minimumAge: SignupMinimumAge) {
   try {
     window.localStorage.setItem(
       SIGNUP_CONSENT_KEY,
-      JSON.stringify({ ...createSignupConsentMetadata(), createdAt: Date.now() }),
+      JSON.stringify({
+        ...createSignupConsentMetadata(minimumAge),
+        createdAt: Date.now(),
+      }),
     );
     return true;
   } catch {
@@ -72,6 +78,8 @@ function consumePendingSocialConsent() {
     const age = Number(value.createdAt);
     if (
       value.yourworld_age_minimum_confirmed !== true ||
+      (value.yourworld_minimum_age_requirement !== 13 &&
+        value.yourworld_minimum_age_requirement !== 16) ||
       typeof value.yourworld_terms_accepted_at !== "string" ||
       typeof value.yourworld_community_guidelines_accepted_at !== "string" ||
       !Number.isFinite(age) ||
@@ -126,7 +134,16 @@ function AuthPage() {
   const navigate = useNavigate();
   const [acceptedPolicies, setAcceptedPolicies] = useState(false);
   const [confirmedMinimumAge, setConfirmedMinimumAge] = useState(false);
+  const [nativePlatform, setNativePlatform] = useState(false);
+  const [minimumSignupAge, setMinimumSignupAge] = useState<SignupMinimumAge>(13);
   const consentComplete = acceptedPolicies && confirmedMinimumAge;
+
+  useEffect(() => {
+    const isNative = Capacitor.isNativePlatform();
+    setNativePlatform(isNative);
+    setMinimumSignupAge(getDeviceMinimumSignupAge());
+    if (!isNative) setMode("signin");
+  }, []);
 
   const finishAuthentication = async (
     claimReferral = false,
@@ -185,12 +202,27 @@ function AuthPage() {
   }, [navigate, redirect, referralCode, referralSignup, socialSignup]);
 
   // Social Logins
-  const handleSocialLogin = async (provider: 'google' | 'apple') => {
+  const handleSocialLogin = async (provider: "google" | "apple") => {
+    if (!nativePlatform) {
+      toast.error("Google and Apple sign-in are temporarily unavailable in the browser.");
+      return;
+    }
+    const currentMinimumAge = getDeviceMinimumSignupAge();
+    if (currentMinimumAge !== minimumSignupAge) {
+      setMinimumSignupAge(currentMinimumAge);
+      setConfirmedMinimumAge(false);
+      toast.error(
+        currentMinimumAge === 16
+          ? "Your device settings indicate Australia. Confirm that you are at least 16."
+          : "Your device age requirement changed. Please review and confirm it again.",
+      );
+      return;
+    }
     if (!consentComplete) {
       toast.error("Accept the Terms and Community Guidelines and confirm your age to continue.");
       return;
     }
-    if (!savePendingSocialConsent()) {
+    if (!savePendingSocialConsent(currentMinimumAge)) {
       toast.error("Consent could not be saved on this device. Please enable browser storage and retry.");
       return;
     }
@@ -236,6 +268,23 @@ function AuthPage() {
       toast.error("Passwords do not match.");
       return;
     }
+    if (mode === "signup" && !nativePlatform) {
+      toast.error("New accounts can currently be created only in the YourWorld mobile app.");
+      return;
+    }
+    if (mode === "signup") {
+      const currentMinimumAge = getDeviceMinimumSignupAge();
+      if (currentMinimumAge !== minimumSignupAge) {
+        setMinimumSignupAge(currentMinimumAge);
+        setConfirmedMinimumAge(false);
+        toast.error(
+          currentMinimumAge === 16
+            ? "Your device settings indicate Australia. Confirm that you are at least 16."
+            : "Your device age requirement changed. Please review and confirm it again.",
+        );
+        return;
+      }
+    }
     if (mode === "signup" && !consentComplete) {
       toast.error("Accept the Terms and Community Guidelines and confirm your age to sign up.");
       return;
@@ -251,7 +300,7 @@ function AuthPage() {
             options: {
               data: {
                 ...signupMetadata(normalizedEmail, true),
-                ...createSignupConsentMetadata(),
+                ...createSignupConsentMetadata(minimumSignupAge),
               },
               emailRedirectTo: (() => {
                 const confirmationUrl = new URL("/auth", window.location.origin);
@@ -363,11 +412,13 @@ function AuthPage() {
                 key={authMode}
                 type="button"
                 onClick={() => {
+                  if (authMode === "signup" && !nativePlatform) return;
                   setMode(authMode);
                   setPassword("");
                   setConfirmPassword("");
                 }}
-                className={`rounded-md px-3 py-2 text-sm font-medium transition-all ${
+                disabled={authMode === "signup" && !nativePlatform}
+                className={`rounded-md px-3 py-2 text-sm font-medium transition-all disabled:cursor-not-allowed disabled:opacity-40 ${
                   mode === authMode
                     ? "bg-slate-800 text-white shadow"
                     : "text-slate-500 hover:text-slate-300"
@@ -421,15 +472,30 @@ function AuthPage() {
                 className="mt-1 h-4 w-4 shrink-0 accent-pink-500"
               />
               <span>
-                I confirm I am at least 13 years old or the minimum age required in my country.
+                {minimumSignupAge === 16
+                  ? "I confirm that I am at least 16 years old."
+                  : "I confirm that I am at least 13 years old or the higher minimum age required where I live."}
               </span>
             </label>
+            {minimumSignupAge === 16 && (
+              <p className="pl-6 text-[11px] leading-4 text-amber-200/80">
+                Australia was inferred from this device's language or time zone. Device settings can
+                be changed and do not verify your age or actual location.
+              </p>
+            )}
           </div>
 
           {/* One-Tap Social Logins */}
           <div className="space-y-2">
+            {!nativePlatform && (
+              <p className="text-center text-xs leading-4 text-amber-200/80">
+                Browser account creation and Google/Apple sign-in are temporarily paused. Existing
+                email and password sign-in remains available.
+              </p>
+            )}
             <Button
-              onClick={() => handleSocialLogin('google')}
+              onClick={() => handleSocialLogin("google")}
+              disabled={!nativePlatform || loading}
               variant="outline"
               className="w-full bg-slate-950/40 border-slate-800 text-white hover:bg-slate-800 transition-all flex items-center justify-center gap-2"
             >
@@ -437,7 +503,8 @@ function AuthPage() {
               Continue with Google
             </Button>
             <Button
-              onClick={() => handleSocialLogin('apple')}
+              onClick={() => handleSocialLogin("apple")}
+              disabled={!nativePlatform || loading}
               variant="outline"
               className="w-full bg-slate-950/40 border-slate-800 text-white hover:bg-slate-800 transition-all flex items-center justify-center gap-2"
             >
@@ -489,7 +556,7 @@ function AuthPage() {
             )}
             <Button
               type="submit"
-              disabled={loading}
+              disabled={loading || (mode === "signup" && !nativePlatform)}
               className="w-full bg-gradient-to-r from-pink-500 to-purple-600 hover:from-pink-600 hover:to-purple-700 text-white font-medium py-2 rounded-lg shadow-lg shadow-pink-500/25 transition-all flex items-center justify-center gap-2"
             >
               {loading

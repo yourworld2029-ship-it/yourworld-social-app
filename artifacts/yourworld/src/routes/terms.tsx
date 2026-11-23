@@ -69,6 +69,11 @@ function TermsPage() {
             YourWorld. Creators receiving payouts or participating in monetization features must be at least 18
             years old.
           </p>
+          <p>
+            YourWorld may show a 16+ confirmation when your device language/region or time zone
+            indicates Australia. This is a self-confirmation prompt based on changeable device
+            settings; it does not independently verify your age or physical location.
+          </p>
         </Section>
 
         <Section title="3. Content & Conduct">

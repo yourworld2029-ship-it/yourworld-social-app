@@ -59,6 +59,14 @@ function PrivacyPage() {
             of residence.
           </p>
           <p>
+            During sign-up, YourWorld checks the device language/region and time zone locally to
+            choose the age-confirmation prompt (13+ generally, or 16+ when Australian settings are
+            detected). Those device settings are not sent to YourWorld for this check. We store the
+            minimum-age confirmation and the selected threshold in account metadata; we do not
+            collect a date of birth, government ID, or face scan for this age prompt. Device
+            settings can be changed and do not verify age or location.
+          </p>
+          <p>
             To validate video watch sessions and reduce duplicate or invalid view credits, YourWorld
             creates a pseudonymous device/browser fingerprint and sends it with relevant watch
             sessions. On Android this is a hash derived from Android ID and is encrypted when stored
