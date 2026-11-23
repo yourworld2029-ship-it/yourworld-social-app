@@ -19,11 +19,7 @@ test("public pages distinguish statutory India grievance timelines from general 
     const statutoryIndex = policy.search(/formal India grievance|formal grievance in India/i);
     const generalIndex = policy.indexOf("For general support");
 
-    assert.notEqual(
-      statutoryIndex,
-      -1,
-      `${path} must state the formal India grievance timelines`,
-    );
+    assert.notEqual(statutoryIndex, -1, `${path} must state the formal India grievance timelines`);
     assert.notEqual(generalIndex, -1, `${path} must identify general support separately`);
     assert.match(
       policy.slice(statutoryIndex, generalIndex),
@@ -59,6 +55,8 @@ test("public pages distinguish statutory India grievance timelines from general 
       policy.slice(generalIndex, generalIndex + 450),
       /does not extend or replace a shorter statutory deadline/i,
     );
+    assert.match(policy, /S\. Kumar/);
+    assert.match(policy, /yourworld2029@gmail\.com/i);
     assert.equal((policy.match(/24–48 hours/g) ?? []).length, 1);
     assert.equal((policy.match(/15 working days/g) ?? []).length, 1);
   }
@@ -67,5 +65,7 @@ test("public pages distinguish statutory India grievance timelines from general 
 test("Settings offers a dedicated formal India grievance intake route", () => {
   const settings = readFileSync(new URL("../routes/settings.tsx", import.meta.url), "utf8");
   assert.match(settings, /label="India Statutory Grievance"/);
+  assert.match(settings, /hint="Formal complaint to S\. Kumar"/);
+  assert.match(settings, /yourworld2029@gmail\.com/i);
   assert.match(settings, /encodeURIComponent\("India Statutory Grievance"\)/);
 });

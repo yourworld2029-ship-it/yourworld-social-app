@@ -208,9 +208,19 @@ function CommunityGuidelinesPage() {
             India grievance under Rule 3(2)(a)(i) of the Information Technology (Intermediary
             Guidelines and Digital Media Ethics Code) Rules, 2021, we acknowledge it within 24
             hours and resolve it within 7 calendar days. Covered removal requests are acted on
-            promptly and resolved within 36 hours, and complaints covered by Rule 3(2)(b) require
-            reasonable and
-            practicable measures to remove or disable access within 2 hours where applicable.
+            promptly and resolved within 36 hours. For complaints covered by Rule 3(2)(b), we take
+            all reasonable and practicable measures to remove or disable access within 2 hours
+            where applicable.
+          </p>
+          <p className="mt-3 text-sm leading-relaxed text-zinc-300">
+            For a formal India grievance, contact Grievance Officer S. Kumar at{" "}
+            <a
+              href="mailto:yourworld2029@gmail.com?subject=India%20Statutory%20Grievance"
+              className="font-semibold text-indigo-200 underline underline-offset-2"
+            >
+              yourworld2029@gmail.com
+            </a>
+            .
           </p>
           <p className="mt-3 text-sm leading-relaxed text-zinc-300">
             For general support, privacy, safety, or copyright-report requests that are not formal

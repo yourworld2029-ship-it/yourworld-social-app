@@ -212,7 +212,7 @@ function TermsPage() {
             </div>
             <div>
               <dt className="font-semibold text-white">Grievance & Compliance Officer</dt>
-              <dd>Legal & Compliance Desk</dd>
+              <dd>S. Kumar</dd>
             </div>
             <div>
               <dt className="font-semibold text-white">Official Support & Grievance Email</dt>

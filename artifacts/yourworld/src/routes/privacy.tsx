@@ -265,7 +265,7 @@ function PrivacyPage() {
             processing practices, contact our designated Grievance Officer:
           </p>
           <ul className="list-disc space-y-1 pl-5">
-            <li>Grievance &amp; Compliance Officer: Legal &amp; Compliance Desk</li>
+            <li>Grievance &amp; Compliance Officer: S. Kumar</li>
             <li>Enterprise: YourWorld Social</li>
             <li>
               Official Email:{" "}

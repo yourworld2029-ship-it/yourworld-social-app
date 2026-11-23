@@ -1086,7 +1086,7 @@ function SettingsPage() {
           />
           <Row
             label="India Statutory Grievance"
-            hint="Formal complaint to the Grievance Officer"
+            hint="Formal complaint to S. Kumar"
             onClick={() => {
               setPanel(null);
               window.location.href =
