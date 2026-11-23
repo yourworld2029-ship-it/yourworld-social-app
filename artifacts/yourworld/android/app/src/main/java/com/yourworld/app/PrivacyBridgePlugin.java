@@ -1,6 +1,5 @@
 package com.yourworld.app;
 
-import android.Manifest;
 import android.app.Activity;
 import android.content.ContentResolver;
 import android.database.ContentObserver;
@@ -13,33 +12,17 @@ import android.util.Log;
 import android.provider.MediaStore;
 import android.view.WindowManager;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
 import com.getcapacitor.JSObject;
-import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import com.getcapacitor.annotation.Permission;
-import com.getcapacitor.annotation.PermissionCallback;
 
-@CapacitorPlugin(
-    name = "PrivacyBridge",
-    permissions = {
-        @Permission(alias = "camera", strings = { Manifest.permission.CAMERA }),
-        @Permission(alias = "microphone", strings = { Manifest.permission.RECORD_AUDIO }),
-        @Permission(alias = "images", strings = { Manifest.permission.READ_MEDIA_IMAGES }),
-        @Permission(alias = "videos", strings = { Manifest.permission.READ_MEDIA_VIDEO }),
-        @Permission(alias = "selectedVisualMedia", strings = { Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED }),
-        @Permission(alias = "legacyStorage", strings = { Manifest.permission.READ_EXTERNAL_STORAGE }),
-        @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS })
-    }
-)
+@CapacitorPlugin(name = "PrivacyBridge")
 public class PrivacyBridgePlugin extends Plugin {
     private boolean captureMonitoringEnabled = false;
     private boolean screenshotMonitoringEnabled = false;
@@ -181,68 +164,6 @@ public class PrivacyBridgePlugin extends Plugin {
                 Log.w("YourWorldPrivacy", "Recording callback teardown failed.", error);
             }
         }
-    }
-
-    @PluginMethod
-    public void requestStartupRuntimePermissions(PluginCall call) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            call.resolve();
-            return;
-        }
-
-        List<String> aliases = new ArrayList<>();
-        aliases.add("camera");
-        aliases.add("microphone");
-        if (Build.VERSION.SDK_INT >= 34) {
-            aliases.add("images");
-            aliases.add("videos");
-            aliases.add("selectedVisualMedia");
-        } else if (Build.VERSION.SDK_INT >= 33) {
-            aliases.add("images");
-            aliases.add("videos");
-        } else {
-            aliases.add("legacyStorage");
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            aliases.add("notifications");
-        }
-        requestPermissionForAliases(
-            aliases.toArray(new String[0]),
-            call,
-            "startupRuntimePermissionsResult"
-        );
-    }
-
-    @PermissionCallback
-    private void startupRuntimePermissionsResult(PluginCall call) {
-        // Permission denial is a normal result; do not reject the startup call.
-        call.resolve();
-    }
-
-    @PluginMethod
-    public void requestCallMediaPermissions(PluginCall call) {
-        String mode = call.getString("mode");
-        if (!"audio".equals(mode) && !"video".equals(mode)) {
-            call.reject("Call mode must be audio or video.");
-            return;
-        }
-
-        String[] aliases = "video".equals(mode)
-            ? new String[] { "camera", "microphone" }
-            : new String[] { "microphone" };
-        requestPermissionForAliases(aliases, call, "callMediaPermissionsResult");
-    }
-
-    @PermissionCallback
-    private void callMediaPermissionsResult(PluginCall call) {
-        String mode = call.getString("mode");
-        boolean microphoneGranted = getPermissionState("microphone") == PermissionState.GRANTED;
-        boolean cameraGranted = !"video".equals(mode)
-            || getPermissionState("camera") == PermissionState.GRANTED;
-
-        JSObject result = new JSObject();
-        result.put("granted", microphoneGranted && cameraGranted);
-        call.resolve(result);
     }
 
     @PluginMethod

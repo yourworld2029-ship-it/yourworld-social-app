@@ -8,21 +8,13 @@ import { useEffect, useLayoutEffect, useState } from "react";
 interface PrivacyBridgePlugin {
   setScreenSecurity(options: { enabled: boolean }): Promise<void>;
   setCaptureMonitoring(options: { enabled: boolean }): Promise<void>;
-  requestStartupRuntimePermissions(): Promise<void>;
   addListener(
     eventName: "capture",
     listenerFunc: (event: { kind?: unknown }) => void,
   ): Promise<PluginListenerHandle>;
-  requestCallMediaPermissions(options: {
-    mode: "audio" | "video";
-  }): Promise<{ granted: boolean }>;
 }
 
 const privacyBridge = registerPlugin<PrivacyBridgePlugin>("PrivacyBridge");
-const STARTUP_PERMISSION_REQUESTED_KEY =
-  "yourworld:startup-runtime-permissions-requested:v1";
-let startupPermissionRequestAttempted = false;
-let startupPermissionRequest: Promise<void> | null = null;
 
 export function isNativeAndroid() {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
@@ -44,48 +36,6 @@ export function isChatProtectionDecisionReady(
   settingsResolved: boolean,
 ) {
   return Boolean(currentUserId && peerId && conversationId && settingsResolved);
-}
-
-export function requestStartupRuntimePermissionsOnce(): Promise<void> {
-  if (typeof window === "undefined" || !isNativeAndroid()) {
-    return Promise.resolve();
-  }
-  if (startupPermissionRequestAttempted) {
-    return startupPermissionRequest ?? Promise.resolve();
-  }
-  try {
-    if (window.localStorage.getItem(STARTUP_PERMISSION_REQUESTED_KEY) === "done") {
-      startupPermissionRequestAttempted = true;
-      return Promise.resolve();
-    }
-  } catch {
-    // Storage is only used to avoid repeating denied prompts on later launches.
-  }
-
-  startupPermissionRequestAttempted = true;
-  startupPermissionRequest = (async () => {
-    try {
-      await privacyBridge.requestStartupRuntimePermissions();
-      try {
-        window.localStorage.setItem(STARTUP_PERMISSION_REQUESTED_KEY, "done");
-      } catch {
-        // The module-level guard still keeps this to one request per app session.
-      }
-    } catch (error: unknown) {
-      console.warn("[privacy-bridge] Startup permission request failed", error);
-    }
-  })().finally(() => {
-    startupPermissionRequest = null;
-  });
-  return startupPermissionRequest;
-}
-
-export async function requestCallMediaPermissions(
-  mode: "audio" | "video",
-): Promise<boolean> {
-  if (!isNativeAndroid()) return true;
-  const result = await privacyBridge.requestCallMediaPermissions({ mode });
-  return result.granted === true;
 }
 
 export function setScreenSecurity(enabled: boolean): Promise<void> {

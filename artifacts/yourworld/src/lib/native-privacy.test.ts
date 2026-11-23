@@ -110,3 +110,116 @@ test("Android unprotected chats and non-Android chats do not wait for FLAG_SECUR
   assert.equal(shouldHideAndroidChatUntilSecure(true, true, false, false), false);
   assert.equal(shouldHideAndroidChatUntilSecure(false, false, true, false), false);
 });
+
+test("runtime permission requests are tied to the feature instead of app startup", () => {
+  const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
+  const privacyBridge = readFileSync(
+    new URL("../../android/app/src/main/java/com/yourworld/app/PrivacyBridgePlugin.java", import.meta.url),
+    "utf8",
+  );
+  const privacyClient = readFileSync(new URL("./native-privacy.ts", import.meta.url), "utf8");
+  const callStore = readFileSync(new URL("./call-store.tsx", import.meta.url), "utf8");
+  const callMedia = readFileSync(new URL("./webrtc-media.ts", import.meta.url), "utf8");
+  const videoPicker = readFileSync(
+    new URL("../../android/app/src/main/java/com/yourworld/app/VideoOptimizerPlugin.java", import.meta.url),
+    "utf8",
+  );
+  const callNotifications = readFileSync(
+    new URL("../../android/app/src/main/java/com/yourworld/app/CallPushPlugin.java", import.meta.url),
+    "utf8",
+  );
+  const backgroundUploads = readFileSync(
+    new URL("../../android/app/src/main/java/com/yourworld/app/UploadResiliencePlugin.java", import.meta.url),
+    "utf8",
+  );
+  const galleryExport = readFileSync(
+    new URL("../../android/app/src/main/java/com/yourworld/app/ReelGalleryExportPlugin.java", import.meta.url),
+    "utf8",
+  );
+  const liveCapture = readFileSync(new URL("../routes/live.create.tsx", import.meta.url), "utf8");
+  const momentCapture = readFileSync(new URL("../routes/moment.create.tsx", import.meta.url), "utf8");
+
+  assert.doesNotMatch(app, /requestStartupRuntimePermissions/);
+  assert.doesNotMatch(privacyClient, /requestStartupRuntimePermissions|requestCallMediaPermissions/);
+  assert.doesNotMatch(privacyBridge, /requestStartupRuntimePermissions|requestCallMediaPermissions/);
+  assert.match(callStore, /getCallMedia/);
+  assert.match(callMedia, /navigator\.mediaDevices\.getUserMedia/);
+  assert.match(liveCapture, /navigator\.mediaDevices\.getUserMedia/);
+  assert.match(momentCapture, /navigator\.mediaDevices\.getUserMedia/);
+  assert.match(videoPicker, /pickAndOptimize[\s\S]*requestPermissionForAlias/);
+  assert.match(callNotifications, /register\(PluginCall call\)[\s\S]*requestPermissionForAlias/);
+  assert.match(backgroundUploads, /start\(PluginCall call\)[\s\S]*requestPermissionForAlias/);
+  assert.match(galleryExport, /beginSave[\s\S]*requestPermissionForAlias/);
+});
+
+test("privacy disclosures name observed data, fingerprinting purposes, and active providers", () => {
+  const policy = readFileSync(new URL("../routes/privacy.tsx", import.meta.url), "utf8");
+  for (const text of [
+    "pseudonymous device/browser fingerprint",
+    "Android ID",
+    "offline-audio",
+    "validate video watch sessions",
+    "camera and microphone access is requested when",
+    "saving media to the gallery may request storage access at",
+    "Supabase",
+    "Cloudflare Stream",
+    "Firebase Cloud Messaging",
+    "Gmail SMTP",
+    "Replit-injected Umami analytics",
+  ]) {
+    assert.ok(policy.includes(text), `Privacy policy should disclose ${text}.`);
+  }
+});
+
+test("generated dependency inventory contains complete direct Android license texts", () => {
+  const generatorPath = new URL("../../scripts/generate-open-source-licenses.mjs", import.meta.url).pathname;
+  const appDirectory = new URL("../..", import.meta.url).pathname;
+  execFileSync("node", [generatorPath], { cwd: appDirectory, encoding: "utf8" });
+
+  const generated = readFileSync(new URL("./open-source-licenses.generated.ts", import.meta.url), "utf8");
+  const catalogMatch = generated.match(
+    /export const DIRECT_DEPENDENCY_LICENSES = ([\s\S]*?) as const;\s*$/,
+  );
+  assert.ok(catalogMatch, "License generator must emit the inventory.");
+  const entries = JSON.parse(catalogMatch[1]!) as Array<{
+    name: string;
+    version: string;
+    license: string;
+    licenseText: string;
+    platform: string;
+  }>;
+  assert.ok(entries.length > 70);
+  assert.ok(entries.every((entry) => entry.name && entry.version && entry.license && entry.licenseText.trim()));
+
+  const androidEntries = entries.filter((entry) => entry.platform === "Android runtime");
+  const expectedAndroidDependencies = new Set([
+    "@capacitor/android",
+    "androidx.appcompat:appcompat",
+    "androidx.coordinatorlayout:coordinatorlayout",
+    "androidx.core:core",
+    "androidx.core:core-splashscreen",
+    "androidx.media3:media3-effect",
+    "androidx.media3:media3-muxer",
+    "androidx.media3:media3-transformer",
+    "androidx.activity:activity",
+    "androidx.fragment:fragment",
+    "androidx.webkit:webkit",
+    "com.google.firebase:firebase-messaging",
+    "io.ionic.libs:ionfilesystem-android",
+    "org.apache.cordova:framework",
+    "org.jetbrains.kotlinx:kotlinx-coroutines-core",
+  ]);
+  assert.deepEqual(
+    new Set(androidEntries.map((entry) => entry.name)),
+    expectedAndroidDependencies,
+  );
+  assert.ok(androidEntries.every((entry) => entry.licenseText.length > 500));
+  assert.equal(
+    androidEntries.find((entry) => entry.name === "com.google.firebase:firebase-messaging")?.version,
+    "24.1.1",
+  );
+  assert.ok(
+    androidEntries.find((entry) => entry.name === "io.ionic.libs:ionfilesystem-android")?.licenseText
+      .includes("Copyright (c) 2025 Ionic"),
+  );
+});

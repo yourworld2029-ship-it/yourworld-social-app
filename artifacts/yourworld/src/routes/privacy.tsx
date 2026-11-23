@@ -46,14 +46,36 @@ function PrivacyPage() {
           <h1 className="text-xl font-bold">Privacy Policy</h1>
         </div>
 
-        <p className="text-xs text-zinc-500 mb-6">Last updated: November 22, 2026</p>
+        <p className="text-xs text-zinc-500 mb-6">Last updated: November 23, 2026</p>
 
         <Section title="1. Information We Collect">
           <p>
-            We collect the information you provide when you create an account (name, email, profile
-            details), content you post, and usage data such as device, interactions, and logs.
-            YourWorld is intended for users worldwide, so you may use the platform and upload
-            photos, videos, and other content recorded in countries outside your country of residence.
+            Depending on the features you use, we process account and sign-in details (such as email,
+            optional phone number, social sign-in identity, username, profile details, and settings);
+            content you create or select (photos, videos, captions, comments, Stories, Moments, Reels,
+            messages, and shared media); social interactions (follows, likes, reactions, reports, and
+            views); and chat, call, notification, upload, and technical-delivery information. YourWorld
+            is used internationally, so content may be recorded or uploaded from outside your country
+            of residence.
+          </p>
+          <p>
+            To validate video watch sessions and reduce duplicate or invalid view credits, YourWorld
+            creates a pseudonymous device/browser fingerprint and sends it with relevant watch
+            sessions. On Android this is a hash derived from Android ID and is encrypted when stored
+            on the device. In a browser it is derived from locally generated canvas and offline-audio
+            rendering signatures, screen metrics, hardware concurrency, platform, and browser
+            user-agent, then stored in local storage when available. The browser audio signature is
+            generated locally; it does not record microphone audio.
+          </p>
+          <p>
+            On Android, camera and microphone access is requested when you start a call or use a
+            recording feature. Video-library access is requested only when you use the video
+            optimization picker; other media selection uses the system picker where available.
+            On older Android versions, saving media to the gallery may request storage access at
+            save time. On Android 13 and newer, notification access is requested when you enable
+            notifications or start an upload that uses Android's background upload service. These
+            permissions are not requested together at app startup. You can deny a permission, but
+            the feature that needs it may not work.
           </p>
           <p>
             If you use Sports Verification, we may collect verification identity details and
@@ -83,26 +105,31 @@ function PrivacyPage() {
 
         <Section title="2. How We Use Information">
           <p>
-            We use your information to provide, personalize, and secure the YourWorld platform,
-            enable features such as Feed, Reels, Stories, chat, calls, monetization, and to detect
-            abuse and enforce our policies.
+            We use this information to create and secure accounts; show profiles, feeds, and content
+            according to their audience settings; deliver chat, calls, uploads, and notifications;
+            operate creator and monetization features; validate video watch sessions and view
+            credits; respond to reports and support requests; prevent fraud, abuse, and security
+            incidents; and enforce our policies. Published-web analytics may also measure app
+            interactions using event names and limited, non-content attributes.
           </p>
         </Section>
 
         <Section title="3. Data Storage & Security">
           <p>
-            Your data is stored with our backend provider and protected with Row-Level Security and
-            access controls. Depending on where you use YourWorld and where our providers operate,
-            information may be processed or stored internationally. Authentication tokens and
-            sessions are handled securely. We do not sell your personal data.
+            Supabase provides account authentication, the app database, file storage, and
+            real-time data services. Database row-level security, storage policies, authentication,
+            and signed media access are used where configured for a feature. Depending on where you
+            use YourWorld and where these providers operate, information may be processed or stored
+            internationally. We do not sell your personal data.
           </p>
           <p>
             Photos, videos, posts, reels, and stories are stored and shown according to your
-            audience and privacy choices. Chats and calls are handled to connect the intended
-            participants; related messages, media, call signaling, and technical information may be
-            processed as needed to provide and protect those features. User content is not publicly
-            exposed beyond the visibility or participants you choose, and access is limited to
-            authorized users and support or safety personnel when necessary.
+            audience and privacy choices; public content can be viewed by anyone, while private
+            account content is subject to the account's follow-approval settings. Chats and calls
+            process related messages, media, signaling, and technical connection information to
+            connect the intended participants and protect those features. Authorized safety or
+            support personnel may access relevant information when needed to review a report or
+            resolve a support request.
           </p>
         </Section>
 
@@ -138,9 +165,9 @@ function PrivacyPage() {
           </p>
         </Section>
 
-        <Section title="5. Sharing">
+        <Section title="5. Service Providers & Sharing">
           <p>
-            We share data only as necessary to operate the platform, comply with legal obligations, or
+            We share data as needed to operate the platform, comply with legal obligations, or
             respond to verified copyright takedown requests (see our{" "}
             <Link to="/copyright-policy" className="text-indigo-400 underline">
               Copyright & DMCA Policy
@@ -148,11 +175,40 @@ function PrivacyPage() {
             ).
           </p>
           <p>
-            Third-party service providers may process or store data on our behalf as necessary to
-            operate the app. These providers may include hosting, authentication, storage, database,
-            analytics, communications, moderation, payment, security, and infrastructure providers.
-            Their processing is subject to the services they provide, applicable safeguards, and their
-            own privacy policies.
+            Service providers used by the current app include:
+          </p>
+          <ul className="list-disc space-y-1 pl-5">
+            <li>
+              <strong>Supabase</strong> for authentication, database, file storage, and real-time app
+              data. Google or Apple receives information needed for sign-in when you choose that
+              social sign-in option.
+            </li>
+            <li>
+              <strong>Cloudflare Stream</strong> for video upload processing, storage, and delivery.
+              Cloudflare's TURN service may relay call media when a direct connection is unavailable.
+            </li>
+            <li>
+              <strong>Firebase Cloud Messaging (Google)</strong> for Android push-notification
+              delivery. When web push is enabled, browser and operating-system push services also
+              deliver notifications.
+            </li>
+            <li>
+              <strong>SMTP email delivery</strong> for transactional messages sent by the YourWorld
+              backend. The backend defaults to Gmail SMTP if no SMTP host is configured; the actual
+              sender depends on the deployment's email settings. Supabase Auth may separately send
+              sign-in or verification messages through its configured email service.
+            </li>
+            <li>
+              <strong>Replit</strong> for hosting the published app and API. The published web app
+              can include Replit-injected Umami analytics; it may receive usage events and standard
+              browser/device analytics information. App-generated analytics events use event names
+              and limited attributes, not message or media contents.
+            </li>
+          </ul>
+          <p>
+            Each provider processes information according to the service it supplies and its own
+            privacy terms. We do not send private Sports Verification documents to public profile
+            viewers.
           </p>
         </Section>
 
@@ -181,13 +237,18 @@ function PrivacyPage() {
 
         <Section title="7. Cookies & Local Storage">
           <p>
-            We use local storage and cookies to keep you signed in and remember preferences.
-            Persistent authentication keeps you logged in across sessions unless you manually log out.
+            We use local storage and cookies for authentication sessions and app preferences. The
+            browser may also store the pseudonymous video-validation fingerprint described above.
+            Android stores its fingerprint in encrypted app-private storage. Persistent authentication
+            can keep you signed in across sessions unless you manually log out.
           </p>
         </Section>
 
         <Section title="8. Children's Privacy">
-          <p>YourWorld is not directed to children under 13 (or the applicable minimum age).</p>
+          <p>
+            YourWorld requires users to be at least 13 years old, or older where local law sets a
+            higher minimum age. The service is not directed to children under that age.
+          </p>
         </Section>
 
         <Section title="9. Grievance Officer & Contact">

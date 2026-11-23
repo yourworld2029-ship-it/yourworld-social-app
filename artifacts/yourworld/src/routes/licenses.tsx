@@ -29,7 +29,9 @@ function LicensesPage() {
     const query = search.trim().toLowerCase();
     if (!query) return DIRECT_DEPENDENCY_LICENSES;
     return DIRECT_DEPENDENCY_LICENSES.filter((item) =>
-      `${item.name} ${item.version} ${item.license} ${item.notice}`.toLowerCase().includes(query),
+      `${item.name} ${item.version} ${item.license} ${item.notice} ${item.platform}`
+        .toLowerCase()
+        .includes(query),
     );
   }, [search]);
 
@@ -38,8 +40,8 @@ function LicensesPage() {
       <div className="mx-auto max-w-2xl">
         <h1 className="text-2xl font-bold mt-2 mb-1">Dependency Licenses</h1>
         <p className="text-sm text-zinc-400 mb-6">
-          License details and notices for all {DIRECT_DEPENDENCY_LICENSES.length} direct
-          dependencies used by YourWorld.
+          License notices and complete texts for direct web-project packages and native Android
+          runtime dependencies ({DIRECT_DEPENDENCY_LICENSES.length} entries).
         </p>
 
         <label className="mb-3 block">
@@ -65,7 +67,12 @@ function LicensesPage() {
               data-testid={`card-license-${lib.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-semibold text-sm">{lib.name}</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="font-semibold text-sm">{lib.name}</h2>
+                  <span className="rounded-full border border-zinc-700 px-2 py-0.5 text-[10px] text-zinc-400">
+                    {lib.platform}
+                  </span>
+                </div>
                 <span className="text-[11px] font-medium text-indigo-300">{lib.license}</span>
               </div>
               <p className="mt-1 text-[11px] text-zinc-500">
