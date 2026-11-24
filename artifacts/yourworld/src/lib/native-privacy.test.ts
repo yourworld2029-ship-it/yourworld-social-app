@@ -124,6 +124,10 @@ test("runtime permission requests are tied to the feature instead of app startup
     new URL("../../android/app/src/main/java/com/yourworld/app/VideoOptimizerPlugin.java", import.meta.url),
     "utf8",
   );
+  const androidManifest = readFileSync(
+    new URL("../../android/app/src/main/AndroidManifest.xml", import.meta.url),
+    "utf8",
+  );
   const callNotifications = readFileSync(
     new URL("../../android/app/src/main/java/com/yourworld/app/CallPushPlugin.java", import.meta.url),
     "utf8",
@@ -146,7 +150,18 @@ test("runtime permission requests are tied to the feature instead of app startup
   assert.match(callMedia, /navigator\.mediaDevices\.getUserMedia/);
   assert.match(liveCapture, /navigator\.mediaDevices\.getUserMedia/);
   assert.match(momentCapture, /navigator\.mediaDevices\.getUserMedia/);
-  assert.match(videoPicker, /pickAndOptimize[\s\S]*requestPermissionForAlias/);
+  assert.match(videoPicker, /ACTION_PICK_IMAGES/);
+  assert.match(videoPicker, /ACTION_GET_CONTENT/);
+  assert.doesNotMatch(videoPicker, /requestPermissionForAlias|READ_MEDIA_VIDEO|READ_EXTERNAL_STORAGE/);
+  assert.doesNotMatch(
+    androidManifest,
+    /READ_MEDIA_IMAGES|READ_MEDIA_VIDEO|READ_MEDIA_VISUAL_USER_SELECTED|READ_EXTERNAL_STORAGE/,
+  );
+  assert.match(
+    androidManifest,
+    /android:name="android.permission.WRITE_EXTERNAL_STORAGE"\s+android:maxSdkVersion="28"/,
+  );
+  assert.match(androidManifest, /android:usesCleartextTraffic="false"/);
   assert.match(callNotifications, /register\(PluginCall call\)[\s\S]*requestPermissionForAlias/);
   assert.match(backgroundUploads, /start\(PluginCall call\)[\s\S]*requestPermissionForAlias/);
   assert.match(galleryExport, /beginSave[\s\S]*requestPermissionForAlias/);
