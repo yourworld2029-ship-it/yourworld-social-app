@@ -1,6 +1,5 @@
 package com.yourworld.app;
 
-import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -20,14 +19,11 @@ import androidx.annotation.Nullable;
 import androidx.activity.result.ActivityResult;
 
 import com.getcapacitor.JSObject;
-import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import com.getcapacitor.annotation.Permission;
-import com.getcapacitor.annotation.PermissionCallback;
 
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
@@ -54,22 +50,12 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
-import java.util.Locale;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
 
-@CapacitorPlugin(
-        name = "VideoOptimizer",
-        permissions = {
-                @Permission(
-                        alias = "videos",
-                        strings = {Manifest.permission.READ_MEDIA_VIDEO}
-                ),
-                @Permission(
-                        alias = "legacyStorage",
-                        strings = {Manifest.permission.READ_EXTERNAL_STORAGE}
-                )
-        }
-)
+@CapacitorPlugin(name = "VideoOptimizer")
 public class VideoOptimizerPlugin extends Plugin {
     private static final int MAX_SHORT_SIDE = 1080;
     private static final int CHAT_MAX_SHORT_SIDE = 1080;
@@ -207,59 +193,32 @@ public class VideoOptimizerPlugin extends Plugin {
         activeProfile = activeLongVideoFlow
                 ? "longVideo"
                 : normalizedProfile(call.getString("profile"));
-        String permissionAlias = videoPermissionAlias();
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
-                getPermissionState(permissionAlias) == PermissionState.GRANTED) {
-            openVideoPicker(call);
-            return;
-        }
-        requestPermissionForAlias(
-                permissionAlias,
-                call,
-                "videoLibraryPermissionResult"
-        );
-    }
-
-    @PermissionCallback
-    private void videoLibraryPermissionResult(PluginCall call) {
-        if (call == null || activeCall != call) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                getPermissionState(videoPermissionAlias()) != PermissionState.GRANTED) {
-            failOptimization(call, "Video library access was not granted.", null);
-            return;
-        }
         openVideoPicker(call);
     }
 
-    private String videoPermissionAlias() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                ? "videos"
-                : "legacyStorage";
-    }
-
     private void openVideoPicker(PluginCall call) {
-        Intent galleryPicker = new Intent(Intent.ACTION_PICK);
-        galleryPicker.setDataAndType(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                "video/*"
-        );
-        galleryPicker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        if (tryOpenPicker(call, galleryPicker)) return;
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Intent systemPhotoPicker = new Intent(MediaStore.ACTION_PICK_IMAGES);
-            systemPhotoPicker.setType("video/*");
-            systemPhotoPicker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            if (tryOpenPicker(call, systemPhotoPicker)) return;
+        for (Intent picker : createVideoPickerIntents(Build.VERSION.SDK_INT)) {
+            if (tryOpenPicker(call, picker)) return;
         }
 
-        Intent videoContentPicker = new Intent(Intent.ACTION_GET_CONTENT);
-        videoContentPicker.addCategory(Intent.CATEGORY_OPENABLE);
-        videoContentPicker.setType("video/*");
-        videoContentPicker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        if (tryOpenPicker(call, videoContentPicker)) return;
-
         failOptimization(call, "No video gallery is available on this device.", null);
+    }
+
+    static List<Intent> createVideoPickerIntents(int sdkVersion) {
+        List<Intent> pickers = new ArrayList<>();
+        if (sdkVersion >= Build.VERSION_CODES.TIRAMISU) {
+            Intent photoPicker = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            photoPicker.setType("video/*");
+            photoPicker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            pickers.add(photoPicker);
+        }
+
+        Intent contentPicker = new Intent(Intent.ACTION_GET_CONTENT);
+        contentPicker.addCategory(Intent.CATEGORY_OPENABLE);
+        contentPicker.setType("video/*");
+        contentPicker.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        pickers.add(contentPicker);
+        return pickers;
     }
 
     @PluginMethod
