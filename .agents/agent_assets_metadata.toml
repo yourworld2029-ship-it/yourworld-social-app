@@ -588,3 +588,31 @@ mtime_ms = 1794601898144
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/17f2ee01-6e9c-495d-b9e9-898d7ebc5d47/04446eb7-ba18-4dfa-8ec4-b9472b0f80dc"
 storage_version_token = "1794602012257208"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "1bJLPXK65WmL4TvQr__d3"
+uri = "file://generated-artifacts/android-release-signing/yourworld-play-upload-v1.jks"
+type = "unspecified"
+title = "YourWorld Play upload key (.jks)"
+description = "Keep private and offline. This is the production upload-signing key for future YourWorld updates."
+logical_id = "273fc379-820a-453d-94ef-348778fe9457"
+content_hash = "sha256:52013c5c207dc5b43810e742ad796d8f9d835e1125c0b388f44de8d00a26edc8"
+size = 3824
+mtime_ms = 1795536059392
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/273fc379-820a-453d-94ef-348778fe9457/685d1bb5-7f03-417f-8dbb-4ca4a82b286a"
+storage_version_token = "1795536098502846"
+content_type = "application/octet-stream"
+
+[[outputs]]
+id = "VjsQbXbRCE_axhxzMuf4i"
+uri = "file://generated-artifacts/android-release-signing/yourworld-play-upload-v1-secrets.txt"
+type = "text"
+title = "YourWorld signing secrets backup"
+description = "Contains the JKS Base64 and signing passwords. Keep private; anyone with it can sign future updates."
+logical_id = "be9fb8ce-1f14-41ed-b891-938f47c6a746"
+content_hash = "sha256:be691d3fb2c95ab46a6ebd9df71a8a99f726fb7828d06764eb5ca642bfd0e49b"
+size = 5832
+mtime_ms = 1795536060236
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/be9fb8ce-1f14-41ed-b891-938f47c6a746/0b7c767b-5512-4c79-84be-011ce7542882"
+storage_version_token = "1795536099926598"
+content_type = "text/plain"
