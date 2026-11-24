@@ -119,8 +119,8 @@ function TermsPage() {
 
         <Section title="5. Monetization & Payments">
           <p>
-            Creators participating in eligible monetization features or paid promotional or Promote features, when
-            available and officially enabled by YourWorld, are subject to the applicable{" "}
+            Creators participating in eligible monetization features, when available and officially enabled by
+            YourWorld, are subject to the applicable{" "}
             <Link to="/terms/monetization" className="text-indigo-400 underline">
               Creator Monetization Terms
             </Link>
@@ -138,9 +138,10 @@ function TermsPage() {
 
         <Section title="6. Promotion">
           <p>
-            Paid Promote or advertising features, when available, are subject to eligibility requirements,
-            applicable advertising rules, payment terms, and YourWorld policies. Promoted content does not
-            guarantee impressions, views, followers, engagement, or sales.
+            Creators may post third-party brand promotions or sponsored Reels at their own responsibility.
+            Creators must clearly disclose promotional or sponsored content and comply with applicable
+            advertising rules and YourWorld policies. YourWorld does not guarantee impressions, views,
+            followers, engagement, or sales.
           </p>
         </Section>
 
@@ -160,7 +161,7 @@ function TermsPage() {
             <Link to="/copyright-policy" className="text-indigo-400 underline">
               Copyright & DMCA Policy
             </Link>{" "}
-            for our takedown procedure and designated agent contact details.
+            for our takedown procedure and copyright contact details.
           </p>
         </Section>
 

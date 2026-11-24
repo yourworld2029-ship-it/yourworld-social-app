@@ -9,13 +9,13 @@ export const Route = createFileRoute("/copyright-policy")({
       {
         name: "description",
         content:
-          "YourWorld respects intellectual property. Read our DMCA Safe Harbor policy, takedown procedure, designated copyright agent, and repeat infringer policy.",
+          "YourWorld respects intellectual property. Read our copyright takedown procedure, contact details, and repeat infringer policy.",
       },
       { property: "og:title", content: "Copyright & DMCA Policy — YourWorld" },
       {
         property: "og:description",
         content:
-          "DMCA Safe Harbor policy, takedown procedure, designated copyright agent, counter-notification and repeat infringer policy for YourWorld.",
+          "Copyright takedown procedure, contact details, counter-notification and repeat infringer policy for YourWorld.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -115,7 +115,7 @@ function CopyrightPolicyPage() {
             </li>
             <li>
               <span className="font-semibold text-white">Submit the notice:</span> Send a written
-              notice to our Designated Copyright Agent (see Section 3) including statutory legal
+              notice to our copyright takedown contact (see Section 3) including statutory legal
               requirements, or use the in-app
               <span className="text-white">
                 {" "}
@@ -161,22 +161,21 @@ function CopyrightPolicyPage() {
           </p>
         </Section>
 
-        <Section icon={Mail} title="3. Designated Copyright Agent">
+        <Section icon={Mail} title="3. Copyright Takedown Contact">
           <p>
-            YourWorld&apos;s designated copyright and compliance agent for receiving takedown notices:
+            Contact for copyright takedown notices:
           </p>
           <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
             <div className="space-y-2 text-sm text-zinc-300">
               <p>
-                <span className="font-semibold text-white">Designated Agent:</span> Legal &amp;
-                Compliance Desk
+                <span className="font-semibold text-white">Copyright Takedown Contact:</span> S. Kumar
               </p>
               <p>
                 <span className="font-semibold text-white">Enterprise:</span> YourWorld Social
               </p>
               <div className="flex items-center gap-2">
                 <Mail className="h-5 w-5 text-indigo-400" />
-                <span className="font-semibold text-white">Legal Email:</span>
+                <span className="font-semibold text-white">Email:</span>
               <a
                 href="mailto:yourworld2029@gmail.com"
                 className="text-base font-semibold text-indigo-300 hover:underline"
@@ -200,7 +199,7 @@ function CopyrightPolicyPage() {
           <p>
             If your content was removed because of a takedown notice and you believe the removal
             was in error (for example, because you own the rights or your use is lawful, such as
-            fair use), you may submit a counter-notification to our Designated Copyright Agent.
+            fair use), you may submit a counter-notification to our copyright takedown contact.
           </p>
           <p>A valid counter-notification must include:</p>
           <ul className="list-disc space-y-1 pl-5">
