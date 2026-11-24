@@ -616,3 +616,17 @@ mtime_ms = 1795536060236
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/be9fb8ce-1f14-41ed-b891-938f47c6a746/0b7c767b-5512-4c79-84be-011ce7542882"
 storage_version_token = "1795536099926598"
 content_type = "text/plain"
+
+[[outputs]]
+id = "9lh4wg66nY4vHff2Qjqsu"
+uri = "file://generated-artifacts/android-release-bundle/yourworld-v1.0.492-release-signed.aab"
+type = "unspecified"
+title = "YourWorld v1.0.492 Play Store AAB"
+description = "Release Android App Bundle. Gradle build succeeded, JAR signature verified, and signer SHA-256 matches the generated upload key. Use this bundle in Play Console."
+logical_id = "2b34b2f3-e36b-48b3-a41c-b9bbf943bba9"
+content_hash = "sha256:a3697d812320bb6df5c95de78e6864482c562612e92f63647517fa1155fb65cb"
+size = 9826851
+mtime_ms = 1795538284652
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/2b34b2f3-e36b-48b3-a41c-b9bbf943bba9/01a3e5cc-d704-41be-976b-abe8554c2fd7"
+storage_version_token = "1795538327555751"
+content_type = "application/octet-stream"
