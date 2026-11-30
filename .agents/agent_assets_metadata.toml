@@ -630,3 +630,17 @@ mtime_ms = 1795538284652
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/2b34b2f3-e36b-48b3-a41c-b9bbf943bba9/01a3e5cc-d704-41be-976b-abe8554c2fd7"
 storage_version_token = "1795538327555751"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "_njAgURC7GZirVieVmdfa"
+uri = "file://generated-artifacts/android-release/yourworld-20261130T102003Z-v493-release.aab"
+type = "unspecified"
+title = "YourWorld signed release AAB"
+description = "Fresh version 1.0.493 Android App Bundle signed with the saved upload keystore. Signature verified."
+logical_id = "3468f534-69cf-413b-b23f-bd0cf043fd84"
+content_hash = "sha256:c159abeacc83364efb6d38207f699a132a42037c7bec922ccbd350e3f2196044"
+size = 9828178
+mtime_ms = 1796034003542
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/3468f534-69cf-413b-b23f-bd0cf043fd84/ad0cfb64-103c-491e-a1c3-7aca70085a69"
+storage_version_token = "1796034175096748"
+content_type = "application/octet-stream"
