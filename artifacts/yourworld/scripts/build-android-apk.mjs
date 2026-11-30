@@ -8,7 +8,10 @@ import { fileURLToPath } from "node:url";
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const androidDir = path.join(appDir, "android");
 const apkPath = path.join(androidDir, "app/build/outputs/apk/release/app-release.apk");
+const aabPath = path.join(androidDir, "app/build/outputs/bundle/release/app-release.aab");
 const publicDownloadsDir = path.join(appDir, "public/downloads");
+const releaseArtifactsDir = path.resolve(appDir, "../../generated-artifacts/android-release");
+const buildAab = process.argv.includes("--aab");
 const stagedApkPattern = /^yourworld-\d{8}T\d{6}Z-v\d+(?:-[a-z0-9-]+)?\.apk$/i;
 
 function run(command, args, cwd, env) {
@@ -199,7 +202,7 @@ async function main() {
   };
   if (Object.values(releaseSecrets).some((value) => !value?.trim())) {
     throw new Error(
-      "A production-signed APK requires the existing Android release keystore and signing secrets. " +
+      "A production-signed Android build requires the existing release keystore and signing secrets. " +
       "Add them through Replit Secrets; this build will not fall back to the debug key.",
     );
   }
@@ -246,7 +249,7 @@ async function main() {
     await run("pnpm", ["exec", "cap", "sync", "android"], appDir, safeBuildEnv);
     await run(
       "./gradlew",
-      ["clean", "assembleRelease", "--no-build-cache"],
+      ["clean", buildAab ? "bundleRelease" : "assembleRelease", "--no-build-cache"],
       androidDir,
       productionGradleEnv,
     );
@@ -254,27 +257,45 @@ async function main() {
     await rm(temporaryKeystorePath, { force: true });
   }
 
-  const sdkRoot = await getSdkRoot();
-  const aapt = await findAndroidTool(sdkRoot, "aapt");
-  const apksigner = await findAndroidTool(sdkRoot, "apksigner");
-  const permissions = runTool(aapt, ["dump", "permissions", apkPath]);
-  for (const permission of [
-    "android.permission.CAMERA",
-    "android.permission.RECORD_AUDIO",
-    "android.permission.MODIFY_AUDIO_SETTINGS",
-  ]) {
-    if (!permissions.includes(permission)) {
-      throw new Error(`Built APK is missing required permission ${permission}.`);
+  const packagePath = buildAab ? aabPath : apkPath;
+  if (buildAab) {
+    const verification = runTool("jarsigner", ["-verify", packagePath]);
+    if (!/jar verified\./i.test(verification)) {
+      throw new Error("The Android App Bundle does not contain a verifiable release signature.");
     }
-  }
-  const signerDetails = runTool(apksigner, ["verify", "--verbose", "--print-certs", apkPath]);
-  if (!/Signer #1 certificate SHA-256 digest:/i.test(signerDetails)) {
-    throw new Error("The APK does not contain a verifiable production signing certificate.");
+  } else {
+    const sdkRoot = await getSdkRoot();
+    const aapt = await findAndroidTool(sdkRoot, "aapt");
+    const apksigner = await findAndroidTool(sdkRoot, "apksigner");
+    const permissions = runTool(aapt, ["dump", "permissions", packagePath]);
+    for (const permission of [
+      "android.permission.CAMERA",
+      "android.permission.RECORD_AUDIO",
+      "android.permission.MODIFY_AUDIO_SETTINGS",
+    ]) {
+      if (!permissions.includes(permission)) {
+        throw new Error(`Built APK is missing required permission ${permission}.`);
+      }
+    }
+    const signerDetails = runTool(apksigner, ["verify", "--verbose", "--print-certs", packagePath]);
+    if (!/Signer #1 certificate SHA-256 digest:/i.test(signerDetails)) {
+      throw new Error("The APK does not contain a verifiable production signing certificate.");
+    }
   }
 
   const timestamp = new Date().toISOString()
     .replace(/[-:]/g, "")
     .replace(/\.\d{3}Z$/, "Z");
+  if (buildAab) {
+    const filename = `yourworld-${timestamp}-v${versionCode}-release.aab`;
+    const outputPath = path.join(releaseArtifactsDir, filename);
+    await mkdir(releaseArtifactsDir, { recursive: true });
+    await copyFile(packagePath, outputPath);
+    const hash = createHash("sha256").update(await readFile(outputPath)).digest("hex");
+    console.log(`Verified Android App Bundle: ${outputPath}`);
+    console.log(`Build ID: ${timestamp}; versionCode: ${versionCode}; sha256: ${hash}`);
+    return;
+  }
   const filename = `yourworld-${timestamp}-v${versionCode}-release-signed.apk`;
   const outputPath = path.join(publicDownloadsDir, filename);
   await mkdir(publicDownloadsDir, { recursive: true });

@@ -253,6 +253,7 @@ function ReelsList() {
   const { reelId, userId, initialVideoId, focusComments, commentId, returnTo } = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user: sessionUser } = useAuth();
   const { toggleFollow } = useYw();
   const scoped = Boolean(userId);
   const initialId = initialVideoId || reelId;
@@ -293,7 +294,7 @@ function ReelsList() {
     loadMore,
     hasNextPage,
     isFetchingNextPage,
-  } = useSocialPosts(scoped ? "creator-media" : "reel", userId);
+  } = useSocialPosts(scoped ? "creator-media" : "reel", userId, sessionUser?.id ?? null);
   const targetedMedia = useMediaPost(initialId ?? null);
   const [removedDirectTargetId, setRemovedDirectTargetId] = useState<string | null>(null);
   useEffect(() => {

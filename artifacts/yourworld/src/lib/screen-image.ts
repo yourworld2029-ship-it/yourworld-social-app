@@ -147,5 +147,6 @@ export function useScreenImage(source: string | null | undefined, eager = false)
     ref,
     source: source?.startsWith("data:image/svg") ? source : current?.url ?? null,
     error: current?.error ?? false,
+    visible,
   };
 }

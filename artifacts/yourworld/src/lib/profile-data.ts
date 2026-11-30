@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { SetPostPinBody, SetPostPinResponse } from "@workspace/api-zod";
 import { supabase } from "@/integrations/supabase/client";
+import { optimizeProfileAvatarUpload } from "@/lib/profile-avatar-optimization";
 import { normalizeSupabaseProjectUrl } from "@/integrations/supabase/url";
 import { STORAGE_BUCKETS, uploadWithProgress, type ProgressFn } from "@/lib/storage-upload";
 import { resolveMediaUrl, type DbPost } from "@/lib/social-data";
@@ -1182,11 +1183,16 @@ export function useMyProfile(initialOwnerId?: string | null) {
 
   const uploadImage = useCallback(
     async (file: File, kind: "avatar" | "cover", uid: string) => {
-      const ext = (file.name.split(".").pop() || "jpg").toLowerCase();
+      const uploadFile = kind === "avatar"
+        ? await optimizeProfileAvatarUpload(file)
+        : file;
+      const ext = uploadFile.type === "image/webp"
+        ? "webp"
+        : (uploadFile.name.split(".").pop() || "jpg").toLowerCase();
       const path = `${uid}/${kind}-${Date.now()}.${ext}`;
       const { error } = await supabase.storage
         .from("avatars")
-        .upload(path, file, { contentType: file.type || "image/jpeg", upsert: true });
+        .upload(path, uploadFile, { contentType: uploadFile.type || "image/jpeg", upsert: true });
       if (error) {
         console.error("Profile image upload failed", error);
         throw new Error(error.message);

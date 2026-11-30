@@ -7,6 +7,7 @@
     "dev": "vite dev",
     "build": "node scripts/generate-open-source-licenses.mjs && vite build && vite build --mode capacitor --config vite.config.capacitor.ts && node scripts/prepare-capacitor-web.mjs",
     "build:android-apk": "node scripts/build-android-apk.mjs",
+    "build:android-aab": "node scripts/build-android-apk.mjs --aab",
     "sync:ios": "cap sync ios",
     "build:dev": "vite build --mode development",
     "preview": "vite preview",

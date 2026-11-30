@@ -397,6 +397,7 @@ function ContinueWatchingShelf({
 function HomePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const { activeVideo } = useVideoPlayback();
   const resumeEntries = useVideoResumeEntries();
   const [hydrated, setHydrated] = React.useState(false);
@@ -409,7 +410,7 @@ function HomePage() {
     loadMore,
     hasNextPage,
     isFetchingNextPage,
-  } = useLongVideos();
+  } = useLongVideos(user?.id ?? null);
   const resumeCandidates = React.useMemo(
     () => getUnfinishedVideoResumes(resumeEntries),
     [resumeEntries],
@@ -459,7 +460,6 @@ function HomePage() {
   );
   const latestResumeVideo = continueWatchingItems[0]?.video ?? null;
   const { moments } = useMoments();
-  const { user } = useAuth();
   const { following } = useYw();
   const profileCountQuery = useQuery({
     queryKey: ["moment-feed-profile-count"],

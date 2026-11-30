@@ -76,6 +76,12 @@ import {
   readOfflineMediaPage,
   writeOfflineMediaPage,
 } from "@/lib/offline-media-cache";
+import {
+  clearInstantFeedSnapshot,
+  readInstantFeedSnapshot,
+  writeInstantFeedSnapshot,
+} from "@/lib/instant-feed-cache";
+import { parseSocialFeedRpcPage } from "@/lib/social-feed-rpc";
 import { canCachePublicScreenImage } from "@/lib/screen-image-cache";
 import { cloudflareStreamPosterUrl } from "@/lib/cloudflare-stream-media";
 import { reviewUploadedPublicVideoPost } from "@/lib/moderation.functions";
@@ -202,6 +208,74 @@ export type SocialPost = DbPost & {
   repostCount: number;
   likedByMe: boolean;
 };
+
+let socialFeedRpcUnavailableUntil = 0;
+
+async function loadSocialFeedRpcPage(
+  client: typeof supabase,
+  kind: "post" | "reel" | "video" | "creator-media",
+  userId: string | undefined,
+  page: number,
+  pageSize: number,
+  currentUserId: string | null,
+): Promise<SocialPage | null> {
+  if (Date.now() < socialFeedRpcUnavailableUntil) return null;
+  const rpcClient = client as unknown as {
+    rpc: (
+      name: string,
+      args: Record<string, unknown>,
+    ) => Promise<{ data: unknown; error: { code?: string; message?: string } | null }>;
+  };
+  const { data, error } = await rpcClient.rpc("get_social_feed_page", {
+    p_kind: kind,
+    p_user_id: userId ?? null,
+    p_page: page,
+    p_page_size: pageSize,
+    p_apply_personal_filters: true,
+  });
+  if (error) {
+    const missingFunction =
+      error.code === "PGRST202" ||
+      error.code === "42883" ||
+      /get_social_feed_page.*(not found|does not exist|schema cache)/i.test(error.message ?? "");
+    if (missingFunction) {
+      socialFeedRpcUnavailableUntil = Date.now() + 5 * 60 * 1000;
+      return null;
+    }
+    throw new Error(error.message || "The combined social feed request failed.");
+  }
+
+  const parsed = parseSocialFeedRpcPage(data);
+  if (!parsed) throw new Error("The combined social feed returned an invalid response.");
+  const posts: SocialPost[] = parsed.posts.flatMap((row) => {
+    const rawPost = row.post as unknown as DbPost;
+    const id = typeof rawPost.id === "string" ? rawPost.id : "";
+    const authorId = typeof rawPost.user_id === "string" ? rawPost.user_id : "";
+    if (!id || !authorId || isPostDeleted(id)) return [];
+    if (!isVisibleModerationStatus((rawPost as DbPost & { review_status?: unknown }).review_status)) {
+      return [];
+    }
+    if (kind === "reel" && !isReelRow(rawPost as unknown as Record<string, unknown>)) return [];
+    const normalized = normalizePostRow(rawPost) as DbPost;
+    const profile = row.profile as DbProfile | null;
+    return [{
+      ...normalized,
+      views: Number(rawPost.views ?? rawPost.views_count ?? 0),
+      author: toUser(profile ?? undefined, authorId),
+      authorAvatarUrl: profileAvatarUrl(profile ?? undefined),
+      likeCount: row.likeCount,
+      commentCount: row.commentCount,
+      shareCount: Number(rawPost.shares_count ?? 0),
+      repostCount: Number(rawPost.reposts_count ?? 0),
+      likedByMe: row.likedByMe,
+    }];
+  });
+  return {
+    posts,
+    currentUserId: parsed.currentUserId ?? currentUserId,
+    hasMore: parsed.hasMore,
+  };
+}
 
 function optimisticSocialPost(post: OptimisticPostDetail): SocialPost {
   return {
@@ -747,11 +821,14 @@ export function useMediaPost(postId: string | null) {
 export function useSocialPosts(
   kind: "post" | "reel" | "video" | "creator-media",
   userId?: string,
+  sessionUserId?: string | null,
 ) {
   const queryClient = useQueryClient();
+  const ownerId = sessionUserId ?? null;
+  const instantCacheKey = `${kind}:${userId ?? "all"}`;
   const queryKey = useMemo(
-    () => ["social-posts", kind, userId ?? null] as const,
-    [kind, userId],
+    () => ["social-posts", kind, userId ?? null, ownerId] as const,
+    [kind, ownerId, userId],
   );
   const muteUntil = useRef(0);
   const pendingLikes = useRef(new Set<string>());
@@ -761,6 +838,21 @@ export function useSocialPosts(
   const feedQuery = useInfiniteQuery({
     queryKey,
     initialPageParam: 0,
+    initialData: () => {
+      const cached = readInstantFeedSnapshot<SocialPage>(ownerId, instantCacheKey);
+      if (!cached) return undefined;
+      const sanitized = publicOfflineSocialPage(cached.value);
+      sanitized.posts = sanitized.posts.filter((post) =>
+        !isPostDeleted(post.id) &&
+        isVisibleModerationStatus(
+          (post as unknown as Record<string, unknown>).review_status,
+        ) &&
+        (kind !== "reel" || isReelRow(post as unknown as Record<string, unknown>)),
+      );
+      return { pages: [sanitized], pageParams: [0] };
+    },
+    staleTime: 0,
+    refetchOnMount: "always",
     networkMode: "always",
     retry: false,
     refetchInterval:
@@ -770,10 +862,10 @@ export function useSocialPosts(
     refetchIntervalInBackground: false,
     queryFn: async ({ pageParam }) => {
       const { data: sessionData } = await supabase.auth.getSession();
-      const ownerId = sessionData.session?.user.id ?? null;
-      const useOfflineCache = !!ownerId && (kind === "reel" || kind === "creator-media");
+      const activeOwnerId = sessionData.session?.user.id ?? ownerId;
+      const useOfflineCache = !!activeOwnerId && (kind === "reel" || kind === "creator-media");
       const cacheKey = useOfflineCache
-        ? offlineMediaPageKey(ownerId, kind, userId ?? null, pageParam)
+        ? offlineMediaPageKey(activeOwnerId!, kind, userId ?? null, pageParam)
         : null;
       const readCachedPage = async () => {
         if (!cacheKey) return null;
@@ -790,6 +882,28 @@ export function useSocialPosts(
       }
 
       try {
+        const combinedPage = await loadSocialFeedRpcPage(
+          supabase,
+          kind,
+          userId,
+          pageParam,
+          SOCIAL_PAGE_SIZE,
+          activeOwnerId,
+        );
+        if (combinedPage) {
+          if (cacheKey && activeOwnerId) {
+            void writeOfflineMediaPage(cacheKey, publicOfflineSocialPage(combinedPage))
+              .catch(() => undefined);
+          }
+          if (pageParam === 0 && activeOwnerId) {
+            writeInstantFeedSnapshot(
+              activeOwnerId,
+              instantCacheKey,
+              publicOfflineSocialPage(combinedPage),
+            );
+          }
+          return combinedPage;
+        }
         const result = await loadSocialPosts(
           kind,
           supabase,
@@ -799,14 +913,21 @@ export function useSocialPosts(
           undefined,
           {
             throwOnPostsError: true,
-            currentUserId: ownerId,
+            currentUserId: activeOwnerId,
             applyPersonalFeedFilters: true,
           },
         );
-        if (cacheKey && ownerId) {
+        if (cacheKey && activeOwnerId) {
           // Keep offline snapshots fresh without delaying the visible feed.
           void writeOfflineMediaPage(cacheKey, publicOfflineSocialPage(result))
             .catch(() => undefined);
+        }
+        if (pageParam === 0 && activeOwnerId) {
+          writeInstantFeedSnapshot(
+            activeOwnerId,
+            instantCacheKey,
+            publicOfflineSocialPage(result),
+          );
         }
         return result;
       } catch (error) {
@@ -871,6 +992,7 @@ export function useSocialPosts(
     window.addEventListener(OPTIMISTIC_POST_EVENT, onOptimisticPost);
     const unsubscribeFromDeletes = subscribeToPostDeleted((postId) => {
       removedRef.current.add(postId);
+      clearInstantFeedSnapshot(ownerId, instantCacheKey);
       removeDeletedPostFromQueryCaches(queryClient, postId);
     });
     // Coalesce realtime bursts so a flood of likes never triggers a refetch storm.
@@ -934,6 +1056,7 @@ export function useSocialPosts(
         });
     };
     const onVideoFeedSuppression = (event: Event) => {
+      clearInstantFeedSnapshot(ownerId, instantCacheKey);
       const detail = (event as CustomEvent<VideoFeedSuppressionDetail>).detail;
       if (detail?.restoredPostId) {
         removedRef.current.delete(detail.restoredPostId);
@@ -989,7 +1112,7 @@ export function useSocialPosts(
     // Subscribe after first paint so the socket handshake doesn't delay render.
     const boot = window.setTimeout(() => {
       channel = supabase
-        .channel(`social-${kind}-${userId ?? "all"}`)
+        .channel(`social-${kind}-${userId ?? "all"}-${ownerId ?? "guest"}`)
         .on("postgres_changes", { event: "*", schema: "public", table: "posts" }, onPostsChange)
         .on("postgres_changes", { event: "*", schema: "public", table: "likes" }, queue)
         .on("postgres_changes", { event: "*", schema: "public", table: "comments" }, queue)
@@ -1008,7 +1131,7 @@ export function useSocialPosts(
       window.removeEventListener(VIDEO_FEED_SUPPRESSION_EVENT, onVideoFeedSuppression);
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [kind, queryClient, queryKey, userId]);
+  }, [instantCacheKey, kind, ownerId, queryClient, queryKey, userId]);
 
   const toggleLike = useCallback(
     async (postId: string) => {

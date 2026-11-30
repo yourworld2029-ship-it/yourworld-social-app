@@ -68,6 +68,11 @@ import {
   readOfflineMediaPage,
   writeOfflineMediaPage,
 } from "@/lib/offline-media-cache";
+import {
+  clearInstantFeedSnapshot,
+  readInstantFeedSnapshot,
+  writeInstantFeedSnapshot,
+} from "@/lib/instant-feed-cache";
 import { canCachePublicScreenImage } from "@/lib/screen-image-cache";
 import {
   LONG_VIDEO_CREATOR_VISIBILITY_EVENT,
@@ -1033,18 +1038,39 @@ async function getLongVideoSuppression(
   };
 }
 
-export function useLongVideos() {
+export function useLongVideos(sessionUserId?: string | null) {
   const queryClient = useQueryClient();
-  const queryKey = useMemo(() => ["long-videos"] as const, []);
+  const ownerId = sessionUserId ?? null;
+  const queryKey = useMemo(() => ["long-videos", ownerId] as const, [ownerId]);
+  const instantSnapshot = useMemo(
+    () => readInstantFeedSnapshot<LongVideoPage>(ownerId, "home-videos"),
+    [ownerId],
+  );
   const feedQuery = useInfiniteQuery({
     queryKey,
     initialPageParam: 0,
+    initialData: instantSnapshot
+      ? {
+          pages: [{
+            ...instantSnapshot.value,
+            videos: instantSnapshot.value.videos.filter((video) =>
+              !isPostDeleted(video.id) &&
+              !video.audienceRestricted &&
+              video.access === "public" &&
+              (video.price == null || video.price <= 0),
+            ),
+          }],
+          pageParams: [0],
+        }
+      : undefined,
+    staleTime: 0,
+    refetchOnMount: "always",
     networkMode: "always",
     queryFn: async ({ pageParam }) => {
       const { data: sessionData } = await supabase.auth.getSession();
-      const ownerId = sessionData.session?.user.id ?? null;
-      const cacheKey = ownerId
-        ? offlineMediaPageKey(ownerId, "long-video", null, pageParam)
+      const activeOwnerId = sessionData.session?.user.id ?? ownerId;
+      const cacheKey = activeOwnerId
+        ? offlineMediaPageKey(activeOwnerId, "long-video", null, pageParam)
         : null;
       const readCachedPage = async () => {
         if (!cacheKey) return null;
@@ -1064,7 +1090,7 @@ export function useLongVideos() {
         const page = await loadLongVideoPage(pageParam, HOME_VIDEO_PAGE_SIZE, undefined, {
           fastHomeFeed: true,
         });
-        if (cacheKey && ownerId) {
+        if (cacheKey && activeOwnerId) {
           const offlinePage: LongVideoPage = {
             ...page,
             videos: page.videos
@@ -1099,6 +1125,9 @@ export function useLongVideos() {
           // Offline persistence is opportunistic; don't hold first paint on
           // IndexedDB/CacheStorage writes on low-end phones or slow storage.
           void writeOfflineMediaPage(cacheKey, offlinePage).catch(() => undefined);
+          if (pageParam === 0) {
+            writeInstantFeedSnapshot(activeOwnerId, "home-videos", offlinePage);
+          }
         }
         return page;
       } catch (error) {
@@ -1156,10 +1185,12 @@ export function useLongVideos() {
 
   useEffect(() => {
     const unsubscribeFromDeletes = subscribeToPostDeleted((postId) => {
+      clearInstantFeedSnapshot(ownerId, "home-videos");
       removeDeletedPostFromQueryCaches(queryClient, postId);
     });
     let timer: number | undefined;
     const queue = () => {
+      clearInstantFeedSnapshot(ownerId, "home-videos");
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         void queryClient.invalidateQueries({ queryKey });
@@ -1201,6 +1232,7 @@ export function useLongVideos() {
         });
     };
     const onVideoFeedSuppression = (event: Event) => {
+      clearInstantFeedSnapshot(ownerId, "home-videos");
       const detail = (event as CustomEvent<VideoFeedSuppressionDetail>).detail;
       if (detail?.restoredPostId) {
         void queryClient.invalidateQueries({ queryKey });
@@ -1224,6 +1256,7 @@ export function useLongVideos() {
       );
     };
     const onLongVideoCreatorVisibilityChange = (event: Event) => {
+      clearInstantFeedSnapshot(ownerId, "home-videos");
       const detail = (event as CustomEvent<LongVideoCreatorVisibilityDetail>).detail;
       if (!detail?.creatorId) return;
       if (!detail.hidden) {
@@ -1274,7 +1307,7 @@ export function useLongVideos() {
       );
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [queryClient, queryKey]);
+  }, [ownerId, queryClient, queryKey]);
 
   // Avoid duplicate requests in this tab; the database RPC is still the
   // authoritative cross-tab/device uniqueness guard.
