@@ -459,7 +459,12 @@ function HomePage() {
     [continueWatchingItems],
   );
   const latestResumeVideo = continueWatchingItems[0]?.video ?? null;
-  const { moments } = useMoments();
+  const {
+    moments,
+    loadError: momentsLoadError,
+    loading: momentsLoading,
+    reload: reloadMoments,
+  } = useMoments();
   const { following } = useYw();
   const profileCountQuery = useQuery({
     queryKey: ["moment-feed-profile-count"],
@@ -929,6 +934,17 @@ function HomePage() {
             </span>
           </div>
         ))}
+        {momentsLoadError ? (
+          <button
+            type="button"
+            disabled={momentsLoading}
+            data-testid="button-retry-home-moments"
+            onClick={() => void reloadMoments()}
+            className="min-h-10 shrink-0 rounded-full border border-amber-300/30 bg-amber-950/40 px-3 text-xs font-medium text-amber-100 disabled:opacity-60"
+          >
+            {momentsLoading ? "Retrying Moments…" : "Moments unavailable · Tap to retry"}
+          </button>
+        ) : null}
       </div>
       {/* Main Long Video Feed */}
       <HomeVideoFeed

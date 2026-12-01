@@ -167,6 +167,7 @@ function MomentViewRoute() {
   const zonePointerRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
   const deleteInFlightRef = useRef(false);
+  const archiveInFlightRef = useRef(false);
   const syncedMomentIdRef = useRef<string | null>(null);
 
   const current = items[index] ?? selected ?? null;
@@ -997,11 +998,19 @@ function MomentViewRoute() {
                 setReplying(true);
                 setReply("");
                 setReplyFocused(false);
-                const res = await addReply(replyMomentId, text);
-                setReplying(false);
+                let res: Awaited<ReturnType<typeof addReply>>;
+                try {
+                  res = await addReply(replyMomentId, text);
+                } catch {
+                  res = { error: "Couldn't send your reply." };
+                } finally {
+                  setReplying(false);
+                }
                 if (res?.error) {
                   toast.error("Couldn't send reply");
                   setReply(text);
+                } else if (res?.warning) {
+                  toast.warning(res.warning);
                 } else {
                   toast.success("Reply sent");
                 }
@@ -1128,10 +1137,22 @@ function MomentViewRoute() {
               <button
                 type="button"
                 aria-label="Archive moment"
-                onClick={() => {
-                  archiveMoment(current.id);
-                  toast.success("Moment archived");
-                  close();
+                onClick={async () => {
+                  if (archiveInFlightRef.current) return;
+                  archiveInFlightRef.current = true;
+                  try {
+                    const result = await archiveMoment(current.id);
+                    if (result.error) {
+                      toast.error(result.error);
+                      return;
+                    }
+                    toast.success("Moment archived");
+                    close();
+                  } catch {
+                    toast.error("Couldn't archive this moment.");
+                  } finally {
+                    archiveInFlightRef.current = false;
+                  }
                 }}
                 className="rounded-full border border-white/20 bg-black/50 p-2.5 text-white backdrop-blur-md active:scale-90"
               >

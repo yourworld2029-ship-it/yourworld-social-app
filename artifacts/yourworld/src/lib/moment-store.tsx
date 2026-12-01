@@ -166,14 +166,18 @@ export type Store = {
   moments: MyMoment[];
   archive: MyMoment[];
   loading: boolean;
+  loadError: string | null;
   addMoment: (
     m: NewMoment,
     signal?: AbortSignal,
   ) => Promise<{ error: string | null; mediaPath?: string }>;
   deleteMoment: (id: string) => Promise<{ error: string | null }>;
-  archiveMoment: (id: string) => void;
+  archiveMoment: (id: string) => Promise<{ error: string | null }>;
   restoreMoment: (id: string) => void;
-  addReply: (id: string, text: string) => Promise<{ error: string | null }>;
+  addReply: (
+    id: string,
+    text: string,
+  ) => Promise<{ error: string | null; warning?: string }>;
   votePoll: (id: string, option: 0 | 1) => void;
   registerScreenshot: (id: string) => void;
   registerView: (id: string, liked?: boolean) => void;
@@ -1020,6 +1024,7 @@ async function deleteMomentRows(table: string, filters: [string, string][]) {
 export function MomentProvider({ children }: { children: ReactNode }) {
   const [moments, setMoments] = useState<MyMoment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const uidRef = useRef<string | null>(null);
   const archivingRef = useRef(new Set<string>());
@@ -1033,6 +1038,7 @@ export function MomentProvider({ children }: { children: ReactNode }) {
       return;
     }
     loadInFlightRef.current = true;
+    setLoadError(null);
     try {
       const { data: auth, error: authError } = await supabase.auth.getUser();
       if (authError) {
@@ -1044,6 +1050,7 @@ export function MomentProvider({ children }: { children: ReactNode }) {
         }
         uidRef.current = null;
         setMoments([]);
+        setLoadError("Couldn't verify your sign-in. Please sign in and try again.");
         setLoading(false);
         return;
       }
@@ -1103,7 +1110,7 @@ export function MomentProvider({ children }: { children: ReactNode }) {
         usesPostsFallback = true;
       }
       if (momentsError) {
-        setMoments([]);
+        setLoadError("Couldn't load Moments. Check your connection and try again.");
         setLoading(false);
         return;
       }
@@ -1156,15 +1163,20 @@ export function MomentProvider({ children }: { children: ReactNode }) {
           })(),
           loadOwnerRows(true),
         ]);
+        let ownerArchiveLoadFailed = false;
         for (const [label, result] of [
           ["expired", expiredOwnResult],
           ["archived", archivedOwnResult],
         ] as const) {
           if (result.error) {
+            ownerArchiveLoadFailed = true;
             console.error(`Moment ${label} archive load failed`, result.error);
           } else {
             list = [...list, ...((result.data ?? []) as DbMoment[])];
           }
+        }
+        if (ownerArchiveLoadFailed) {
+          setLoadError("Some archived Moments couldn't be loaded. Try again.");
         }
       }
       const visibleList = list.filter((row) => {
@@ -1369,7 +1381,9 @@ export function MomentProvider({ children }: { children: ReactNode }) {
         signedMoments.filter((moment) => !deletedMomentIdsRef.current.has(moment.id)),
       );
       setLoading(false);
-    } catch {
+    } catch (error) {
+      console.error("Moment load failed", error);
+      setLoadError("Couldn't load Moments. Check your connection and try again.");
       setLoading(false);
     } finally {
       loadInFlightRef.current = false;
@@ -1468,6 +1482,7 @@ export function MomentProvider({ children }: { children: ReactNode }) {
           (m.saveToArchive !== false && (m.expiresAt ? m.expiresAt <= now : false)),
       ),
       loading,
+      loadError,
       addMoment: (m, signal) => {
         if (signal?.aborted) return Promise.resolve({ error: "Upload cancelled" });
         const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1783,18 +1798,22 @@ export function MomentProvider({ children }: { children: ReactNode }) {
           };
         }
       },
-      archiveMoment: (id) => {
+      archiveMoment: async (id) => {
+        const previous = moments.find((moment) => moment.id === id);
+        const previousArchived = previous?.archived ?? false;
         patch(id, (m) => ({ ...m, archived: true }));
-        void supabase
-          .from("moments")
-          .update({ archived: true })
-          .eq("id", id)
-          .then(({ error }) => {
-            if (!error) return;
-            console.error("Moment archive failed", error);
-            toast.error("Couldn't archive this moment.");
-            patch(id, (m) => ({ ...m, archived: false }));
-          });
+        try {
+          const { error } = await supabase
+            .from("moments")
+            .update({ archived: true })
+            .eq("id", id);
+          if (error) throw error;
+          return { error: null };
+        } catch (error) {
+          console.error("Moment archive failed", error);
+          patch(id, (m) => ({ ...m, archived: previousArchived }));
+          return { error: "Couldn't archive this moment." };
+        }
       },
       restoreMoment: (id) => {
         patch(id, (m) => ({ ...m, archived: false }));
@@ -1816,68 +1835,99 @@ export function MomentProvider({ children }: { children: ReactNode }) {
         const target = moments.find((m) => m.id === id);
         const ownerId = target?.author?.id;
         if (!ownerId || ownerId === uid) return { error: "invalid-target" };
+        const optimisticReplyId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const removeOptimisticReply = () =>
+          patch(id, (m) => ({
+            ...m,
+            replies: m.replies.filter((reply) => reply.id !== optimisticReplyId),
+          }));
         patch(id, (m) => ({
           ...m,
-          replies: [...m.replies, { id: `tmp-${Date.now()}`, userId: uid, text: body, at: Date.now() }],
+          replies: [...m.replies, { id: optimisticReplyId, userId: uid, text: body, at: Date.now() }],
         }));
-        const replyResult = await momentDb
-          .from("moment_replies")
-          .insert({ moment_id: id, user_id: uid, text: body });
-        if (replyResult.error && !missingTable(replyResult.error, "moment_replies")) {
-          console.error("Moment reply failed", replyResult.error);
-            toast.error("Couldn't send your reply.");
+        let replySaved = false;
+        try {
+          const replyResult = await momentDb
+            .from("moment_replies")
+            .insert({ moment_id: id, user_id: uid, text: body });
+          if (replyResult.error && !missingTable(replyResult.error, "moment_replies")) {
+            removeOptimisticReply();
+            console.error("Moment reply failed", replyResult.error);
             void load();
-          return { error: replyResult.error.message ?? "Couldn't save the reply." };
-        }
+            return { error: replyResult.error.message ?? "Couldn't save the reply." };
+          }
+          replySaved = !replyResult.error;
 
-        // Social chat reads public.messages. Keep the preview in metadata so
-        // the chat can identify this as a reply without a second legacy thread.
-        const threadId = dmThreadId(uid, ownerId);
-        const conversation = await ensureThreadConversation(threadId, [uid, ownerId]);
-        if (!conversation) {
-          return { error: "Chat conversation could not be synchronized." };
-        }
-        const autoDeleteMode = normalizeAutoDeleteSetting(conversation.auto_delete_setting);
-        const messageResult = await writeCompat(
-          (payload) => momentDb.from("messages").insert(payload),
-          {
-            sender_id: uid,
-            receiver_id: ownerId,
-            content: body,
-            media_url: target.media || null,
-            moment_id: id,
-            moment_media_url: target.media || null,
-            moment_created_at: new Date(target.createdAt).toISOString(),
-            conversation_id: conversation.id,
-            is_system_message: false,
-            auto_delete_setting: autoDeleteMode,
-            auto_delete_mode: autoDeleteMode,
-            is_deleted: false,
-            metadata: {
-              type: "moment_reply",
+          // Social chat reads public.messages. Keep the preview in metadata so
+          // the chat can identify this as a reply without a second legacy thread.
+          const threadId = dmThreadId(uid, ownerId);
+          const conversation = await ensureThreadConversation(threadId, [uid, ownerId]);
+          if (!conversation) {
+            if (replySaved) {
+              return {
+                error: null,
+                warning: "Reply saved on the Moment, but chat delivery couldn't be confirmed.",
+              };
+            }
+            removeOptimisticReply();
+            return { error: "Chat conversation could not be synchronized." };
+          }
+          const autoDeleteMode = normalizeAutoDeleteSetting(conversation.auto_delete_setting);
+          const messageResult = await writeCompat(
+            (payload) => momentDb.from("messages").insert(payload),
+            {
+              sender_id: uid,
+              receiver_id: ownerId,
+              content: body,
+              media_url: target.media || null,
               moment_id: id,
               moment_media_url: target.media || null,
               moment_created_at: new Date(target.createdAt).toISOString(),
-              thread_id: threadId,
-              preview: {
-                kind: target.kind,
-                text: target.text,
-                media_url: target.media || null,
-                created_at: new Date(target.createdAt).toISOString(),
+              conversation_id: conversation.id,
+              is_system_message: false,
+              auto_delete_setting: autoDeleteMode,
+              auto_delete_mode: autoDeleteMode,
+              is_deleted: false,
+              metadata: {
+                type: "moment_reply",
+                moment_id: id,
+                moment_media_url: target.media || null,
+                moment_created_at: new Date(target.createdAt).toISOString(),
+                thread_id: threadId,
+                preview: {
+                  kind: target.kind,
+                  text: target.text,
+                  media_url: target.media || null,
+                  created_at: new Date(target.createdAt).toISOString(),
+                },
               },
             },
-          },
-        );
-        if (messageResult.error) {
-          console.error("Moment reply chat delivery failed", messageResult.error);
-          toast.error(
-            replyResult.error
-              ? "Reply couldn't be delivered to chat."
-              : "Reply saved, but chat delivery failed.",
           );
-          return { error: messageResult.error.message ?? "Chat delivery failed." };
+          if (messageResult.error) {
+            console.error("Moment reply chat delivery failed", messageResult.error);
+            if (replySaved) {
+              return {
+                error: null,
+                warning: "Reply saved on the Moment, but chat delivery couldn't be confirmed.",
+              };
+            }
+            removeOptimisticReply();
+            return { error: messageResult.error.message ?? "Chat delivery failed." };
+          }
+          return { error: null };
+        } catch (error) {
+          console.error("Moment reply delivery failed", error);
+          if (replySaved) {
+            return {
+              error: null,
+              warning: "Reply saved on the Moment, but chat delivery couldn't be confirmed.",
+            };
+          }
+          removeOptimisticReply();
+          return {
+            error: error instanceof Error ? error.message : "Couldn't send your reply.",
+          };
         }
-        return { error: null };
       },
       votePoll: (id, option) => {
         const target = moments.find((m) => m.id === id);
@@ -2004,9 +2054,12 @@ export function MomentProvider({ children }: { children: ReactNode }) {
           }
         })();
       },
-      reload: load,
+      reload: async () => {
+        setLoading(true);
+        await load();
+      },
     }),
-    [moments, loading, patch, load, now],
+    [moments, loading, loadError, patch, load, now],
   );
 
   return <MomentContext.Provider value={value}>{children}</MomentContext.Provider>;

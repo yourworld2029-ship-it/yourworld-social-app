@@ -28,7 +28,8 @@ export const Route = createFileRoute("/moment/")({
 
 function MomentsIndex() {
   const navigate = useNavigate();
-  const { moments, archive } = useMoments();
+  const { moments, archive, loading, loadError, reload } = useMoments();
+  const hasMoments = moments.length > 0 || archive.length > 0;
 
   return (
     <div className="min-h-dvh bg-background pb-28">
@@ -49,7 +50,47 @@ function MomentsIndex() {
       </header>
 
       <main className="px-4 pt-4">
-        {moments.length === 0 && archive.length === 0 ? (
+        {loadError ? (
+          <div
+            role="alert"
+            data-testid="status-moment-load-error"
+            className="flex flex-col gap-3 rounded-2xl border border-rose-400/30 bg-rose-950/30 p-4 text-sm text-white"
+          >
+            <p>{loadError}</p>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={loading}
+              data-testid="button-retry-moment-load"
+              onClick={() => void reload()}
+              className="w-fit rounded-full"
+            >
+              {loading ? "Retrying…" : "Try again"}
+            </Button>
+          </div>
+        ) : null}
+
+        {loading && !hasMoments ? (
+          <p
+            role="status"
+            data-testid="status-moment-loading"
+            className="py-16 text-center text-sm text-muted-foreground"
+          >
+            Loading Moments…
+          </p>
+        ) : null}
+
+        {loading && hasMoments ? (
+          <p
+            role="status"
+            data-testid="status-moment-refreshing"
+            className="pb-3 text-xs text-muted-foreground"
+          >
+            Refreshing Moments…
+          </p>
+        ) : null}
+
+        {!loading && !loadError && !hasMoments ? (
           <div className="mt-24 flex flex-col items-center text-center">
             <div className="grid size-20 place-items-center rounded-full bg-muted/40">
               <Camera className="size-8 text-muted-foreground" />
@@ -62,12 +103,14 @@ function MomentsIndex() {
               <Button className="rounded-full px-6">Create a moment</Button>
             </Link>
           </div>
-        ) : (
+        ) : null}
+
+        {hasMoments ? (
           <>
             <Section title="Live now" items={moments} />
             <Section title="Archive" items={archive} muted />
           </>
-        )}
+        ) : null}
       </main>
     </div>
   );
