@@ -1387,6 +1387,7 @@ function ReelItem({
 
   useValidatedVideoViewTracker({
     videoId: reel.id,
+    contentKind: "reel",
     ownerId: reel.userId,
     currentUserId: viewer?.id ?? currentUserId,
     enabled: active && !paused && mediaType === "video",

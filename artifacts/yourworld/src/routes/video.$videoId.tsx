@@ -349,6 +349,7 @@ function VideoRouteComponent() {
 
   useValidatedVideoViewTracker({
     videoId,
+    contentKind: "video",
     ownerId: video?.userId,
     currentUserId: user?.id,
     enabled: isPlaying && activeVideo?.id === videoId && isCurrentVideo,

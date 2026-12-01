@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
+import { getRequiredVideoViewSeconds } from "@/lib/video-view-threshold";
 
 type DeviceFingerprintPlugin = {
   getFingerprint(): Promise<{ fingerprint?: string }>;
@@ -156,6 +157,7 @@ export function isContinuousPlaybackDelta(
 
 type VideoViewTrackerOptions = {
   videoId: string;
+  contentKind: "reel" | "video";
   ownerId?: string | null;
   currentUserId?: string | null;
   enabled: boolean;
@@ -181,6 +183,7 @@ type TrackerState = {
 
 export function useValidatedVideoViewTracker({
   videoId,
+  contentKind,
   ownerId,
   currentUserId,
   enabled,
@@ -385,7 +388,14 @@ export function useValidatedVideoViewTracker({
           },
         );
         if (heartbeatError) throw heartbeatError;
-        if (typeof watchSeconds !== "number" || watchSeconds < 12) return;
+        const requiredWatchSeconds = getRequiredVideoViewSeconds(
+          contentKind,
+          video.duration,
+        );
+        if (
+          typeof watchSeconds !== "number" ||
+          watchSeconds < requiredWatchSeconds
+        ) return;
 
         const { data: authData, error: authError } = await supabase.auth.getSession();
         if (authError) throw authError;
@@ -425,7 +435,10 @@ export function useValidatedVideoViewTracker({
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     attachVideo();
-    ticker = window.setInterval(() => void tick(), 2_000);
+    ticker = window.setInterval(
+      () => void tick(),
+      contentKind === "reel" ? 1_000 : 2_000,
+    );
     return () => {
       disposed = true;
       document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -442,6 +455,7 @@ export function useValidatedVideoViewTracker({
     };
   }, [
     allowAutomaticLoop,
+    contentKind,
     currentUserId,
     enabled,
     getVideoElement,
