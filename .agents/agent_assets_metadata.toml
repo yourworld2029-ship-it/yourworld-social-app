@@ -714,3 +714,87 @@ mtime_ms = 1796117194476
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/1020004b-1902-480b-bc64-1942d27a496b/5ded3800-65f6-4665-b4cf-537ce5bd3df1"
 storage_version_token = "1796141311818330"
 content_type = "image/jpeg"
+
+[[outputs]]
+id = "6QofPjnia8N2ViOUYB52r"
+uri = "file://generated-artifacts/store-listing/app-icon-512-premium.png"
+type = "image"
+title = "YourWorld premium Play icon"
+description = "512×512 opaque PNG icon candidate for Google Play."
+logical_id = "a4466281-5119-4d3e-9c4c-9ed061f1c706"
+content_hash = "sha256:c6af4eca516f10dcd2ca8a90b7e7bc9db174c0361b1a33e385037cf8d0c2bb6e"
+size = 109061
+mtime_ms = 1796142598119
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/a4466281-5119-4d3e-9c4c-9ed061f1c706/d0af2172-283e-4c97-92c2-d1a5d4a6e7cf"
+storage_version_token = "1796142660373823"
+content_type = "image/png"
+
+[[outputs]]
+id = "8yy7HVGBFte5b261sz6Sx"
+uri = "file://generated-artifacts/store-listing/app-icon-1024-premium.png"
+type = "image"
+title = "YourWorld premium App Store icon"
+description = "1024×1024 opaque PNG icon candidate for Apple App Store."
+logical_id = "e7382b63-cf64-4a3b-88ec-ff2dc24ab053"
+content_hash = "sha256:1f961e3e3483ac67353b5112059f8a9893991933f7139a07361c49970594550b"
+size = 293320
+mtime_ms = 1796142597819
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/e7382b63-cf64-4a3b-88ec-ff2dc24ab053/3be511e7-29dd-45ba-88c6-3cd79d89ddd2"
+storage_version_token = "1796142661726384"
+content_type = "image/png"
+
+[[outputs]]
+id = "XZd5fCRO92JGmOBTtmWjE"
+uri = "file://generated-artifacts/store-listing/play-feature-graphic-1024x500.png"
+type = "image"
+title = "Google Play feature graphic"
+description = "Premium YourWorld store banner, 1024×500 PNG."
+logical_id = "d3792d9f-8156-423d-97c3-013c4e57db32"
+content_hash = "sha256:01db636956fbf141dd976d70f8a1f9a385c5cf7b7dcd0268baf0a88aa400bce8"
+size = 378213
+mtime_ms = 1796142360579
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/d3792d9f-8156-423d-97c3-013c4e57db32/abdf156e-54be-4342-a731-5ded400a2d98"
+storage_version_token = "1796142664118416"
+content_type = "image/png"
+
+[[outputs]]
+id = "bN2cehqtPv9GLf7V4vODi"
+uri = "file://generated-artifacts/store-listing/play-screenshot-01-home-1080x1920.png"
+type = "image"
+title = "Play screenshot 1 — Home"
+description = "1080×1920 branded listing graphic using the real Home and Moments screen."
+logical_id = "8344a24c-3630-406c-a576-9fcf9d2064f4"
+content_hash = "sha256:8287a22d96ca2ffc9d0739ae095f38510442e87e474a447b98c8129849e0ba08"
+size = 1238852
+mtime_ms = 1796142532363
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/8344a24c-3630-406c-a576-9fcf9d2064f4/83965845-036a-40ef-8420-a05159adb30a"
+storage_version_token = "1796142665394861"
+content_type = "image/png"
+
+[[outputs]]
+id = "Y-c7-z-Rf8GkNk7XXiqzZ"
+uri = "file://generated-artifacts/store-listing/play-screenshot-02-feed-1080x1920.png"
+type = "image"
+title = "Play screenshot 2 — Feed"
+description = "1080×1920 branded listing graphic using a real YourWorld feed capture."
+logical_id = "2b48cbb0-e7cb-49e6-8dda-0948f091e508"
+content_hash = "sha256:848e3b5d16ecac3119911d31e416c3a6c44f48ae94a22a146d76f0b390cf1e20"
+size = 1266617
+mtime_ms = 1796142539291
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/2b48cbb0-e7cb-49e6-8dda-0948f091e508/4c583da3-d39a-402b-85bb-d8b454387001"
+storage_version_token = "1796142666822151"
+content_type = "image/png"
+
+[[outputs]]
+id = "oDGQVRMVKcz-TlB0H6dnI"
+uri = "file://generated-artifacts/store-listing/play-screenshot-03-insights-1080x1920.png"
+type = "image"
+title = "Play screenshot 3 — Creator insights"
+description = "1080×1920 branded listing graphic using the real Creator Analytics screen."
+logical_id = "0505aebd-5cea-49d8-b3a8-f63917c17ee3"
+content_hash = "sha256:d2ae7c72726a1ca0de061ad858c7609ab982533a5a42a63b64f26a702b28ceb4"
+size = 1096041
+mtime_ms = 1796142546207
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/0505aebd-5cea-49d8-b3a8-f63917c17ee3/43045e86-5fb5-44dd-8763-1d6d0de2e842"
+storage_version_token = "1796142668127562"
+content_type = "image/png"
