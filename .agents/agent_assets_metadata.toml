@@ -644,3 +644,17 @@ mtime_ms = 1796034003542
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/3468f534-69cf-413b-b23f-bd0cf043fd84/ad0cfb64-103c-491e-a1c3-7aca70085a69"
 storage_version_token = "1796034175096748"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "ToxxYCjTJjObXrgiOCJUI"
+uri = "file://artifacts/yourworld/public/downloads/yourworld-20261201T070414Z-v494-debug.apk"
+type = "unspecified"
+title = "YourWorld fresh test APK"
+description = "Debug-signed APK v1.0.494. Build succeeded, signature verified, and signing identity matches the latest shared Debug APK."
+logical_id = "5d7b4415-36a3-46c0-a50b-e1499930777d"
+content_hash = "sha256:4ba766e1e242906a54f632e00d1211b1130399351ea304acf9a91f60de8b6e94"
+size = 12190425
+mtime_ms = 1796108654851
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/5d7b4415-36a3-46c0-a50b-e1499930777d/98a13bf6-2979-4639-974d-497937babdb8"
+storage_version_token = "1796108669025808"
+content_type = "application/octet-stream"
