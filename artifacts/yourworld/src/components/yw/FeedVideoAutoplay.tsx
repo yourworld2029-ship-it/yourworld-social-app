@@ -794,6 +794,9 @@ export function FeedVideoPreview({
         preferGeneratedFallback={preferCaptureWhenMissing}
         frameCaptureTimeSeconds={thumbnailCaptureTimeSeconds}
         bucket="thumbnails"
+        loading={active ? "eager" : "lazy"}
+        fetchPriority={active ? "high" : "auto"}
+        avoidBlackFrames={video.access === "public"}
         className="pointer-events-none m-0 select-none p-0 [&_img]:block"
         allowFrameCapture={!active}
         onPosterResolved={rememberCover}

@@ -8,6 +8,7 @@ import { createPlaybackQualityCache } from "@/lib/playback-quality-cache";
 import { warmPlaybackQualityTiers } from "@/lib/playback-quality-warming";
 
 const playbackQualityCache = createPlaybackQualityCache<string>();
+const playbackUrlCache = createPlaybackQualityCache<string>(30_000, 16);
 
 class MediaRequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -78,12 +79,15 @@ export async function resolveAuthorizedPlaybackUrl(
 ) {
   const { data, error } = await supabase.auth.getSession();
   if (error) throw error;
-  if (!data.session?.access_token) {
+  const accessToken = data.session?.access_token;
+  if (!accessToken) {
     if (publicFallback) return publicFallback;
     throw new Error("Sign in to access this video.");
   }
-  const payload = await postAuthorizedMediaRequest("/api/media/playback-url", { postId });
-  return payload.url;
+  return playbackUrlCache.get(accessToken, postId, async () => {
+    const payload = await postAuthorizedMediaRequest("/api/media/playback-url", { postId });
+    return payload.url;
+  });
 }
 
 export async function resolveAuthorizedStoragePlaybackUrl(postId: string) {

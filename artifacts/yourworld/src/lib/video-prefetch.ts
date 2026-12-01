@@ -601,6 +601,17 @@ export function getVideoPoster(url: string) {
   return posters.get(mediaCacheKey(url)) ?? null;
 }
 
+export function invalidateVideoPoster(url: string) {
+  if (!url) return;
+  const key = mediaCacheKey(url);
+  if (!posters.delete(key)) return;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(VIDEO_POSTER_READY_EVENT, { detail: { key, poster: "" } }),
+    );
+  }
+}
+
 /** Keeps a real feed thumbnail available while its video opens in the persistent player. */
 export function cacheResolvedVideoCover(videoId: string, url: string) {
   const id = videoId.trim();

@@ -519,6 +519,8 @@ function ReelsList() {
     nextItem.mediaType?.toLowerCase().startsWith("video")
       ? nextItem.mediaUrl
       : null;
+  const nextMediaPostId =
+    nextMediaUrl && nextItem?.access === "public" ? nextItem.reel.id : null;
   const nextMediaBucket = nextItem?.mediaBucket ?? "reels";
   useEffect(() => {
     if (active < 0 || !nextMediaUrl) return;
@@ -527,13 +529,18 @@ function ReelsList() {
     if (!activeVideo) return;
     let alive = true;
     let dispose: (() => void) | undefined;
-    void resolveMediaUrl(nextMediaUrl, nextMediaBucket).then((url) => {
+    const sourcePromise = isHlsManifestUrl(nextMediaUrl)
+      ? nextMediaPostId
+        ? resolveAuthorizedPlaybackUrl(nextMediaPostId, nextMediaUrl)
+        : Promise.resolve(null)
+      : resolveMediaUrl(nextMediaUrl, nextMediaBucket);
+    void sourcePromise.then((url) => {
       if (alive && url) {
         dispose = preloadNextVideo(url, nextMediaUrl, activeVideo);
       }
     }).catch(() => undefined);
     return () => { alive = false; dispose?.(); };
-  }, [active, nextMediaBucket, nextMediaUrl]);
+  }, [active, nextMediaBucket, nextMediaPostId, nextMediaUrl]);
 
   useEffect(() => {
     if (initialFocusIdRef.current !== (initialId ?? null)) {
@@ -726,6 +733,9 @@ function ReelsList() {
                 showPlayFallback={false}
                 showFallbackIcon={mediaType?.toLowerCase().startsWith("video")}
                 bucket="thumbnails"
+                loading={Math.abs(i - Math.max(active, 0)) <= 1 ? "eager" : "lazy"}
+                fetchPriority={i === Math.max(active, 0) ? "high" : "auto"}
+                avoidBlackFrames={access === "public"}
                 className="absolute inset-0"
               />
             )}
@@ -1203,6 +1213,9 @@ export function ReelMedia({
         mediaUrl={url}
         allowFrameCapture={!active && allowFrameCapture}
         preferVideoFrame
+        loading="eager"
+        fetchPriority="high"
+        avoidBlackFrames={allowFrameCapture}
         alt={alt}
         authorName={authorName}
         authorAvatarUrl={authorAvatarUrl}

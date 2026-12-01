@@ -3,7 +3,11 @@ import { Play } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { resolveMediaUrl } from "@/lib/social-data";
 import { cloudflareStreamPosterUrl } from "@/lib/cloudflare-stream-media";
-import { getVideoPoster, subscribeVideoPoster } from "@/lib/video-prefetch";
+import {
+  getVideoPoster,
+  invalidateVideoPoster,
+  subscribeVideoPoster,
+} from "@/lib/video-prefetch";
 import { requestVideoFirstFrame } from "@/lib/video-first-frame";
 import { hasBlackVideoPoster } from "@/lib/video-poster-blank";
 
@@ -164,6 +168,10 @@ export function LazyVideoThumbnail({
       crossOrigin={avoidBlackFrames ? "anonymous" : undefined}
       onLoad={(event) => {
         if (avoidBlackFrames && hasBlackVideoPoster(event.currentTarget)) {
+          if (source === cached) {
+            invalidateVideoPoster(posterCacheKey);
+            setCachedState({ key: posterCacheKey, url: null });
+          }
           setFailed((previous) => [...previous, source]);
           setLoaded(null);
         } else setLoaded(source);
