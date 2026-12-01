@@ -12,7 +12,6 @@ import { PasswordSecurityModal } from "@/components/yw/PasswordSecurityModal";
 import { clearAuthReturnTo, getAuthReturnTo } from "@/lib/auth-intents";
 import { normalizeReferralCode } from "@/lib/referral-code";
 import { getDeviceMinimumSignupAge, type SignupMinimumAge } from "@/lib/age-requirements";
-import { getReferralDeviceFingerprint } from "@/lib/referral-device";
 
 type AuthSearch = {
   redirect?: string;
@@ -172,12 +171,10 @@ function AuthPage() {
     }
     if (referralCode && claimReferral) {
       try {
-        const deviceFingerprint = await getReferralDeviceFingerprint();
         const { data, error } = await supabase.rpc(
           "claim_referral_attribution" as never,
           {
             p_referral_code: referralCode,
-            p_device_fingerprint: deviceFingerprint,
           } as never,
         );
         if (error) throw error;
