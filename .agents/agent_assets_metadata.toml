@@ -551,14 +551,14 @@ content_type = "text/html;profile=replit-chart"
 id = "tSlajdDcy4hn2gE_nUsa_"
 uri = "file://artifacts/yourworld/src/assets/yw-logo.png"
 type = "image"
-title = "YourWorld logo — HD PNG"
-description = "Original 1024 × 1024 transparent PNG logo."
+title = "YourWorld logo 1024"
+description = "Existing 1024×1024 logo artwork for Apple listing/icon preparation."
 logical_id = "bd4436df-857a-4a1b-8d33-2d39f85cd426"
 content_hash = "sha256:8309a84593e41a794bcb02af18964886268a74203b0e47664b245bc72acc8a89"
 size = 756729
 mtime_ms = 1788168427000
-storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/bd4436df-857a-4a1b-8d33-2d39f85cd426/e30753d0-0626-4b15-8ab3-c5080e955108"
-storage_version_token = "1793824531318508"
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/bd4436df-857a-4a1b-8d33-2d39f85cd426/94b809fd-462c-4680-ac62-6b9e9ad9b75f"
+storage_version_token = "1796141307572597"
 content_type = "image/png"
 
 [[outputs]]
@@ -658,3 +658,59 @@ mtime_ms = 1796108654851
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/5d7b4415-36a3-46c0-a50b-e1499930777d/98a13bf6-2979-4639-974d-497937babdb8"
 storage_version_token = "1796108669025808"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "e0foza-nrxTbA9oDKJ26d"
+uri = "file://artifacts/yourworld/public/icon-512.png"
+type = "image"
+title = "YourWorld app icon 512"
+description = "Existing square 512×512 app icon for Google Play listing review."
+logical_id = "86c76669-c472-4265-a408-558b907b9748"
+content_hash = "sha256:246fca5455b486b2556bc388a01e6719b5766b8ad367322e78a1f355aeee9a4e"
+size = 65587
+mtime_ms = 1788168427000
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/86c76669-c472-4265-a408-558b907b9748/3a14976c-3f18-47d0-b883-041c1915c8a2"
+storage_version_token = "1796141306151131"
+content_type = "image/png"
+
+[[outputs]]
+id = "5YJvOoqScreHYO2SKvyCt"
+uri = "file://attached_assets/Screenshot_20261116_185442_YourWorld_1794835775937.jpg"
+type = "image"
+title = "YourWorld home screen screenshot"
+description = "Existing 1080×2316 Android screenshot showing Home, Moments, and feed."
+logical_id = "612d023d-cbf3-4850-afd1-ff6f9d75a55f"
+content_hash = "sha256:6c8dc9f138b1d65580a7cdff2c9cb0f56afd92521c06b0cd5792009ba389d7df"
+size = 664688
+mtime_ms = 1794835779184
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/612d023d-cbf3-4850-afd1-ff6f9d75a55f/2485bfe8-6abc-4cfa-ada1-d52a112c8283"
+storage_version_token = "1796141308987323"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "aaErAA3c4MnvlisjUicoL"
+uri = "file://attached_assets/Screenshot_20261201_145529_YourWorld_1796117190977.jpg"
+type = "image"
+title = "YourWorld creator analytics screenshot"
+description = "Existing 1080×2316 Android screenshot showing Creator Analytics."
+logical_id = "fceaf40b-d744-4d0d-b753-3a9873c7f3b9"
+content_hash = "sha256:1467d02c103a31a43adeba25fa05430173714905fdc05fb83a51ae59270687b4"
+size = 482319
+mtime_ms = 1796117194552
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/fceaf40b-d744-4d0d-b753-3a9873c7f3b9/a21b9b10-b143-429c-bafd-bb88fc0d6b27"
+storage_version_token = "1796141310375785"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "mFJFX-allN0bb4EXcw7a3"
+uri = "file://attached_assets/Screenshot_20261201_145607_YourWorld_1796117190946.jpg"
+type = "image"
+title = "YourWorld video screen screenshot"
+description = "Existing 1080×2316 Android screenshot showing video details and recommendations."
+logical_id = "1020004b-1902-480b-bc64-1942d27a496b"
+content_hash = "sha256:160f8577145ddce01f8869ec5d755c7b08ce1d56148bdd77597fd04cf7182d1a"
+size = 484082
+mtime_ms = 1796117194476
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/1020004b-1902-480b-bc64-1942d27a496b/5ded3800-65f6-4665-b4cf-537ce5bd3df1"
+storage_version_token = "1796141311818330"
+content_type = "image/jpeg"
