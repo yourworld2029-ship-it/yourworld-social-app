@@ -310,7 +310,7 @@ export async function fetchProfilePostsPage(
         .filter((id): id is string => typeof id === "string" && id.length > 0),
     ),
   ];
-  let collaboratorPosts: DbPost[] = [];
+  const collaboratorPosts: DbPost[] = [];
   for (let offset = 0; offset < collaboratorPostIds.length; offset += 100) {
     const data = await readAllProfileRows((from, to) => defaultClient
       .from("posts")

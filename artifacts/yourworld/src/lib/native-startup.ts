@@ -10,7 +10,6 @@ export function notifyNativeStartupReady() {
   if (reported || watching || !Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
   watching = true;
   const observer = new MutationObserver(checkContent);
-  let watchdog: ReturnType<typeof setTimeout> | undefined;
   function stopWatching() {
     observer.disconnect();
     clearTimeout(watchdog);
@@ -35,7 +34,7 @@ export function notifyNativeStartupReady() {
     attributeFilter: ["data-native-feed-ready"],
   });
   // Match Android's existing failure watchdog; never retain an observer forever.
-  watchdog = setTimeout(stopWatching, 8000);
+  const watchdog = setTimeout(stopWatching, 8000);
   window.addEventListener("pagehide", stopWatching, { once: true });
   checkContent();
 }

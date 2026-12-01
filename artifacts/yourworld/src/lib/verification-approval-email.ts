@@ -60,7 +60,7 @@ export function sportsMonetizationQuotaTier(
 }
 
 export function cleanVerificationBadgeTitle(title: string) {
-  return title.replace(/\s*[🎖️⚔️🛡️🇮🇳]+$/u, "").trim();
+  return title.replace(/\s*(?:🎖️|⚔️|🛡️|🇮🇳)+$/u, "").trim();
 }
 
 function monetizationQuotaCopy(tier: MonetizationQuotaTier) {

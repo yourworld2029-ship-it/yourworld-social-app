@@ -157,7 +157,7 @@ function buildSnapshot(): AdaptivePerformanceSnapshot {
   const hasRecentMediaBandwidth =
     mediaBandwidthBps !== null &&
     now - mediaBandwidthSampleAt <= MEDIA_BANDWIDTH_SAMPLE_TTL_MS;
-  let quality = applyObservedMediaNetworkQuality(baseQuality, {
+  const quality = applyObservedMediaNetworkQuality(baseQuality, {
     bandwidthBps: hasRecentMediaBandwidth ? mediaBandwidthBps : null,
     sampleAgeMs: hasRecentMediaBandwidth
       ? now - mediaBandwidthSampleAt

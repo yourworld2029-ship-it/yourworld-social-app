@@ -831,9 +831,8 @@ export async function validateSportsIntroductionVideo(file: File) {
         video.preload = "metadata";
         video.muted = true;
         video.playsInline = true;
-        let timeout: number | undefined;
         const cleanup = () => {
-          if (timeout !== undefined) window.clearTimeout(timeout);
+          window.clearTimeout(timeout);
           video.removeEventListener("loadedmetadata", onMetadata);
           video.removeEventListener("error", onError);
           video.pause();
@@ -857,7 +856,7 @@ export async function validateSportsIntroductionVideo(file: File) {
           cleanup();
           reject(new Error("This video duration could not be read."));
         };
-        timeout = window.setTimeout(onTimeout, 15000);
+        const timeout = window.setTimeout(onTimeout, 15000);
         video.addEventListener("loadedmetadata", onMetadata, { once: true });
         video.addEventListener("error", onError, { once: true });
         video.src = previewUrl;
