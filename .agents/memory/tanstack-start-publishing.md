@@ -20,3 +20,9 @@ When production SSR fails its root health check with a generated router `TypeErr
 **Why:** The generated SSR router had a circular chunk import that caused `GET /` to return 500 even though all build steps completed. Disabling SSR chunk splitting removed the cycle and restored a 200 response while leaving the browser bundle split.
 
 **How to apply:** Reproduce with the artifact's production run command locally, inspect the generated SSR module imports, then configure `output.codeSplitting = false` only for the SSR build and verify `GET /` returns SSR HTML with status 200.
+
+Keep production build outputs and runtime dependencies out of publishing ignore rules, even when reducing an oversized image.
+
+**Why:** Excluding `.output`, API `dist`, and `node_modules` during image-size cleanup was followed by a publish that built successfully but failed startup readiness; both production services responded successfully locally with those files available.
+
+**How to apply:** Exclude local Git history, Android/tool caches, and test media instead. Preserve generated server entries and their dependency trees; verify both web and API production health routes before requesting a new publish.
