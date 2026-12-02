@@ -798,3 +798,17 @@ mtime_ms = 1796142546207
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/0505aebd-5cea-49d8-b3a8-f63917c17ee3/43045e86-5fb5-44dd-8763-1d6d0de2e842"
 storage_version_token = "1796142668127562"
 content_type = "image/png"
+
+[[outputs]]
+id = "ZqVyHYx2fJDLMQtGgdAO3"
+uri = "file://generated-artifacts/android-release/yourworld-v497-download.html"
+type = "html"
+title = "Download YourWorld Android AAB"
+description = "Open this download page and tap Download AAB to save the signed Play Store bundle."
+logical_id = "6862fd62-41a6-4a76-944f-381144228622"
+content_hash = "sha256:c49b18fd55ba009df8f1484e2c1b24eb796d06772239c998eff05ceb3b27a1de"
+size = 13106794
+mtime_ms = 1796191128661
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/6862fd62-41a6-4a76-944f-381144228622/2cabec03-ec46-4546-80de-e41ddc560aba"
+storage_version_token = "1796191139199038"
+content_type = "text/html"
