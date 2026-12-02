@@ -4,8 +4,30 @@
 # No need to store the pnpm store twice.
 .local
 
+# Exclude workspace history, caches, and installed packages; publishing installs
+# dependencies from the lockfile and does not need these local copies.
+.git/
+.cache/
+.config/
+.gradle/
+.upm/
+node_modules/
+**/node_modules/
+
+# Exclude generated build output; the production build recreates it.
+/artifacts/yourworld/.output/
+/artifacts/yourworld/android/.gradle/
+/artifacts/yourworld/android/app/build/
+/artifacts/yourworld/android/build/
+/artifacts/api-server/dist/
+/artifacts/mockup-sandbox/dist/
+
+# Uploaded review/test media is not referenced by the production app.
+/attached_assets/
+
 # Do not package generated debug APKs into deployments.
 /artifacts/yourworld/public/downloads/*.apk
 /artifacts/yourworld/public/downloads/*.aab
+/artifacts/yourworld/public/internal-test-downloads/
 /generated-artifacts/
 /artifacts/yourworld/android/.kotlin/
