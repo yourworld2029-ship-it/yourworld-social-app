@@ -854,3 +854,31 @@ mtime_ms = 1796225951594
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/39d85221-318b-466d-863b-bd87559f5d54/e14da1a7-763c-440c-bd94-11820f77c3f2"
 storage_version_token = "1796226002622586"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "elHmL1C5QcxKE60QNZbaV"
+uri = "file://generated-artifacts/email-preview/premium-payout-with-logo.png"
+type = "image"
+title = "YourWorld logo ke saath premium preview"
+description = "Original YourWorld logo, purple header, refined typography and payout summary. Dummy only."
+logical_id = "8819b5f8-6699-46f4-b219-4136c12ccf1b"
+content_hash = "sha256:d517bfa05fcf3d93ff263946d7af9c4be850843e971fb34b60515f1c8b452a81"
+size = 202881
+mtime_ms = 1796226309300
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/8819b5f8-6699-46f4-b219-4136c12ccf1b/c9928bb0-f682-4430-b906-69a297700a8b"
+storage_version_token = "1796226331467948"
+content_type = "image/png"
+
+[[outputs]]
+id = "wjApUvhVukXiyfz4kGd9o"
+uri = "file://generated-artifacts/email-preview/premium-payout-with-logo.pdf"
+type = "pdf"
+title = "Logo wala premium payout PDF"
+description = "Downloadable dummy PDF. Platform amount hidden; percentage and creator tax breakdown retained."
+logical_id = "fd86c494-e060-4b19-89e0-1075eb8ec738"
+content_hash = "sha256:f975b2ae111066d0a456ddbe266930f5177e4bc169267365883055f3734d0b4e"
+size = 565042
+mtime_ms = 1796226309304
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/fd86c494-e060-4b19-89e0-1075eb8ec738/7e0fd06f-d355-4626-ad4b-03016193ed59"
+storage_version_token = "1796226332873998"
+content_type = "application/pdf"
