@@ -826,3 +826,31 @@ mtime_ms = 1796224921707
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/821d7124-b085-4e97-b49d-c0daf4d11232/58b93209-a30a-47a5-8ecd-32ceda2c0746"
 storage_version_token = "1796224943440485"
 content_type = "image/png"
+
+[[outputs]]
+id = "ikte5QAVLNxyXnfzHPnes"
+uri = "file://generated-artifacts/email-preview/premium-payout-statement-dummy.png"
+type = "image"
+title = "Premium payout PDF — dummy pic"
+description = "Platform share sirf percentage mein; creator earnings, tax aur net payout sample ke saath."
+logical_id = "4979932e-a5d1-4a3d-951c-cbdb96272b00"
+content_hash = "sha256:aa2ffb36c4082f8080958500e36281a1a638c37874cc65a2697ccf6a986ba855"
+size = 101479
+mtime_ms = 1796225951590
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/4979932e-a5d1-4a3d-951c-cbdb96272b00/394220c5-0735-4601-8a22-22b2800fa7ee"
+storage_version_token = "1796226001222474"
+content_type = "image/png"
+
+[[outputs]]
+id = "OFyLuzGRgxQbYwf2iv4ac"
+uri = "file://generated-artifacts/email-preview/premium-payout-statement-dummy.pdf"
+type = "pdf"
+title = "Premium payout — sample PDF"
+description = "Downloadable dummy only. No real payment, tax deposit or email delivery is confirmed."
+logical_id = "39d85221-318b-466d-863b-bd87559f5d54"
+content_hash = "sha256:1dc365e1a1ef4739ff3b44ba471f01229da472d4d55383967d67aab3ae66dcb2"
+size = 61604
+mtime_ms = 1796225951594
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/39d85221-318b-466d-863b-bd87559f5d54/e14da1a7-763c-440c-bd94-11820f77c3f2"
+storage_version_token = "1796226002622586"
+content_type = "application/pdf"

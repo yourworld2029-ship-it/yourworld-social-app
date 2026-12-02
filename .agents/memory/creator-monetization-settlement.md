@@ -9,6 +9,14 @@ Direct Course/VIP earnings use the base price as the settlement base: buyers pay
 
 **How to apply:** Keep the database earning trigger/RPC authoritative for settlement, preserve creator-facing net-only labels, and require `terms_accepted_at` for both payout requests and payout-detail writes.
 
+## Creator payout statement presentation
+
+Creator payout PDFs should show the platform share only as a percentage, never as a currency amount; show the creator's payout and tax deductions. The user wants a PDF emailed for every payout, with a premium dummy shown before implementation.
+
+**Why:** The user explicitly requested creator-facing statements that do not display the app's payment amount.
+
+**How to apply:** Preserve existing settlement rules and unrelated features. Treat the dummy as a design proposal, not proof that automatic delivery has been implemented.
+
 ## Country-specific payout currency and manual USD processing
 
 Payout currency follows the saved profile country: India uses INR, non-India uses USD, and the wallet shows only the profile's currency. Earnings in another currency are not mixed into the displayed balance or silently converted. Payout requests use the fixed monthly 1st–5th window. USD transfers remain manual; an MFA-protected admin records an external transfer reference. No Stripe or automatic USD transfer provider is connected.
