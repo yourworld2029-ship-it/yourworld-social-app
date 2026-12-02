@@ -812,3 +812,17 @@ mtime_ms = 1796191128661
 storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/6862fd62-41a6-4a76-944f-381144228622/2cabec03-ec46-4546-80de-e41ddc560aba"
 storage_version_token = "1796191139199038"
 content_type = "text/html"
+
+[[outputs]]
+id = "aZS9JxaBAdQ8hYo__SEpE"
+uri = "file://generated-artifacts/email-preview/legacy-payout-email.png"
+type = "image"
+title = "Purani payout email — dummy preview"
+description = "Removed legacy template ka original message, dummy statement ID ke saath. Koi email ya payment nahi bheja gaya."
+logical_id = "821d7124-b085-4e97-b49d-c0daf4d11232"
+content_hash = "sha256:24bbdec4537488be4b0adab8bc404517806514b0523f2d452b405c813f086c20"
+size = 83005
+mtime_ms = 1796224921707
+storage_uri = "gcs://replit-rams-assets-pike/rams/assets/repl:d48a5d16-ca1f-48d5-bfeb-3d8ebf665d4f/821d7124-b085-4e97-b49d-c0daf4d11232/58b93209-a30a-47a5-8ecd-32ceda2c0746"
+storage_version_token = "1796224943440485"
+content_type = "image/png"
