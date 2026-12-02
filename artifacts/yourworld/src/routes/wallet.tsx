@@ -193,6 +193,19 @@ function getIndianMobileDigits(value: string) {
     : digits.slice(-10);
 }
 
+function payoutActionErrorMessage(error: unknown, fallback: string) {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "object" && error !== null && "message" in error
+        ? String(error.message)
+        : "";
+  if (/network|failed to fetch|fetch failed|timeout|connection|load failed/i.test(message)) {
+    return "Network error. Check your connection and try again.";
+  }
+  return message || fallback;
+}
+
 async function uploadIndianPayoutDocument(
   userId: string,
   kind: "bank-passbook" | "pan-card",
@@ -318,6 +331,9 @@ function WalletPage() {
   const [saving, setSaving] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [walletLoading, setWalletLoading] = useState(true);
+  const [walletLoadError, setWalletLoadError] = useState<string | null>(null);
+  const [walletReloadKey, setWalletReloadKey] = useState(0);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [indiaPayoutDeclarationAccepted, setIndiaPayoutDeclarationAccepted] = useState(false);
   const [payoutPreviewRequested, setPayoutPreviewRequested] = useState(false);
@@ -337,20 +353,33 @@ function WalletPage() {
     setIndiaPayoutDeclarationAccepted(false);
     setInternationalDetails(emptyInternationalPayoutForm);
     setInternationalReviewReason(null);
+    setGross({ ads: 0, course: 0, vip: 0 });
+    setVideoNet(0);
+    setPayouts([]);
+    setWalletLoadError(null);
+    setWalletLoading(Boolean(uid));
     if (!uid) return;
     let alive = true;
     (async () => {
-      const [
-        { data: earnings },
-        { data: allEarnings },
-        { data: det },
-        { data: payoutHistory },
-        { count: followerCount },
-        { data: myPosts },
-        { data: watchHours },
-        { data: nationalAwardVerification, error: nationalAwardError },
-        { data: profileCountry },
-      ] = await Promise.all([
+      try {
+        const payoutSensitiveRpc = supabase as unknown as {
+          rpc: (functionName: string) => Promise<{
+            data: unknown;
+            error: { message: string } | null;
+          }>;
+        };
+        const [
+          earningsResult,
+          allEarningsResult,
+          payoutProfileResult,
+          payoutSensitiveResult,
+          payoutHistoryResult,
+          followerResult,
+          postsResult,
+          watchHoursResult,
+          nationalAwardResult,
+          countryResult,
+        ] = await Promise.all([
           supabase
             .from("creator_earnings")
             .select("source, gross_amount, creator_amount, currency, moderation_hold_status")
@@ -363,7 +392,14 @@ function WalletPage() {
               "source, gross_amount, creator_amount, currency, payout_id, moderation_hold_status",
             )
             .eq("user_id", uid),
-          supabase.from("creator_payout_profiles").select("*").eq("user_id", uid).maybeSingle(),
+          supabase
+            .from("creator_payout_profiles")
+            .select(
+              "user_id,email,upi_id,ifsc,holder_name,date_of_birth,mobile_number,bank_passbook_path,pan_card_path,bank_name,swift_bic,bank_country,payout_currency,payout_schedule,kyc_status,monetization_eligible,terms_accepted_at,updated_at",
+            )
+            .eq("user_id", uid)
+            .maybeSingle(),
+          payoutSensitiveRpc.rpc("get_my_creator_payout_sensitive_details"),
           supabase
             .from("payout_requests")
             .select("*")
@@ -385,85 +421,99 @@ function WalletPage() {
             .maybeSingle(),
           supabase.from("profiles").select("country").eq("id", uid).maybeSingle(),
         ]);
-      if (!alive) return;
-      if (nationalAwardError) {
-        console.error("Could not load National Award status for monetization eligibility", nationalAwardError);
-      }
-      setNationalAwardApproved(
-        !nationalAwardError && nationalAwardVerification?.review_status === "approved",
-      );
-      const savedCountry = String(profileCountry?.country ?? "");
-      const activeCurrency = payoutCurrencyForCountry(savedCountry);
-      setCountry(savedCountry);
-      const next: GrossBySource = { ads: 0, course: 0, vip: 0 };
-      const activeEarnings = (earnings ?? []) as Array<{
-        source: string;
-        gross_amount: number | string | null;
-        creator_amount?: number | string | null;
-        currency?: string | null;
-        moderation_hold_status?: string | null;
-      }>;
-      const availableEarnings = activeEarnings.filter(
-        (row) => row.moderation_hold_status !== "held",
-      );
-      const currentCurrencyEarnings = earningsForCurrency(availableEarnings, activeCurrency);
-      for (const row of currentCurrencyEarnings) {
-        const key = row.source as keyof GrossBySource;
-        if (key in next) next[key] += Number(row.gross_amount ?? 0);
-      }
-      setGross(next);
-      const unpaidVideoNet = currentCurrencyEarnings.reduce((sum, row) => {
-        return row.source === "video" ? sum + Number(row.creator_amount ?? 0) : sum;
-      }, 0);
-      setVideoNet(round2(unpaidVideoNet));
+        const queryError = [
+          earningsResult.error,
+          allEarningsResult.error,
+          payoutProfileResult.error,
+          payoutSensitiveResult.error,
+          payoutHistoryResult.error,
+          followerResult.error,
+          postsResult.error,
+          watchHoursResult.error,
+          nationalAwardResult.error,
+          countryResult.error,
+        ].find(Boolean);
+        if (queryError) throw new Error(queryError.message);
+        if (!alive) return;
 
-      const typedAllEarnings = (allEarnings ?? []) as Array<{
-        source: string;
-        gross_amount?: number | string | null;
-        creator_amount?: number | string | null;
-        currency?: string | null;
-        payout_id?: string | null;
-        moderation_hold_status?: string | null;
-      }>;
-      const currentCurrencyAllEarnings = earningsForCurrency(typedAllEarnings, activeCurrency);
-      const heldBalance = currentCurrencyAllEarnings.reduce((sum, row) => {
-        return row.moderation_hold_status === "held" && !row.payout_id
-          ? sum + Number(row.creator_amount ?? 0)
-          : sum;
-      }, 0);
-      setHeldEarnings(round2(heldBalance));
-
-      if (det) {
-        setDetails({
-          creator_email: det.email ?? "",
-          bank_account: det.account_number ?? "",
-          confirm_bank_account: "",
-          ifsc_code: det.ifsc ?? "",
-          account_holder: det.holder_name ?? "",
-          pan_number: det.pan_number ?? "",
-          date_of_birth: det.date_of_birth ?? "",
-          mobile_number: getIndianMobileDigits(det.mobile_number ?? ""),
-          bank_passbook_path: det.bank_passbook_path ?? "",
-          pan_card_path: det.pan_card_path ?? "",
-          bank_name: det.bank_name ?? "",
-          swift_bic: det.swift_bic ?? "",
-        });
-        setKycStatus(
-          det.kyc_status === "verified" || det.kyc_status === "rejected"
-            ? det.kyc_status
-            : "pending",
+        const savedCountry = String(countryResult.data?.country ?? "");
+        const activeCurrency = payoutCurrencyForCountry(savedCountry);
+        setCountry(savedCountry);
+        setNationalAwardApproved(nationalAwardResult.data?.review_status === "approved");
+        const next: GrossBySource = { ads: 0, course: 0, vip: 0 };
+        const activeEarnings = (earningsResult.data ?? []) as Array<{
+          source: string;
+          gross_amount: number | string | null;
+          creator_amount?: number | string | null;
+          currency?: string | null;
+          moderation_hold_status?: string | null;
+        }>;
+        const availableEarnings = activeEarnings.filter(
+          (row) => row.moderation_hold_status !== "held",
         );
-        setEligible(Boolean(det.monetization_eligible));
-        setTermsAccepted(Boolean(det.terms_accepted_at));
-      } else {
-        setDetails((d) => ({ ...d, creator_email: user?.email ?? "" }));
-        setKycStatus("pending");
-        setTermsAccepted(false);
-      }
-      setPayouts((payoutHistory ?? []) as PayoutRequestRow[]);
+        const currentCurrencyEarnings = earningsForCurrency(availableEarnings, activeCurrency);
+        for (const row of currentCurrencyEarnings) {
+          const key = row.source as keyof GrossBySource;
+          if (key in next) next[key] += Number(row.gross_amount ?? 0);
+        }
+        setGross(next);
+        const unpaidVideoNet = currentCurrencyEarnings.reduce((sum, row) => {
+          return row.source === "video" ? sum + Number(row.creator_amount ?? 0) : sum;
+        }, 0);
+        setVideoNet(round2(unpaidVideoNet));
 
-      if (activeCurrency === "USD") {
-        try {
+        const typedAllEarnings = (allEarningsResult.data ?? []) as Array<{
+          source: string;
+          gross_amount?: number | string | null;
+          creator_amount?: number | string | null;
+          currency?: string | null;
+          payout_id?: string | null;
+          moderation_hold_status?: string | null;
+        }>;
+        const currentCurrencyAllEarnings = earningsForCurrency(typedAllEarnings, activeCurrency);
+        const heldBalance = currentCurrencyAllEarnings.reduce((sum, row) => {
+          return row.moderation_hold_status === "held" && !row.payout_id
+            ? sum + Number(row.creator_amount ?? 0)
+            : sum;
+        }, 0);
+        setHeldEarnings(round2(heldBalance));
+
+        const det = payoutProfileResult.data;
+        const sensitiveDetails = payoutSensitiveResult.data as {
+          accountNumber?: string | null;
+          panNumber?: string | null;
+        } | null;
+        if (det) {
+          setDetails({
+            creator_email: det.email ?? "",
+            bank_account: sensitiveDetails?.accountNumber ?? "",
+            confirm_bank_account: "",
+            ifsc_code: det.ifsc ?? "",
+            account_holder: det.holder_name ?? "",
+            pan_number: sensitiveDetails?.panNumber ?? "",
+            date_of_birth: det.date_of_birth ?? "",
+            mobile_number: getIndianMobileDigits(det.mobile_number ?? ""),
+            bank_passbook_path: det.bank_passbook_path ?? "",
+            pan_card_path: det.pan_card_path ?? "",
+            bank_name: det.bank_name ?? "",
+            swift_bic: det.swift_bic ?? "",
+          });
+          setKycStatus(
+            det.kyc_status === "verified" || det.kyc_status === "rejected"
+              ? det.kyc_status
+              : "pending",
+          );
+          setEligible(Boolean(det.monetization_eligible));
+          setTermsAccepted(Boolean(det.terms_accepted_at));
+        } else {
+          setDetails({ ...emptyDetails, creator_email: user?.email ?? "" });
+          setKycStatus("pending");
+          setEligible(false);
+          setTermsAccepted(false);
+        }
+        setPayouts((payoutHistoryResult.data ?? []) as PayoutRequestRow[]);
+
+        if (activeCurrency === "USD") {
           const { profile: internationalProfile } = await loadInternationalPayout({});
           if (!alive) return;
           if (internationalProfile) {
@@ -498,42 +548,48 @@ function WalletPage() {
             setKycStatus("pending");
             setInternationalReviewReason(null);
           }
-        } catch (internationalLoadError) {
-          console.error("Could not load international payout details", internationalLoadError);
+        } else {
           setInternationalDetails(emptyInternationalPayoutForm);
-          setKycStatus("pending");
           setInternationalReviewReason(null);
-          toast.error("Could not load saved international payout details. Please retry.");
         }
-      } else {
-        setInternationalDetails(emptyInternationalPayoutForm);
-        setInternationalReviewReason(null);
-      }
-      setCountryLoaded(true);
 
-      let videoViews = 0;
-      for (const p of myPosts ?? []) {
-        const kind = postKind(p);
-        if (kind === "video") {
-          videoViews += Number(p.views_count ?? p.views ?? 0);
+        let videoViews = 0;
+        for (const p of postsResult.data ?? []) {
+          if (postKind(p) === "video") {
+            videoViews += Number(p.views_count ?? p.views ?? 0);
+          }
         }
+        const rawWatchHours =
+          typeof watchHoursResult.data === "number"
+            ? watchHoursResult.data
+            : Number(
+                (watchHoursResult.data as { watch_hours?: number } | null)?.watch_hours ?? 0,
+              );
+        setStats({
+          followers: Number(followerResult.count ?? 0),
+          watchHours: Number.isFinite(rawWatchHours)
+            ? Math.round(Math.max(0, rawWatchHours) * 100) / 100
+            : 0,
+          videoViews,
+        });
+        setWalletLoadError(null);
+        setCountryLoaded(true);
+      } catch (loadError) {
+        console.error("Could not load monetization wallet data", loadError);
+        if (alive) {
+          setWalletLoadError(
+            "Could not load your wallet information. Check your connection and try again. Your balance has not been changed.",
+          );
+          setCountryLoaded(false);
+        }
+      } finally {
+        if (alive) setWalletLoading(false);
       }
-      const rawWatchHours =
-        typeof watchHours === "number"
-          ? watchHours
-          : Number((watchHours as { watch_hours?: number } | null)?.watch_hours ?? 0);
-      setStats({
-        followers: Number(followerCount ?? 0),
-        watchHours: Number.isFinite(rawWatchHours)
-          ? Math.round(Math.max(0, rawWatchHours) * 100) / 100
-          : 0,
-        videoViews,
-      });
     })();
     return () => {
       alive = false;
     };
-  }, [loadInternationalPayout, user?.id, user?.email]);
+  }, [loadInternationalPayout, user?.id, user?.email, walletReloadKey]);
 
   useEffect(() => {
     const uid = user?.id;
@@ -729,7 +785,7 @@ function WalletPage() {
         );
       } catch (error) {
         await removeUsPayoutDocuments(uploadedUsPaths);
-        toast.error(error instanceof Error ? error.message : "Could not save payout details");
+        toast.error(payoutActionErrorMessage(error, "Could not save payout details."));
       } finally {
         setSaving(false);
       }
@@ -844,7 +900,7 @@ function WalletPage() {
       );
     } catch (error) {
       await removeIndianPayoutDocuments(uploadedPaths);
-      toast.error(error instanceof Error ? error.message : "Could not save payout details");
+      toast.error(payoutActionErrorMessage(error, "Could not save payout details."));
     } finally {
       setSaving(false);
     }
@@ -857,37 +913,42 @@ function WalletPage() {
       return;
     }
     setApplying(true);
-    const { error } = await supabase
-      .from("creator_payout_profiles")
-      .upsert(
-        {
-          user_id: user.id,
-          email: details.creator_email,
-          account_number: details.bank_account,
-          ifsc: details.ifsc_code,
-          holder_name: details.account_holder,
-          pan_number: details.pan_number,
-          payout_currency: payoutCurrency,
-          bank_name: details.bank_name,
-          swift_bic: details.swift_bic,
-          bank_country: country,
-          payout_schedule: "monthly_1_5" satisfies PayoutSchedule,
-          kyc_status: kycStatus,
-          monetization_eligible: true,
-          terms_accepted_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" },
-      );
-    setApplying(false);
-    if (error) return toast.error(error.message);
-    setEligible(true);
-    toast.success("Monetization unlocked — welcome to the program!");
-    void sendMonetizationChecklist({})
-      .then((result) => {
-        if (!result.sent) toast.error(`Eligibility saved, but the email was not sent. ${result.reason}`);
-      })
-      .catch(() => toast.error("Eligibility was saved, but the checklist email could not be sent."));
+    try {
+      const { error } = await supabase
+        .from("creator_payout_profiles")
+        .upsert(
+          {
+            user_id: user.id,
+            email: details.creator_email,
+            account_number: details.bank_account,
+            ifsc: details.ifsc_code,
+            holder_name: details.account_holder,
+            pan_number: details.pan_number,
+            payout_currency: payoutCurrency,
+            bank_name: details.bank_name,
+            swift_bic: details.swift_bic,
+            bank_country: country,
+            payout_schedule: "monthly_1_5" satisfies PayoutSchedule,
+            kyc_status: kycStatus,
+            monetization_eligible: true,
+            terms_accepted_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id" },
+        );
+      if (error) throw error;
+      setEligible(true);
+      toast.success("Monetization unlocked — welcome to the program!");
+      void sendMonetizationChecklist({})
+        .then((result) => {
+          if (!result.sent) toast.error(`Eligibility saved, but the email was not sent. ${result.reason}`);
+        })
+        .catch(() => toast.error("Eligibility was saved, but the checklist email could not be sent."));
+    } catch (error) {
+      toast.error(payoutActionErrorMessage(error, "Could not apply for monetization."));
+    } finally {
+      setApplying(false);
+    }
   };
 
   const withdraw = async () => {
@@ -912,7 +973,7 @@ function WalletPage() {
       setVideoNet(0);
       toast.success("Payout request submitted. It will be reviewed in the monthly 1–5 window.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Payout failed");
+      toast.error(payoutActionErrorMessage(e, "Payout request failed."));
     } finally {
       setProcessing(false);
     }
@@ -947,6 +1008,35 @@ function WalletPage() {
       </header>
 
       <div className="space-y-4 p-4">
+        {walletLoading ? (
+          <section
+            role="status"
+            className="rounded-2xl border border-zinc-800 bg-[#141418] p-4 text-sm text-zinc-300"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Loader2 className="animate-spin" size={16} />
+              Loading wallet information…
+            </span>
+          </section>
+        ) : walletLoadError ? (
+          <section
+            role="alert"
+            data-testid="status-wallet-load-error"
+            className="rounded-2xl border border-amber-400/30 bg-amber-400/[0.07] p-4"
+          >
+            <p className="text-sm font-semibold text-amber-100">Wallet data is unavailable</p>
+            <p className="pt-1 text-xs leading-relaxed text-amber-100/75">{walletLoadError}</p>
+            <button
+              type="button"
+              data-testid="button-retry-wallet-load"
+              onClick={() => setWalletReloadKey((key) => key + 1)}
+              className="mt-3 rounded-xl border border-amber-200/30 px-3 py-2 text-xs font-semibold text-amber-100"
+            >
+              Retry
+            </button>
+          </section>
+        ) : (
+          <>
         {previewMode ? (
           <section className="rounded-2xl border border-indigo-400/30 bg-indigo-400/10 p-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2082,6 +2172,8 @@ function WalletPage() {
                 quarter and will be listed in this section.
               </p>
             </section>
+          </>
+        )}
           </>
         )}
       </div>

@@ -1156,19 +1156,29 @@ export const listAdminPayoutRequests = createServerFn({ method: "POST" })
         .map((row) => String(row.user_id ?? ""))
         .filter(Boolean),
     )];
+    const indiaUserIds = [...new Set(
+      rows
+        .filter((row) => row.currency !== "USD")
+        .map((row) => String(row.user_id ?? ""))
+        .filter(Boolean),
+    )];
     const rpcClient = context.supabase as unknown as AdminRpcClient;
     let profiles: Map<string, AdminProfile>;
     let payoutResult;
+    let indiaPayoutResult: { data: unknown; error: { message: string } | null };
     try {
-      [profiles, payoutResult] = await Promise.all([
+      [profiles, payoutResult, indiaPayoutResult] = await Promise.all([
         profileMap(admin, userIds),
         userIds.length
           ? admin
               .from("creator_payout_profiles")
               .select(
-                "user_id,holder_name,bank_name,account_number,ifsc,upi_id,swift_bic,bank_country",
+                "user_id,holder_name,bank_name,ifsc,upi_id,swift_bic,bank_country",
               )
               .in("user_id", userIds)
+          : Promise.resolve({ data: [], error: null }),
+        indiaUserIds.length
+          ? rpcClient.rpc("admin_get_creator_payout_accounts", { p_user_ids: indiaUserIds })
           : Promise.resolve({ data: [], error: null }),
       ]);
     } catch (loadError) {
@@ -1178,6 +1188,19 @@ export const listAdminPayoutRequests = createServerFn({ method: "POST" })
       };
     }
     if (payoutResult.error) return { requests: [], error: payoutResult.error.message };
+    if (indiaPayoutResult.error) {
+      return { requests: [], error: indiaPayoutResult.error.message };
+    }
+    if (indiaUserIds.length) {
+      await writeAudit(
+        admin,
+        context,
+        null,
+        "view_india_payout_payment_details",
+        "Viewed India payout destination details after Admin MFA",
+        { userCount: indiaUserIds.length },
+      );
+    }
     let internationalResult: { data: unknown; error: { message: string } | null };
     try {
       internationalResult = usdUserIds.length
@@ -1210,6 +1233,15 @@ export const listAdminPayoutRequests = createServerFn({ method: "POST" })
         },
       ]),
     );
+    const indiaPayoutAccounts = new Map(
+      (Array.isArray(indiaPayoutResult.data)
+        ? (indiaPayoutResult.data as Array<Record<string, unknown>>)
+        : []
+      ).map((row) => [
+        String(row.userId),
+        row.accountNumber ? String(row.accountNumber) : null,
+      ]),
+    );
     const payoutProfiles = new Map<string, NonNullable<AdminPayoutRequest["payoutProfile"]>>(
       ((payoutResult.data ?? []) as Array<Record<string, unknown>>).map((row) => [
         String(row.user_id),
@@ -1217,7 +1249,7 @@ export const listAdminPayoutRequests = createServerFn({ method: "POST" })
           holderName: row.holder_name ? String(row.holder_name) : null,
           legalName: null,
           bankName: row.bank_name ? String(row.bank_name) : null,
-          accountNumber: row.account_number ? String(row.account_number) : null,
+          accountNumber: indiaPayoutAccounts.get(String(row.user_id)) ?? null,
           ifsc: row.ifsc ? String(row.ifsc) : null,
           upiId: row.upi_id ? String(row.upi_id) : null,
           swiftBic: row.swift_bic ? String(row.swift_bic) : null,
