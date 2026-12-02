@@ -5,6 +5,7 @@ import { hasAdminConsoleAccess } from "@/lib/admin-access-policy";
 import { escapeEmailHtml, sendTransactionalEmail } from "@/lib/email.server";
 import { isUrgentChildSafetyReport } from "@/lib/moderation-policy";
 import { cloudflareStreamUidFromUrl } from "@/lib/cloudflare-stream-media";
+import { buildPayoutTransferEmail } from "@/lib/payout-transfer-email";
 
 type AdminClient = Awaited<ReturnType<typeof getAdminClient>>;
 type AdminRpcClient = {
@@ -1430,7 +1431,7 @@ export const resolveAdminPayoutRequest = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data) => resolvePayoutSchema.parse(data))
   .handler(async ({ data, context }) => {
-    await requireOwnerAdmin(context);
+    const admin = await requireOwnerAdmin(context);
     const db = context.supabase as unknown as {
       rpc: (
         functionName: string,
@@ -1444,5 +1445,42 @@ export const resolveAdminPayoutRequest = createServerFn({ method: "POST" })
       p_payment_reference: data.paymentReference,
     });
     if (error) throw new Error(error.message);
-    return { ok: true, action: data.action };
+    // The RPC locks pending requests and rejects repeat completion. Notify only
+    // after it succeeds; SMTP failure must never reverse a recorded transfer.
+    let emailSent = false;
+    let emailReason = "";
+    if (data.action === "completed") {
+      try {
+        const { data: payout, error: payoutError } = await admin
+          .from("payout_requests")
+          .select("user_id, net_amount, currency, status, admin_payment_reference")
+          .eq("id", data.requestId)
+          .single();
+        if (payoutError || !payout || payout.status !== "completed") {
+          throw new Error("The saved payout details could not be verified.");
+        }
+        const { data: recipient, error: recipientError } =
+          await admin.auth.admin.getUserById(payout.user_id);
+        if (recipientError || !recipient.user?.email || !recipient.user.email_confirmed_at) {
+          throw new Error("The creator has no available confirmed email address.");
+        }
+        const message = buildPayoutTransferEmail({
+          netAmount: Number(payout.net_amount),
+          currency: payout.currency,
+          reference: payout.admin_payment_reference ?? "",
+        });
+        const result = await sendTransactionalEmail({
+          to: recipient.user.email,
+          ...message,
+        });
+        emailSent = result.sent;
+        if (!result.sent) emailReason = result.reason;
+      } catch {
+        emailReason = "The creator notification could not be prepared or sent.";
+      }
+      if (!emailSent) {
+        console.warn("[payout-email] Transfer recorded, but notification was not sent.");
+      }
+    }
+    return { ok: true, action: data.action, emailSent, emailReason };
   });

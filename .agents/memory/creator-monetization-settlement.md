@@ -11,11 +11,11 @@ Direct Course/VIP earnings use the base price as the settlement base: buyers pay
 
 ## Creator payout statement presentation
 
-Creator payout PDFs should show the platform share only as a percentage, never as a currency amount; show the creator's payout and tax deductions. The user wants a PDF emailed for every payout, with a premium dummy shown before implementation.
+For now, use a simple payout email without a PDF, tax breakdown or platform share. Do not say the account was credited merely because an admin marked a manual transfer complete: say the payout was sent and bank processing may take time. Reserve credited wording for bank/provider-confirmed receipt.
 
-**Why:** The user explicitly requested creator-facing statements that do not display the app's payment amount.
+**Why:** After reviewing the PDF and tax implications, the user chose simple transfer notifications instead. An admin's manual completion is not evidence of bank credit.
 
-**How to apply:** Preserve existing settlement rules and unrelated features. Treat the dummy as a design proposal, not proof that automatic delivery has been implemented.
+**How to apply:** Keep tax calculations and statutory obligations separate from email presentation. If PDF statements are requested again, show the platform share as a percentage only, not a currency amount.
 
 ## Country-specific payout currency and manual USD processing
 

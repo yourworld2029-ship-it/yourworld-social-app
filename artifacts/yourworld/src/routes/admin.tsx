@@ -1483,7 +1483,7 @@ function ManualPayoutQueue({
     }
     setBusyId(request.id);
     try {
-      await resolveAdminPayoutRequest({
+      const result = await resolveAdminPayoutRequest({
         data: {
           requestId: request.id,
           action,
@@ -1492,6 +1492,9 @@ function ManualPayoutQueue({
         },
       });
       toast.success(action === "completed" ? "Payout marked as paid." : "Payout failed; balance released.");
+      if (action === "completed" && !result.emailSent) {
+        toast.warning(`Payout saved, but the creator email was not sent. ${result.emailReason} Do not repeat the transfer.`);
+      }
       setReason((current) => ({ ...current, [request.id]: "" }));
       setReference((current) => ({ ...current, [request.id]: "" }));
       await load();
