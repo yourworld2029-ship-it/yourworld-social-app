@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Loader2, Mail, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { emailSecurityRequest } from "@/lib/email-security";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -28,6 +28,7 @@ export function TwoFactorSetupModal({
   const [otp, setOtp] = useState("");
   const [cooldown, setCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -35,6 +36,7 @@ export function TwoFactorSetupModal({
     setOtp("");
     setCooldown(0);
     setBusy(false);
+    setChallenge("");
   }, [open]);
 
   useEffect(() => {
@@ -54,10 +56,10 @@ export function TwoFactorSetupModal({
     }
     setBusy(true);
     try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email: normalizedEmail, options: { shouldCreateUser: false },
-      });
-      if (error) throw error;
+      const response = await emailSecurityRequest(challenge
+        ? { op: "resend", challenge }
+        : { op: "setup", email: normalizedEmail }, true);
+      if (response.challenge) setChallenge(response.challenge);
       setStep("otp");
       setOtp("");
       setCooldown(60);
@@ -80,23 +82,13 @@ export function TwoFactorSetupModal({
 
     setBusy(true);
     try {
-      const { error: verifyError } = await supabase.auth.verifyOtp({
-        email: email.trim().toLowerCase(), token, type: "email",
-      });
-      if (verifyError) {
-        toast.error("That verification code is invalid or expired");
-        return;
-      }
-      const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (userError || !userData.user) throw new Error("Your session could not be confirmed");
-      const { error: profileError } = await supabase.from("profiles")
-        .update({ two_factor_enabled: true }).eq("id", userData.user.id);
-      if (profileError) throw profileError;
+      const response = await emailSecurityRequest({ op: "enable", challenge, code: token }, true);
+      if (response.enabled !== true) throw new Error("Could not enable 2FA.");
       onOpenChange(false);
       onEnabled();
       toast.success("Two-factor authentication enabled");
-    } catch {
-      toast.error("Could not enable 2FA. Check your connection and try again.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not enable 2FA. Check your connection and try again.");
     } finally {
       setBusy(false);
     }

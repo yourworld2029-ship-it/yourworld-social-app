@@ -14,6 +14,7 @@ import { PasswordSecurityModal } from "@/components/yw/PasswordSecurityModal";
 import { clearAuthReturnTo, getAuthReturnTo } from "@/lib/auth-intents";
 import { normalizeReferralCode } from "@/lib/referral-code";
 import { getDeviceMinimumSignupAge, type SignupMinimumAge } from "@/lib/age-requirements";
+import { emailSecurityRequest, acceptEmailSession, rememberEmailChallenge } from "@/lib/email-security";
 
 type AuthSearch = {
   redirect?: string;
@@ -202,6 +203,22 @@ function AuthPage() {
     let alive = true;
     void (async () => {
       try {
+        const callbackUrl = new URL(window.location.href);
+        const fragment = new URLSearchParams(callbackUrl.hash.slice(1));
+        const callbackError = fragment.get("error_description") || callbackUrl.searchParams.get("error_description") || "";
+        const proof = /YW_EMAIL_2FA_REQUIRED:([0-9a-f-]{36}\.[0-9]{10}\.[0-9a-f]{32}\.[0-9a-f]{64})/.exec(callbackError)?.[1];
+        if (proof) {
+          callbackUrl.hash = "";
+          callbackUrl.searchParams.delete("error");
+          callbackUrl.searchParams.delete("error_code");
+          callbackUrl.searchParams.delete("error_description");
+          window.history.replaceState(null, "", callbackUrl.pathname + callbackUrl.search);
+          const response = await emailSecurityRequest({ op: "proof", proof });
+          if (!response.challenge || !response.email) throw new Error("Could not continue sign-in.");
+          rememberEmailChallenge({ challenge: response.challenge, email: response.email, cooldown: 60 });
+          if (alive) await navigate({ to: "/verify-2fa", search: { email: response.email, redirect: getAuthReturnTo(redirect) }, replace: true });
+          return;
+        }
         const { data } = await supabase.auth.getSession();
         if (alive && data.session) {
           await finishAuthentication(referralSignup, socialSignup);
@@ -306,8 +323,25 @@ function AuthPage() {
     setLoading(true);
 
     try {
-      const { data, error } = mode === "signup"
-        ? await supabase.auth.signUp({
+      if (mode === "signin") {
+        const response = await emailSecurityRequest({ op: "password", email: normalizedEmail, password });
+        if (response.challenge && response.email) {
+          rememberEmailChallenge({ challenge: response.challenge, email: response.email, cooldown: 60 });
+          toast.success("Enter the 6-digit code sent to your email");
+          await navigate({
+            to: "/verify-2fa",
+            search: { email: response.email, redirect: getAuthReturnTo(redirect) },
+            replace: true,
+          });
+          return;
+        }
+        await acceptEmailSession(response.session);
+        trackEvent("auth_completed", { method: "email", mode });
+        toast.success("Welcome back.");
+        await finishAuthentication();
+        return;
+      }
+      const { data, error } = await supabase.auth.signUp({
             email: normalizedEmail,
             password,
             options: {
@@ -317,10 +351,6 @@ function AuthPage() {
               },
               emailRedirectTo: emailConfirmationRedirect(),
             },
-          })
-        : await supabase.auth.signInWithPassword({
-            email: normalizedEmail,
-            password,
           });
 
       if (error) {
@@ -343,44 +373,6 @@ function AuthPage() {
         return;
       }
 
-      if (mode === "signin" && data.session) {
-        const { data: profile, error: profileError } = await supabase
-          .from("profiles")
-          .select("two_factor_enabled")
-          .eq("id", data.session.user.id)
-          .maybeSingle();
-
-        if (profileError) {
-          await supabase.auth.signOut({ scope: "local" });
-          toast.error("Could not verify your account security settings");
-          return;
-        }
-
-        if (profile?.two_factor_enabled === true) {
-          // Password validation has succeeded, but do not retain its session.
-          // The OTP flow creates the final session only after the second factor.
-          await supabase.auth.signOut({ scope: "local" });
-          const { error: otpError } = await supabase.auth.signInWithOtp({
-            email: normalizedEmail,
-            options: { shouldCreateUser: false },
-          });
-          if (otpError) {
-            toast.error(otpError.message || "Could not send your 2FA code");
-            return;
-          }
-          toast.success("Enter the 6-digit code sent to your email");
-          await navigate({
-            to: "/verify-2fa",
-            search: {
-              email: normalizedEmail,
-              redirect: getAuthReturnTo(redirect),
-            },
-            replace: true,
-          });
-          return;
-        }
-      }
-
       if (mode === "signup") {
         trackEvent("account_created", {
           method: "email",
@@ -391,6 +383,7 @@ function AuthPage() {
       toast.success("Welcome back.");
       await finishAuthentication(mode === "signup" && Boolean(referralCode));
     } catch (error) {
+      if (error instanceof Error && /email not confirmed/i.test(error.message)) setConfirmationPending(true);
       toast.error(error instanceof Error ? error.message : "Authentication request failed.");
     } finally {
       setLoading(false);

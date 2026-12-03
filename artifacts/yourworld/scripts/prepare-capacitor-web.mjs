@@ -40,11 +40,13 @@ async function copyPublicAssets(sourceDir, targetDir, isRoot = false) {
 
 async function copyLatestAndroidApkToWebOutput() {
   const downloadsDir = join(publicDir, "downloads");
-  const entries = await readdir(downloadsDir, { withFileTypes: true });
+  let entries;
+  try { entries = await readdir(downloadsDir, { withFileTypes: true }); }
+  catch (error) { if (error.code === "ENOENT") return; throw error; }
   const latestApk = entries
     .filter((entry) => entry.isFile() && /^yourworld-\d{8}T\d{6}Z-v\d+-release-signed\.apk$/i.test(entry.name))
     .map((entry) => entry.name)
-    .sort()
+    .sort((a, b) => Number(/-v(\d+)-/.exec(a)[1]) - Number(/-v(\d+)-/.exec(b)[1]) || a.localeCompare(b))
     .at(-1);
 
   if (!latestApk) {

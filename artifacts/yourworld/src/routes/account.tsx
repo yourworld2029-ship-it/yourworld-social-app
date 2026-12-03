@@ -29,6 +29,7 @@ import { useAuth } from "@/lib/auth-store";
 import { supabase } from "@/integrations/supabase/client";
 import { deleteMyAccount } from "@/lib/account.functions";
 import { emailConfirmationRedirect } from "@/lib/email-confirmation";
+import { emailSecurityRequest } from "@/lib/email-security";
 import { YwAvatar } from "@/components/yw/Avatar";
 import { ProfilePhotoCropper } from "@/components/yw/ProfilePhotoCropper";
 import { PasswordSecurityModal } from "@/components/yw/PasswordSecurityModal";
@@ -855,12 +856,10 @@ function AccountPage() {
       return;
     }
     if (!user?.id) return;
-    const { error } = await supabase
-      .from("profiles")
-      .update({ two_factor_enabled: false })
-      .eq("id", user.id);
-    if (error) {
-      toast.error(error.message || "Could not disable 2FA");
+    try {
+      await emailSecurityRequest({ op: "disable" }, true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not disable 2FA");
       return;
     }
     setTwoFa(false);

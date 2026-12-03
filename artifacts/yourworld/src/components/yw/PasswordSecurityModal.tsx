@@ -11,6 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { emailSecurityRequest, acceptEmailSession } from "@/lib/email-security";
 
 type PasswordFlow = "change" | "forgot";
 type PasswordStep = "credentials" | "otp";
@@ -56,6 +57,7 @@ export function PasswordSecurityModal({
   const [otp, setOtp] = useState("");
   const [cooldown, setCooldown] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState("");
 
   useEffect(() => {
     if (!open) return;
@@ -68,6 +70,7 @@ export function PasswordSecurityModal({
     setOtp("");
     setCooldown(0);
     setBusy(false);
+    setChallenge("");
   }, [initialEmail, initialFlow, open]);
 
   useEffect(() => {
@@ -91,11 +94,11 @@ export function PasswordSecurityModal({
 
     setBusy(true);
     try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email: normalizedEmail,
-        options: { shouldCreateUser: false },
-      });
-      if (error) throw error;
+      const response = challenge
+        ? await emailSecurityRequest({ op: "resend", challenge })
+        : await emailSecurityRequest({ op: "recovery", email: normalizedEmail });
+      if (!challenge && !response.challenge) throw new Error("Verification could not be started");
+      if (response.challenge) setChallenge(response.challenge);
       setEmail(normalizedEmail);
       setOtp("");
       setStep("otp");
@@ -136,16 +139,10 @@ export function PasswordSecurityModal({
 
       setBusy(true);
       try {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: normalizedEmail,
-          password: currentPassword,
-        });
-        if (error) {
-          toast.error(isInvalidCredentialsError(error) ? "Current password is incorrect" : error.message || "Could not verify your current password");
-          return;
-        }
-      } catch {
-        toast.error("Could not verify your current password. Check your connection and try again.");
+        await emailSecurityRequest({ op: "check-password", email: normalizedEmail, password: currentPassword }, true);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        toast.error(isInvalidCredentialsError({ message }) ? "Current password is incorrect" : "Could not verify your current password. Check your connection and try again.");
         return;
       } finally {
         setBusy(false);
@@ -166,17 +163,9 @@ export function PasswordSecurityModal({
 
     setBusy(true);
     try {
-      const { data, error: verifyError } = await supabase.auth.verifyOtp({
-        email: normalizeEmail(email), token, type: "email",
-      });
-      if (verifyError) {
-        toast.error("That verification code is invalid or expired");
-        return;
-      }
-      if (flow === "forgot" && !data.session) {
-        toast.error("Verification did not create a recovery session");
-        return;
-      }
+      const response = await emailSecurityRequest({ op: "verify", challenge, code: token });
+      await acceptEmailSession(response.session);
+      setChallenge("");
       const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
       if (updateError) throw updateError;
       toast.success("Password changed successfully!");
@@ -186,8 +175,10 @@ export function PasswordSecurityModal({
       const samePassword =
         typeof error === "object" && error !== null &&
         "code" in error && error.code === "same_password";
+      const invalidCode = error instanceof Error && /verification code is invalid or expired/i.test(error.message);
       toast.error(samePassword
         ? "New password must be different from your current password. Go back and choose a different password."
+        : invalidCode ? "That verification code is invalid or expired"
         : "Could not update your password. Check your connection and try again.");
     } finally {
       setBusy(false);
@@ -202,6 +193,7 @@ export function PasswordSecurityModal({
     setNewPassword("");
     setConfirmPassword("");
     setOtp("");
+    setChallenge("");
   };
 
   const switchToChange = () => {
@@ -216,6 +208,7 @@ export function PasswordSecurityModal({
     setStep("credentials");
     setOtp("");
     setCooldown(0);
+    setChallenge("");
   };
 
   return (

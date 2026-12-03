@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Lock, Mail, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { emailSecurityRequest, acceptEmailSession, readEmailChallenge, clearEmailChallenge } from "@/lib/email-security";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { clearAuthReturnTo, getAuthReturnTo } from "@/lib/auth-intents";
@@ -24,11 +24,12 @@ function VerifyTwoFactorPage() {
   const { email, redirect } = Route.useSearch();
   const navigate = useNavigate();
   const [otp, setOtp] = useState("");
-  const [cooldown, setCooldown] = useState(0);
+  const [cooldown, setCooldown] = useState(60);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!email) {
+    const pending = readEmailChallenge();
+    if (!email || !pending || pending.email.toLowerCase() !== email.toLowerCase()) {
       toast.error("Your 2FA verification session is missing an email address");
       void navigate({ to: "/auth", search: { redirect }, replace: true });
     }
@@ -46,14 +47,9 @@ function VerifyTwoFactorPage() {
     if (!email || loading || cooldown > 0) return;
     setLoading(true);
     try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email,
-        options: { shouldCreateUser: false },
-      });
-      if (error) {
-        toast.error(error.message || "Could not resend your 2FA code");
-        return;
-      }
+      const pending = readEmailChallenge();
+      if (!pending) throw new Error("Verification expired. Please sign in again.");
+      await emailSecurityRequest({ op: "resend", challenge: pending.challenge });
       setCooldown(60);
       toast.success("A new 2FA code was sent");
     } catch (error) {
@@ -74,15 +70,11 @@ function VerifyTwoFactorPage() {
 
     setLoading(true);
     try {
-      const { data, error } = await supabase.auth.verifyOtp({
-        email,
-        token,
-        type: "email",
-      });
-      if (error || !data.session) {
-        toast.error("That 2FA code is invalid or expired");
-        return;
-      }
+      const pending = readEmailChallenge();
+      if (!pending) throw new Error("Verification expired. Please sign in again.");
+      const response = await emailSecurityRequest({ op: "verify", challenge: pending.challenge, code: token });
+      await acceptEmailSession(response.session);
+      clearEmailChallenge();
 
       toast.success("Two-factor verification complete");
       const destination = getAuthReturnTo(redirect);
@@ -138,9 +130,10 @@ function VerifyTwoFactorPage() {
         <div className="mt-5 flex items-center justify-between gap-3">
           <button
             type="button"
-            onClick={() =>
-              void navigate({ to: "/auth", search: { redirect }, replace: true })
-            }
+            onClick={() => {
+              clearEmailChallenge();
+              void navigate({ to: "/auth", search: { redirect }, replace: true });
+            }}
             className="flex items-center gap-1.5 text-xs font-medium text-slate-400 transition-colors hover:text-slate-200"
           >
             <Lock className="h-3.5 w-3.5" />

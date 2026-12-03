@@ -6,6 +6,8 @@ import { renderErrorPage } from "./lib/error-page";
 import { ensureEmailWorker } from "./lib/review-email.server";
 import { emailConfirmationResponse } from "./lib/email-confirmation";
 import { handleEmailWorkerRequest } from "./lib/email-worker-endpoint.server";
+import { APK_ALIASES, handleApkDownload } from "./lib/apk-download.server";
+import { EMAIL_SECURITY_PATH, handleEmailSecurityRequest } from "./lib/email-security.server";
 
 const nativeWebViewOrigin = "https://localhost";
 const serverFnMethods = new Set(["GET", "POST"]);
@@ -121,6 +123,12 @@ function addNativeServerFnCors(request: Request, response: Response): Response {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    if (new URL(request.url).pathname === EMAIL_SECURITY_PATH) {
+      return handleEmailSecurityRequest(request);
+    }
+    if (APK_ALIASES.has(new URL(request.url).pathname)) {
+      return handleApkDownload(request);
+    }
     ensureEmailWorker();
     if (new URL(request.url).pathname === "/email-confirmed" && request.method === "GET") {
       return emailConfirmationResponse();

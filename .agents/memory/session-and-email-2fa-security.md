@@ -5,7 +5,11 @@ description: Durable rules for YourWorld multi-device sessions and email-based 2
 
 Use the Supabase Auth `session_id` claim as the key for one device login. A remote-session removal must mark that session's refresh-token family revoked and set `auth.sessions.not_after` before deleting the app-level session row. The browser-side AuthProvider must poll the app session RPC because an already-issued access token can remain valid until expiry; on a negative result it signs out locally and shows the exact user-facing message required by the product.
 
-Email OTP 2FA is a second step after password validation: send the OTP only after `signInWithPassword` succeeds, immediately remove that preliminary local session, and allow the final session only after `verifyOtp` returns a session. Treat the profile flag as persisted state, not a local toggle.
+The user chose **“Email code hi rakho”** rather than authenticator-app MFA. Preserve the email-code experience; do not substitute TOTP or SMS without a separate decision.
+
+**Why:** The user explicitly selected email codes when the backend-enforcement tradeoff was explained.
+
+**How to apply:** Email-backed recovery is intentionally still available, so do not describe this as independent or phishing-resistant AAL2 MFA. Keep owner-admin TOTP/AAL2 separate. Client-side removal of a password session is not sufficient enforcement: the provider must refuse new unverified tokens, and that protection must not be called live until the provider hook is enabled. See the email security rollout document for activation prerequisites.
 
 **Why:** Supabase does not expose a remote device's JWT to the browser that initiated revocation, and refresh-token revocation alone does not instantly invalidate an already-issued access token.
 

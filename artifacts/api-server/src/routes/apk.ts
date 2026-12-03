@@ -1,35 +1,45 @@
 import { Router, type IRouter } from "express";
 import { readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 const router: IRouter = Router();
 const APK_CONTENT_TYPE = "application/vnd.android.package-archive";
 const APK_DOWNLOAD_FILENAME = "YourWorld.apk";
-const apkPublicDir = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../../yourworld/public",
-);
+const apkPublicDir = [
+  path.resolve(process.cwd(), "artifacts/yourworld/public"),
+  path.resolve(process.cwd(), "../yourworld/public"),
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../yourworld/public"),
+].find(existsSync) ?? path.resolve(process.cwd(), "../yourworld/public");
 const apkDownloadDir = path.join(apkPublicDir, "downloads");
 const timestampedApkPattern =
-  /^yourworld-(\d{8}T\d{6}Z)-v(\d+)(?:-debug|-release-debug-signed)?\.apk$/;
+  /^yourworld-(\d{8}T\d{6}Z)-v(\d+)-(debug|release-signed)\.apk$/;
 
-async function findLatestApk() {
+async function findLatestApk(build?: string) {
   const entries = await readdir(apkDownloadDir, { withFileTypes: true });
   return entries
-    .filter((entry) => entry.isFile() && timestampedApkPattern.test(entry.name))
+    .filter((entry) => {
+      const match = timestampedApkPattern.exec(entry.name);
+      return entry.isFile() && match && (!build || match[1] === build) &&
+        (process.env.NODE_ENV !== "production" || match[3] === "release-signed");
+    })
     .map((entry) => entry.name)
-    .sort((a, b) => b.localeCompare(a))[0] ?? null;
+    .sort((a, b) => {
+      const aa = timestampedApkPattern.exec(a)!;
+      const bb = timestampedApkPattern.exec(b)!;
+      return Number(bb[2]) - Number(aa[2]) || bb[1].localeCompare(aa[1]);
+    })[0] ?? null;
 }
 
 function registerApkDownload(routePath: string) {
   router.get(routePath, async (req, res, next) => {
     let filename: string | null;
     try {
-      filename = await findLatestApk();
+      filename = await findLatestApk(typeof req.query.build === "string" ? req.query.build : undefined);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        res.status(404).json({ error: "APK is not available" });
+        res.status(503).json({ error: "An appropriate signed APK has not been staged" });
         return;
       }
       next(error);
@@ -37,7 +47,7 @@ function registerApkDownload(routePath: string) {
     }
 
     if (!filename) {
-      res.status(404).json({ error: "APK is not available" });
+      res.status(503).json({ error: "An appropriate signed APK has not been staged" });
       return;
     }
 
@@ -54,6 +64,7 @@ function registerApkDownload(routePath: string) {
           "Pragma": "no-cache",
           "Expires": "0",
           "X-APK-Build": buildId,
+          "X-APK-Version-Code": timestampedApkPattern.exec(filename)?.[2] ?? "unknown",
         },
       },
       (error) => {
@@ -105,44 +116,7 @@ function registerDirectApkDownload(routePath: string, filename: string) {
   });
 }
 
-router.get("/get-my-apk", (req, res, next) => {
-  const filePath = path.resolve(
-    apkPublicDir,
-    "../../../public/YourWorld-App.apk",
-  );
-
-  res.setHeader("Content-Type", APK_CONTENT_TYPE);
-  res.setHeader(
-    "Content-Disposition",
-    'attachment; filename="YourWorld-App.apk"',
-  );
-  res.setHeader("Content-Transfer-Encoding", "binary");
-  res.setHeader(
-    "Cache-Control",
-    "no-store, no-cache, must-revalidate, max-age=0, no-transform",
-  );
-  res.setHeader("Pragma", "no-cache");
-  res.setHeader("Expires", "0");
-
-  res.sendFile(filePath, (error) => {
-    if (!error || req.aborted || res.destroyed) return;
-
-    if (
-      (error as NodeJS.ErrnoException).code === "ENOENT" &&
-      !res.headersSent
-    ) {
-      res.status(404).json({ error: "APK is not available" });
-      return;
-    }
-
-    if (res.headersSent) {
-      res.destroy(error);
-      return;
-    }
-
-    next(error);
-  });
-});
+registerApkDownload("/get-my-apk");
 
 registerApkDownload("/yourworld-debug.apk");
 registerApkDownload("/yourworld-v3.apk");
@@ -163,6 +137,6 @@ registerDirectApkDownload(
   "/yourworld-v1.0.55-debug.apk",
   "yourworld-v1.0.55-debug.apk",
 );
-registerDirectApkDownload("/app.apk", "app.apk");
+registerApkDownload("/app.apk");
 
 export default router;

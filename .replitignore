@@ -23,6 +23,7 @@
 # Do not package generated debug APKs into deployments.
 /artifacts/yourworld/public/downloads/*.apk
 /artifacts/yourworld/public/downloads/*.aab
+!/artifacts/yourworld/public/downloads/*-release-signed.apk
 /artifacts/yourworld/public/internal-test-downloads/
 /generated-artifacts/
 /artifacts/yourworld/android/.kotlin/
