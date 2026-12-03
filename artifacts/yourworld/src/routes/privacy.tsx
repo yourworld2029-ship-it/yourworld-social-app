@@ -46,7 +46,7 @@ function PrivacyPage() {
           <h1 className="text-xl font-bold">Privacy Policy</h1>
         </div>
 
-        <p className="text-xs text-zinc-500 mb-6">Last updated: November 23, 2026</p>
+        <p className="text-xs text-zinc-500 mb-6">Last updated: December 3, 2026</p>
 
         <Section title="1. Information We Collect">
           <p>
@@ -212,6 +212,15 @@ function PrivacyPage() {
               deliver notifications.
             </li>
             <li>
+              <strong>Google Mobile Ads and Google UMP</strong> are included in the Android app for
+              an owner-admin-only, manually started test ad. The SDK is not initialized and no ads
+              load during ordinary app use. Before the test request, UMP checks whether a privacy
+              choice is required and presents the applicable form. When the test is requested,
+              Google may process device/app information, IP address, approximate location,
+              diagnostics, advertising IDs, and test-ad request/impression data. The test ad does
+              not generate creator earnings or a payout.
+            </li>
+            <li>
               <strong>SMTP email delivery</strong> for transactional messages sent by the YourWorld
               backend. The backend defaults to Gmail SMTP if no SMTP host is configured; the actual
               sender depends on the deployment's email settings. Supabase Auth may separately send
@@ -329,18 +338,26 @@ function PrivacyPage() {
 
         <Section title="10. Advertising — Google AdMob">
           <p>
-            The current YourWorld app build does not include the Google Mobile Ads (AdMob) SDK and
-            does not serve AdMob ads. If we enable AdMob, Google and its partners may process
-            device/app information, IP address, approximate location, diagnostics, advertising IDs
-            (such as Android Advertising ID or IDFA, where available), and ad impressions or
-            interactions to deliver, measure, prevent fraud in, and limit advertising.
+            YourWorld's Android build includes the Google Mobile Ads SDK and Google UMP only for an
+            owner-admin test tool. No ad SDK initialization, ad request, or ad display occurs in
+            ordinary app use. The owner must open Admin Console, complete MFA, and explicitly start
+            the test. The tool uses Google's published demo app and interstitial IDs; these test ads
+            are not live placements and do not create ad revenue or creator wallet credits.
           </p>
           <p>
-            Before enabling AdMob, we will update this policy and provide consent or privacy choices
-            where required by law. Personalized ads will be shown only where permitted by the user's
-            choices and applicable rules. Non-personalized ads may still use limited information
-            needed for delivery, measurement, security, and fraud prevention. Users can also manage
-            advertising-ID and ad-privacy controls through their device settings.
+            Before the test request, UMP checks the stored privacy status and presents any consent
+            form required by the device's current message configuration. A privacy-options form is
+            made available when UMP reports that it is required. When the SDK is initialized for a
+            requested test, Google may process device/app information, IP address, approximate
+            location, diagnostics, advertising IDs (such as Android Advertising ID), and test-ad
+            impressions or interactions for delivery, measurement, security, and fraud prevention.
+          </p>
+          <p>
+            Live or personalized ads are not enabled. Before serving ads to regular users, YourWorld
+            must complete provider and app approval, put appropriate consent and privacy choices
+            into the user experience, update the relevant disclosures and store declarations, and
+            separately approve any ad placement. Users can manage advertising-ID and ad-privacy
+            controls through their device settings.
           </p>
         </Section>
       </div>

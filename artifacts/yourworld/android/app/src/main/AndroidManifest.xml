@@ -29,6 +29,12 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <!-- Google's published demo app ID. Replace only after a real AdMob app
+             is registered and live ads are separately approved for integration. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-3940256099942544~3347511713" />
+
         <meta-data
             android:name="android.app.shortcuts"
             android:resource="@xml/share_targets" />

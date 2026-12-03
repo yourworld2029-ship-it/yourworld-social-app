@@ -17,6 +17,12 @@ The user chose Google AdMob as the starting ad provider for YourWorld. Start wit
 
 **How to apply:** Preserve the 70/30 ad split. Do not represent an app bank-account form as completing AdMob payee verification, or claim automatic creator transfers without a separately approved payout integration.
 
+AdMob is currently test-only: keep Google's demo IDs behind the owner-admin MFA screen, initialize only for an explicit test request after the UMP consent check, and do not load ads in ordinary app use. No real AdMob account, live ad unit, revenue import, or automated payout is connected.
+
+**Why:** The user has not opened an AdMob account or completed Google's app, identity, payment, and readiness reviews.
+
+**How to apply:** Do not replace demo IDs or enable general-user ad placements until the provider account is approved, app-wide consent/privacy requirements are implemented, and the user explicitly authorizes live ads.
+
 ## Creator payout statement presentation
 
 For now, use a simple payout email without a PDF, tax breakdown or platform share. Do not say the account was credited merely because an admin marked a manual transfer complete: say the payout was sent and bank processing may take time. Reserve credited wording for bank/provider-confirmed receipt.

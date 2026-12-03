@@ -19,6 +19,8 @@ const nativeLicenseDetails = {
   "androidx.media3:media3-transformer": { license: "Apache-2.0" },
   "androidx.media3:media3-effect": { license: "Apache-2.0" },
   "androidx.media3:media3-muxer": { license: "Apache-2.0" },
+  "com.google.android.gms:play-services-ads": { license: "Apache-2.0" },
+  "com.google.android.ump:user-messaging-platform": { license: "Apache-2.0" },
   "com.google.firebase:firebase-messaging": { license: "Apache-2.0" },
   "androidx.activity:activity": { license: "Apache-2.0" },
   "androidx.fragment:fragment": { license: "Apache-2.0" },

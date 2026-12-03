@@ -72,6 +72,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SystemVideoPipPlugin.class);
         registerPlugin(VideoBrightnessPlugin.class);
         registerPlugin(LiveScreenOrientationPlugin.class);
+        registerPlugin(AdMobTestPlugin.class);
         super.onCreate(savedInstanceState);
         // The APK already contains a prerendered feed shell. Release against
         // the first visible committed document; do not queue JavaScript behind

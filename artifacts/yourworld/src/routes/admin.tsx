@@ -7,6 +7,9 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { historyBackLink } from "@/lib/navigation";
 import { useAdminAccess } from "@/lib/use-admin-access";
+import { useAuth } from "@/lib/auth-store";
+import { isAdminConsoleOwner } from "@/lib/admin-access-policy";
+import { AdMobTestPanel } from "@/components/yw/AdMobTestPanel";
 import { describeAdminResponseShape, findAdminConsolePayload } from "@/lib/admin-console-response";
 import { readAdminConsoleApi } from "@/lib/admin-console-api";
 import { NationalAwardVerificationAdminPanel } from "./admin.national-awards";
@@ -48,7 +51,7 @@ export const Route = createFileRoute("/admin")({
   component: AdminConsole,
 });
 
-type Tab = "overview" | "verification" | "reports" | "copyright" | "payouts" | "accounts" | "audit" | "awards" | "referrals" | "announcements";
+type Tab = "overview" | "verification" | "reports" | "copyright" | "payouts" | "accounts" | "audit" | "awards" | "referrals" | "announcements" | "admob";
 
 function unwrapAdminResult(value: unknown): unknown {
   let current = value;
@@ -167,7 +170,9 @@ function ReferralLeaderboard({
 function AdminConsole() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
   const access = useAdminAccess();
+  const isOwnerAdmin = isAdminConsoleOwner(user?.email);
   const [mfaOpen, setMfaOpen] = useState(false);
   const [data, setData] = useState<AdminConsoleData | null>(null);
   const [loading, setLoading] = useState(false);
@@ -467,6 +472,9 @@ function AdminConsole() {
                 ["awards", "Award Verification Requests"],
                 ["referrals", "Referral Leaderboard"],
                 ["announcements", "Announcements & Fixtures Manager"],
+                ...(isOwnerAdmin && mfaVerified === true
+                  ? ([["admob", "AdMob Test"]] as Array<[Tab, string]>)
+                  : []),
               ] as Array<[Tab, string]>
             ).map(([value, label]) => (
               <button
@@ -513,6 +521,9 @@ function AdminConsole() {
                 error={referralError}
                 onRetry={() => void loadReferralLeaderboard()}
               />
+            ) : null}
+            {tab === "admob" && isOwnerAdmin && mfaVerified === true ? (
+              <AdMobTestPanel />
             ) : null}
             {tab === "announcements" ? (
               mfaVerified === true ? (
