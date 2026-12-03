@@ -182,8 +182,13 @@ export function PasswordSecurityModal({
       toast.success("Password changed successfully!");
       onOpenChange(false);
       await onSuccess?.();
-    } catch {
-      toast.error("Could not update your password. Check your connection and try again.");
+    } catch (error) {
+      const samePassword =
+        typeof error === "object" && error !== null &&
+        "code" in error && error.code === "same_password";
+      toast.error(samePassword
+        ? "New password must be different from your current password. Go back and choose a different password."
+        : "Could not update your password. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
