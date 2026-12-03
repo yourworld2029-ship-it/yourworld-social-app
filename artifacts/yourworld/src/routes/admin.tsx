@@ -1505,7 +1505,7 @@ function ManualPayoutQueue({
         },
       });
       toast.success(action === "completed" ? "Payout marked as paid." : "Payout failed; balance released.");
-      if (action === "completed" && !result.emailSent) {
+      if (!result.emailSent) {
         toast.warning(`Payout saved, but the creator email was not sent. ${result.emailReason} Do not repeat the transfer.`);
       }
       setReason((current) => ({ ...current, [request.id]: "" }));

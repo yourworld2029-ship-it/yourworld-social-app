@@ -28,6 +28,7 @@ import { historyBackLink } from "@/lib/navigation";
 import { useAuth } from "@/lib/auth-store";
 import { supabase } from "@/integrations/supabase/client";
 import { deleteMyAccount } from "@/lib/account.functions";
+import { emailConfirmationRedirect } from "@/lib/email-confirmation";
 import { YwAvatar } from "@/components/yw/Avatar";
 import { ProfilePhotoCropper } from "@/components/yw/ProfilePhotoCropper";
 import { PasswordSecurityModal } from "@/components/yw/PasswordSecurityModal";
@@ -908,7 +909,7 @@ function AccountPage() {
         const { error } = await supabase.auth.updateUser({
           ...(emailChanged ? { email: nextEmail } : {}),
           ...(phoneChanged ? { phone: nextPhone } : {}),
-        });
+        }, emailChanged ? { emailRedirectTo: emailConfirmationRedirect() } : undefined);
         if (error) throw new Error(error.message);
         if (emailChanged) setEmail(nextEmail);
         if (phoneChanged) {

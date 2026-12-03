@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { sendTransactionalEmail } from "@/lib/email.server";
+import { sendDurableEmail } from "@/lib/review-email.server";
 import { buildMonetizationApprovalEmail } from "@/lib/monetization-approval-email";
 import { payoutRequestPauseMessage } from "@/lib/payout-math";
 import { z } from "zod";
@@ -147,7 +147,7 @@ export const emailMonetizationChecklist = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: payoutProfile, error: profileError } = await supabaseAdmin
       .from("creator_payout_profiles")
-      .select("monetization_eligible,payout_currency")
+      .select("monetization_eligible,payout_currency,updated_at")
       .eq("user_id", context.userId)
       .maybeSingle();
     if (profileError) throw new Error(profileError.message);
@@ -167,8 +167,9 @@ export const emailMonetizationChecklist = createServerFn({ method: "POST" })
     const template = buildMonetizationApprovalEmail(
       payoutProfile.payout_currency === "USD" ? "USD" : "INR",
     );
-    return sendTransactionalEmail({
-      to: creatorEmail,
+    return sendDurableEmail({
+      eventKey: `monetization-checklist:${context.userId}:${payoutProfile.updated_at}`,
+      userId: context.userId,
       ...template,
     });
   });

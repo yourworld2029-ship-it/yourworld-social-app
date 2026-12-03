@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { hasAdminConsoleAccess } from "@/lib/admin-access-policy";
-import { escapeEmailHtml, sendTransactionalEmail } from "@/lib/email.server";
+import { escapeEmailHtml } from "@/lib/email.server";
 import { sendReviewEmail } from "@/lib/review-email.server";
 import { buildVerificationApprovalEmail } from "@/lib/verification-approval-email";
 import { buildPublicAppUrl } from "@/lib/public-app-url";
@@ -1040,12 +1040,7 @@ export const reviewNationalAwardVerification = createServerFn({ method: "POST" }
         text = approvalEmail.text;
         html = approvalEmail.html;
       }
-      const result = approved ? await sendTransactionalEmail({
-        to: applicantAuth.user?.email,
-        subject,
-        text,
-        html,
-      }) : await sendReviewEmail({
+      const result = await sendReviewEmail({
         eventKey: `award:${data.applicantUserId}:${crypto.randomUUID()}`,
         userId: data.applicantUserId,
         subject,

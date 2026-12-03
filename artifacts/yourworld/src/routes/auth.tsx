@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Capacitor } from "@capacitor/core";
+import { emailConfirmationRedirect } from "@/lib/email-confirmation";
+import { consumeEmailSignup, rememberEmailSignup } from "@/lib/pending-email-signup";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -129,6 +131,8 @@ function AuthPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [confirmationPending, setConfirmationPending] = useState(false);
+  const [confirmationCooldown, setConfirmationCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
   const [passwordRecoveryOpen, setPasswordRecoveryOpen] = useState(false);
   const navigate = useNavigate();
@@ -169,12 +173,14 @@ function AuthPage() {
         return;
       }
     }
-    if (referralCode && claimReferral) {
+    const pendingEmailSignup = consumeEmailSignup((await supabase.auth.getSession()).data.session?.user.id);
+    const signupReferralCode = pendingEmailSignup?.referralCode || referralCode;
+    if (signupReferralCode && (claimReferral || Boolean(pendingEmailSignup))) {
       try {
         const { data, error } = await supabase.rpc(
           "claim_referral_attribution" as never,
           {
-            p_referral_code: referralCode,
+            p_referral_code: signupReferralCode,
           } as never,
         );
         if (error) throw error;
@@ -186,7 +192,7 @@ function AuthPage() {
         toast.error("Your account is ready, but this referral could not be recorded.");
       }
     }
-    const destination = getAuthReturnTo(redirect);
+    const destination = getAuthReturnTo(pendingEmailSignup?.redirect || redirect);
     clearAuthReturnTo();
     await navigate({ to: destination as never, replace: true });
   };
@@ -309,15 +315,7 @@ function AuthPage() {
                 ...signupMetadata(normalizedEmail, true),
                 ...createSignupConsentMetadata(minimumSignupAge),
               },
-              emailRedirectTo: (() => {
-                const confirmationUrl = new URL("/auth", window.location.origin);
-                confirmationUrl.searchParams.set("redirect", getAuthReturnTo(redirect));
-                if (referralCode) confirmationUrl.searchParams.set("ref", referralCode);
-                if (referralCode && mode === "signup") {
-                  confirmationUrl.searchParams.set("referral_signup", "1");
-                }
-                return confirmationUrl.toString();
-              })(),
+              emailRedirectTo: emailConfirmationRedirect(),
             },
           })
         : await supabase.auth.signInWithPassword({
@@ -326,11 +324,14 @@ function AuthPage() {
           });
 
       if (error) {
+        if (error.message.toLowerCase().includes("email not confirmed")) setConfirmationPending(true);
         toast.error(error.message);
         return;
       }
 
       if (mode === "signup" && !data.session) {
+        setConfirmationPending(true);
+        if (data.user?.id) rememberEmailSignup(data.user.id, referralCode, getAuthReturnTo(redirect));
         trackEvent("account_created", {
           method: "email",
           email_confirmation_required: true,
@@ -394,6 +395,28 @@ function AuthPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  useEffect(() => {
+    if (confirmationCooldown <= 0) return;
+    const timer = window.setTimeout(() => setConfirmationCooldown((value) => Math.max(0, value - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [confirmationCooldown]);
+
+  const resendConfirmation = async () => {
+    if (loading || confirmationCooldown > 0 || !email.trim()) return;
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: "signup", email: email.trim().toLowerCase(),
+        options: { emailRedirectTo: emailConfirmationRedirect() },
+      });
+      if (error) throw error;
+      setConfirmationCooldown(60);
+      toast.success("If confirmation is required, a fresh email has been requested. Check your inbox and spam folder.");
+    } catch {
+      toast.error("Could not resend confirmation. Check your connection and try again.");
+    } finally { setLoading(false); }
   };
 
   return (
@@ -571,6 +594,13 @@ function AuthPage() {
                 : mode === "signin" ? "Sign In" : "Create Account"}
               <ArrowRight className="w-4 h-4" />
             </Button>
+            {confirmationPending && mode === "signin" ? (
+              <button type="button" onClick={() => void resendConfirmation()}
+                disabled={loading || confirmationCooldown > 0}
+                className="w-full text-sm text-pink-300 disabled:opacity-50">
+                {confirmationCooldown > 0 ? `Resend confirmation in ${confirmationCooldown}s` : "Resend confirmation email"}
+              </button>
+            ) : null}
             {mode === "signin" && (
               <button
                 type="button"

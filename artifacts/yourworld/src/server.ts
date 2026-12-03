@@ -3,6 +3,9 @@ import serverEntry from "@tanstack/react-start/server-entry";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { ensureEmailWorker } from "./lib/review-email.server";
+import { emailConfirmationResponse } from "./lib/email-confirmation";
+import { handleEmailWorkerRequest } from "./lib/email-worker-endpoint.server";
 
 const nativeWebViewOrigin = "https://localhost";
 const serverFnMethods = new Set(["GET", "POST"]);
@@ -118,6 +121,13 @@ function addNativeServerFnCors(request: Request, response: Response): Response {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
+    ensureEmailWorker();
+    if (new URL(request.url).pathname === "/email-confirmed" && request.method === "GET") {
+      return emailConfirmationResponse();
+    }
+    if (new URL(request.url).pathname === "/internal/email-worker") {
+      return handleEmailWorkerRequest(request);
+    }
     if (isNativeServerRequest(request) && request.method === "OPTIONS") {
       return handleServerFnPreflight(request);
     }

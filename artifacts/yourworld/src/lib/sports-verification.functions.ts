@@ -5,7 +5,7 @@ import {
   canReadSportsVerificationWithoutStepUp,
   hasAdminConsoleAccess,
 } from "@/lib/admin-access-policy";
-import { escapeEmailHtml, sendTransactionalEmail } from "@/lib/email.server";
+import { escapeEmailHtml } from "@/lib/email.server";
 import { sendReviewEmail } from "@/lib/review-email.server";
 import { buildPublicAppUrl } from "@/lib/public-app-url";
 import {
@@ -840,12 +840,7 @@ export const reviewSportsVerification = createServerFn({ method: "POST" })
         text = message;
         html = `<p>${escapeEmailHtml(message)}</p><p>Open YourWorld to view your Sports Details.</p><p>— YourWorld Creator Admin</p>`;
       }
-      const result = data.action === "approve" ? await sendTransactionalEmail({
-        to: applicantAuth.user?.email,
-        subject,
-        text,
-        html,
-      }) : await sendReviewEmail({
+      const result = await sendReviewEmail({
         eventKey: `sports:${data.applicantUserId}:${now}:${data.action}`,
         userId: data.applicantUserId,
         subject,
@@ -895,8 +890,10 @@ async function notifySupportOfSubmission(
     `Submission time: ${submittedAt}`,
     `Review: ${reviewUrl}`,
   ].join("\n");
-  const result = await sendTransactionalEmail({
-    to: process.env.SUPPORT_EMAIL || "yourworld2029@gmail.com",
+  const result = await sendReviewEmail({
+    eventKey: `sports-submission:${profile.id}:${submittedAt}`,
+    userId: profile.id,
+    recipientEmail: process.env.SUPPORT_EMAIL || "yourworld2029@gmail.com",
     subject: "New Sports Verification request",
     html,
     text,

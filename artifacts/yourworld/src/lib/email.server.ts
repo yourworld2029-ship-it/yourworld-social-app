@@ -8,7 +8,7 @@ type TransactionalEmail = Pick<
 
 export type TransactionalEmailResult =
   | { sent: true }
-  | { sent: false; reason: string; deliveryUnknown?: boolean };
+  | { sent: false; reason: string; deliveryUnknown?: boolean; permanentFailure?: boolean };
 
 export function escapeEmailHtml(value: string) {
   return value
@@ -74,6 +74,7 @@ export async function sendTransactionalEmail(
         ? "Email was not accepted. Check the SMTP configuration."
         : "Email delivery is uncertain. Check the sender's delivery records before retrying.",
       deliveryUnknown: !definitelyRejected,
+      permanentFailure: responseCode >= 500 || code === "EAUTH" || code === "EENVELOPE",
     };
   } finally {
     transport.close();

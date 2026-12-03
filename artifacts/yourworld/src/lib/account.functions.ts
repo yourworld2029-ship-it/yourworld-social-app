@@ -209,7 +209,7 @@ export const deleteMyAccount = createServerFn({ method: "POST" })
       authData.user.identities?.some((identity) => identity.provider === "apple") === true;
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    return runAccountDeletionPipeline({
+    const deletion = await runAccountDeletionPipeline({
       inventory: async () => {
         try {
           return await inventoryUserDeletionMedia(userId, supabaseAdmin);
@@ -257,4 +257,19 @@ export const deleteMyAccount = createServerFn({ method: "POST" })
         };
       },
     });
+    if (authData.user.email && authData.user.email_confirmed_at) {
+      try {
+        const { sendDurableEmail } = await import("@/lib/review-email.server");
+        await sendDurableEmail({
+          eventKey: `account-deleted:${userId}`,
+          queueOnly: true,
+          recipientEmail: authData.user.email,
+          subject: "YourWorld account deletion completed",
+          text: "Your in-app YourWorld account deletion completed successfully. Any records retained for applicable legal, payment, security or dispute requirements remain subject to our Privacy Policy. This message does not confirm deletion of copies held independently by other people.\n\n— Team YourWorld",
+        });
+      } catch {
+        console.warn("[account] Deletion completed, but its notification could not be queued.");
+      }
+    }
+    return deletion;
   });

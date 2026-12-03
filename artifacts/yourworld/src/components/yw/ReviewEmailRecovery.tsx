@@ -3,7 +3,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import {
   getReviewEmailRecovery, openIndianReviewDocument,
-  rejectIndianPayoutDocuments, retryReviewNotice,
+  rejectIndianPayoutDocuments, retryReviewNotice, updateDeletionRequestStatus,
 } from "@/lib/admin-console.functions";
 
 type Recovery = Awaited<ReturnType<typeof getReviewEmailRecovery>>;
@@ -15,6 +15,7 @@ export function ReviewEmailRecovery({ mfaVerified, refreshKey }: {
   const reject = useServerFn(rejectIndianPayoutDocuments);
   const retry = useServerFn(retryReviewNotice);
   const open = useServerFn(openIndianReviewDocument);
+  const updateStatus = useServerFn(updateDeletionRequestStatus);
   const [data, setData] = useState<Recovery | null>(null);
   const [busy, setBusy] = useState("");
   const [loading, setLoading] = useState(false);
@@ -98,7 +99,35 @@ export function ReviewEmailRecovery({ mfaVerified, refreshKey }: {
             </div> : null}
           </article>
         ))}
-        <h4 className="text-xs font-semibold">Unsent / uncertain review emails</h4>
+        <h4 className="text-xs font-semibold">Deletion-request email updates</h4>
+        <p className="text-xs text-zinc-400">Verify account ownership separately before processing. Updating a request status never deletes an account.</p>
+        {data?.deletions.map((request) => (
+          <article key={request.id} className="rounded-xl border border-white/10 p-3 text-xs">
+            <p className="break-all">{request.email} · {request.username || "No username supplied"}</p>
+            <p className="mt-1 text-zinc-400">Reference: {request.id} · {request.status}</p>
+            <input aria-label="Deletion request status note" maxLength={2000}
+              placeholder="Required status explanation for the requester"
+              className="mt-2 w-full rounded-lg bg-black/30 px-3 py-2 text-xs"
+              value={reasons[request.id] || ""}
+              onChange={(event) => setReasons({ ...reasons, [request.id]: event.target.value })} />
+            <div className="mt-2 flex flex-wrap gap-2">
+              {(["reviewing", "resolved", "declined"] as const).map((status) => (
+                <button className={button} key={status} disabled={!!busy || status === request.status}
+                  onClick={() => void run(request.id, async () => {
+                    const note = reasons[request.id]?.trim() || "";
+                    if (note.length < 3) throw new Error("Explain the request status before notifying the requester.");
+                    if (!window.confirm(`Save request status "${status}" and email the requester? This does not delete an account.`)) return;
+                    const result = await updateStatus({ data: { id: request.id, status, note } });
+                    if (!result.saved) throw new Error(result.message);
+                    if (result.sent) toast.success("Request status saved and email accepted.");
+                    else toast.warning(`Status saved. ${result.message}`);
+                    await load();
+                  })}>{busy === request.id ? "Please wait…" : status}</button>
+              ))}
+            </div>
+          </article>
+        ))}
+        <h4 className="text-xs font-semibold">Unsent / uncertain transactional emails</h4>
         <p className="text-xs text-zinc-400">
           Retry only sends the saved notice; it never repeats a review or payout.
           For processing/uncertain notices, check delivery records first. Mail-server acceptance does not guarantee inbox delivery.

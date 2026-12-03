@@ -53,19 +53,20 @@ export function TwoFactorSetupModal({
       return;
     }
     setBusy(true);
-    const { error } = await supabase.auth.signInWithOtp({
-      email: normalizedEmail,
-      options: { shouldCreateUser: false },
-    });
-    setBusy(false);
-    if (error) {
-      toast.error(error.message || "Could not send the 2FA verification code");
-      return;
+    try {
+      const { error } = await supabase.auth.signInWithOtp({
+        email: normalizedEmail, options: { shouldCreateUser: false },
+      });
+      if (error) throw error;
+      setStep("otp");
+      setOtp("");
+      setCooldown(60);
+      toast.success("2FA verification code sent");
+    } catch {
+      toast.error("Could not send the 2FA verification code. Check your connection and try again.");
+    } finally {
+      setBusy(false);
     }
-    setStep("otp");
-    setOtp("");
-    setCooldown(60);
-    toast.success("2FA verification code sent");
   };
 
   const verifyCode = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -78,36 +79,27 @@ export function TwoFactorSetupModal({
     }
 
     setBusy(true);
-    const { error: verifyError } = await supabase.auth.verifyOtp({
-      email: email.trim().toLowerCase(),
-      token,
-      type: "email",
-    });
-    if (verifyError) {
+    try {
+      const { error: verifyError } = await supabase.auth.verifyOtp({
+        email: email.trim().toLowerCase(), token, type: "email",
+      });
+      if (verifyError) {
+        toast.error("That verification code is invalid or expired");
+        return;
+      }
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError || !userData.user) throw new Error("Your session could not be confirmed");
+      const { error: profileError } = await supabase.from("profiles")
+        .update({ two_factor_enabled: true }).eq("id", userData.user.id);
+      if (profileError) throw profileError;
+      onOpenChange(false);
+      onEnabled();
+      toast.success("Two-factor authentication enabled");
+    } catch {
+      toast.error("Could not enable 2FA. Check your connection and try again.");
+    } finally {
       setBusy(false);
-      toast.error("That verification code is invalid or expired");
-      return;
     }
-
-    const { data: userData, error: userError } = await supabase.auth.getUser();
-    if (userError || !userData.user) {
-      setBusy(false);
-      toast.error("Your session could not be confirmed");
-      return;
-    }
-    const { error: profileError } = await supabase
-      .from("profiles")
-      .update({ two_factor_enabled: true })
-      .eq("id", userData.user.id);
-    setBusy(false);
-    if (profileError) {
-      toast.error(profileError.message || "Could not enable 2FA");
-      return;
-    }
-
-    onOpenChange(false);
-    onEnabled();
-    toast.success("Two-factor authentication enabled");
   };
 
   return (

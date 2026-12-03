@@ -90,23 +90,24 @@ export function PasswordSecurityModal({
     }
 
     setBusy(true);
-    const { error } = await supabase.auth.signInWithOtp({
-      email: normalizedEmail,
-      options: { shouldCreateUser: false },
-    });
-    setBusy(false);
-
-    if (error) {
-      toast.error(error.message || "Could not send verification code");
+    try {
+      const { error } = await supabase.auth.signInWithOtp({
+        email: normalizedEmail,
+        options: { shouldCreateUser: false },
+      });
+      if (error) throw error;
+      setEmail(normalizedEmail);
+      setOtp("");
+      setStep("otp");
+      setCooldown(60);
+      toast.success(`Verification code sent to ${normalizedEmail}`);
+      return true;
+    } catch {
+      toast.error("Could not send the verification code. Check your connection and try again.");
       return false;
+    } finally {
+      setBusy(false);
     }
-
-    setEmail(normalizedEmail);
-    setOtp("");
-    setStep("otp");
-    setCooldown(60);
-    toast.success(`Verification code sent to ${normalizedEmail}`);
-    return true;
   };
 
   const handleCredentialsSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -134,19 +135,20 @@ export function PasswordSecurityModal({
       }
 
       setBusy(true);
-      const { error } = await supabase.auth.signInWithPassword({
-        email: normalizedEmail,
-        password: currentPassword,
-      });
-      setBusy(false);
-
-      if (error) {
-        if (isInvalidCredentialsError(error)) {
-          toast.error("Current password is incorrect");
-        } else {
-          toast.error(error.message || "Could not verify your current password");
+      try {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password: currentPassword,
+        });
+        if (error) {
+          toast.error(isInvalidCredentialsError(error) ? "Current password is incorrect" : error.message || "Could not verify your current password");
+          return;
         }
+      } catch {
+        toast.error("Could not verify your current password. Check your connection and try again.");
         return;
+      } finally {
+        setBusy(false);
       }
     }
 
@@ -163,34 +165,28 @@ export function PasswordSecurityModal({
     }
 
     setBusy(true);
-    const { data, error: verifyError } = await supabase.auth.verifyOtp({
-      email: normalizeEmail(email),
-      token,
-      type: "email",
-    });
-    if (verifyError) {
+    try {
+      const { data, error: verifyError } = await supabase.auth.verifyOtp({
+        email: normalizeEmail(email), token, type: "email",
+      });
+      if (verifyError) {
+        toast.error("That verification code is invalid or expired");
+        return;
+      }
+      if (flow === "forgot" && !data.session) {
+        toast.error("Verification did not create a recovery session");
+        return;
+      }
+      const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
+      if (updateError) throw updateError;
+      toast.success("Password changed successfully!");
+      onOpenChange(false);
+      await onSuccess?.();
+    } catch {
+      toast.error("Could not update your password. Check your connection and try again.");
+    } finally {
       setBusy(false);
-      toast.error("That verification code is invalid or expired");
-      return;
     }
-    if (flow === "forgot" && !data.session) {
-      setBusy(false);
-      toast.error("Verification did not create a recovery session");
-      return;
-    }
-
-    const { error: updateError } = await supabase.auth.updateUser({
-      password: newPassword,
-    });
-    setBusy(false);
-    if (updateError) {
-      toast.error(updateError.message || "Could not update your password");
-      return;
-    }
-
-    toast.success("Password changed successfully!");
-    onOpenChange(false);
-    await onSuccess?.();
   };
 
   const switchToForgot = () => {

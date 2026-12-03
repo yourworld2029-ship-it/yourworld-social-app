@@ -31,6 +31,7 @@ function DeleteAccountPage() {
   const [website, setWebsite] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [reference, setReference] = useState("");
   const [error, setError] = useState("");
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -45,6 +46,7 @@ function DeleteAccountPage() {
         return;
       }
       setSuccess(true);
+      setReference("reference" in result ? result.reference ?? "" : "");
       setEmail("");
       setUsername("");
     } catch (requestError) {
@@ -88,11 +90,13 @@ function DeleteAccountPage() {
             <div className="flex items-start gap-3 rounded-xl border border-emerald-400/20 bg-emerald-400/10 p-4">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300" />
               <div>
-                <h2 className="font-semibold text-emerald-100">Request sent</h2>
+                <h2 className="font-semibold text-emerald-100">Request received</h2>
                 <p className="mt-1 text-sm leading-5 text-zinc-300">
-                  Your request was sent to our privacy desk. We will contact you to verify ownership.
+                  Your request was saved for our privacy desk. An acknowledgement email is queued.
+                  We will contact you to verify ownership.
                   Submitting this form does not immediately delete your account.
                 </p>
+                {reference ? <p className="mt-2 break-all text-xs text-zinc-300">Reference: {reference}</p> : null}
               </div>
             </div>
           ) : (

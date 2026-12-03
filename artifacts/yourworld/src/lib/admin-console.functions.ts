@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { hasAdminConsoleAccess } from "@/lib/admin-access-policy";
-import { escapeEmailHtml, sendTransactionalEmail } from "@/lib/email.server";
+import { escapeEmailHtml } from "@/lib/email.server";
 import { isUrgentChildSafetyReport } from "@/lib/moderation-policy";
 import { cloudflareStreamUidFromUrl } from "@/lib/cloudflare-stream-media";
 import { buildPayoutTransferEmail } from "@/lib/payout-transfer-email";
@@ -892,8 +892,9 @@ export const reviewCopyrightReport = createServerFn({ method: "POST" })
           `A copyright takedown was upheld after review for your YourWorld ${contentLabel}. ` +
           `The content has been removed. Reason: ${data.reason}\n\n` +
           "For next steps, review Copyright & DMCA Policy under Help & Support in the app.";
-        const emailResult = await sendTransactionalEmail({
-          to: creatorEmail,
+        const emailResult = await sendReviewEmail({
+          eventKey: `copyright-takedown:${report.id}`,
+          userId: creatorUserId,
           subject: "Copyright warning for your YourWorld content",
           text: emailText,
           html: `<p>A copyright takedown was upheld after review for your YourWorld ${escapeEmailHtml(contentLabel)}.</p><p>The content has been removed.</p><p><strong>Reason:</strong> ${escapeEmailHtml(data.reason)}</p><p>For next steps, review Copyright &amp; DMCA Policy under Help &amp; Support in the app.</p><p>— YourWorld Creator Admin</p>`,
@@ -1401,10 +1402,7 @@ export const reviewAdminInternationalPayoutKyc = createServerFn({ method: "POST"
         text: message,
         html: `<p>${escapeEmailHtml(message)}</p><p>Open Monetization &amp; Wallet in YourWorld to review your details.</p><p>— YourWorld Creator Admin</p>`,
       };
-      const result = approved ? await sendTransactionalEmail({
-        to: applicantAuth.user?.email,
-        ...notice,
-      }) : await sendReviewEmail({
+      const result = await sendReviewEmail({
         eventKey: `international-kyc:${data.userId}:${crypto.randomUUID()}`,
         userId: data.userId,
         ...notice,
@@ -1436,22 +1434,26 @@ export const getReviewEmailRecovery = createServerFn({ method: "POST" })
         .in("status", ["pending", "failed", "sending"])
         .order("created_at", { ascending: false }).limit(50);
       if (indiaError || emailError) {
-        return { indian: [], notices: [], error: "Review email recovery is unavailable. Apply migration 0146, then refresh." };
+        return { indian: [], notices: [], deletions: [], error: "Email recovery is unavailable. Check the email migrations, then refresh." };
       }
       const userIds = (indian ?? []).map((row) => row.user_id);
       const { data: countries, error: countryError } = userIds.length
         ? await admin.from("profiles").select("id,country").in("id", userIds)
         : { data: [], error: null };
-      if (countryError) return { indian: [], notices: [], error: "Could not verify applicant countries. Refresh to retry." };
+      if (countryError) return { indian: [], notices: [], deletions: [], error: "Could not verify applicant countries. Refresh to retry." };
       const indiaIds = new Set((countries ?? [])
         .filter((row) => ["india", "in"].includes((row.country ?? "").trim().toLowerCase()))
         .map((row) => row.id));
+      const { data: deletions, error: deletionError } = await admin.from("public_deletion_requests")
+        .select("id,email,username,status,created_at").in("status", ["received", "reviewing"])
+        .order("created_at").limit(50);
       return {
         indian: (indian ?? []).filter((row) => indiaIds.has(row.user_id)),
-        notices: notices ?? [], error: "",
+        notices: notices ?? [], deletions: deletions ?? [],
+        error: deletionError ? "Deletion-request tracking is unavailable. Check migration 0147." : "",
       };
     } catch (error) {
-      return { indian: [], notices: [], error: error instanceof Error ? error.message : "Could not load review emails." };
+      return { indian: [], notices: [], deletions: [], error: error instanceof Error ? error.message : "Could not load review emails." };
     }
   });
 
@@ -1489,12 +1491,37 @@ export const retryReviewNotice = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data) => z.object({ id: z.string().uuid() }).parse(data))
   .handler(async ({ data, context }) => {
-    await requireOwnerAdmin(context);
+    const admin = await requireOwnerAdmin(context);
     try {
+      await writeAudit(admin, context, null, "retry_transactional_email", "Admin explicitly retried a saved email", { noticeId: data.id });
+      const { error } = await admin.from("review_email_outbox").update({
+        attempts: 0, next_attempt_at: new Date().toISOString(),
+      }).eq("id", data.id).in("status", ["pending", "failed"]);
+      if (error) return { sent: false, message: "Could not reset the saved email retry. Check the email migrations." };
       const result = await deliverReviewEmail(data.id);
       return { sent: result.sent, message: result.sent ? "" : result.reason };
     } catch {
       return { sent: false, message: "The email could not be retried. Refresh to check its status." };
+    }
+  });
+
+export const updateDeletionRequestStatus = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) => z.object({
+    id: z.string().uuid(), status: z.enum(["reviewing", "resolved", "declined"]),
+    note: z.string().trim().min(3).max(2000),
+  }).parse(data))
+  .handler(async ({ data, context }) => {
+    const admin = await requireOwnerAdmin(context);
+    const { data: id, error } = await admin.rpc("review_public_deletion_request", {
+      p_id: data.id, p_admin_id: context.userId, p_status: data.status, p_note: data.note,
+    });
+    if (error) return { saved: false, sent: false, message: error.message };
+    try {
+      const result = await deliverReviewEmail(String(id));
+      return { saved: true, sent: result.sent, message: result.sent ? "" : result.reason };
+    } catch {
+      return { saved: true, sent: false, message: "Status saved. Its email remains in the queue." };
     }
   });
 
@@ -1555,14 +1582,14 @@ export const resolveAdminPayoutRequest = createServerFn({ method: "POST" })
     // after it succeeds; SMTP failure must never reverse a recorded transfer.
     let emailSent = false;
     let emailReason = "";
-    if (data.action === "completed") {
+    if (data.action === "completed" || data.action === "failed") {
       try {
         const { data: payout, error: payoutError } = await admin
           .from("payout_requests")
           .select("user_id, net_amount, currency, status, admin_payment_reference")
           .eq("id", data.requestId)
           .single();
-        if (payoutError || !payout || payout.status !== "completed") {
+        if (payoutError || !payout || payout.status !== data.action) {
           throw new Error("The saved payout details could not be verified.");
         }
         const { data: recipient, error: recipientError } =
@@ -1570,13 +1597,17 @@ export const resolveAdminPayoutRequest = createServerFn({ method: "POST" })
         if (recipientError || !recipient.user?.email || !recipient.user.email_confirmed_at) {
           throw new Error("The creator has no available confirmed email address.");
         }
-        const message = buildPayoutTransferEmail({
+        const message = data.action === "completed" ? buildPayoutTransferEmail({
           netAmount: Number(payout.net_amount),
           currency: payout.currency,
           reference: payout.admin_payment_reference ?? "",
-        });
-        const result = await sendTransactionalEmail({
-          to: recipient.user.email,
+        }) : {
+          subject: "Action needed for your YourWorld payout",
+          text: `Your payout request was marked unsuccessful. Reviewer note: ${data.reason}\n\nOpen Monetization & Wallet to check its status and any details requiring correction. This notice does not confirm a bank credit. Contact Yourworld2029@gmail.com if you need help.\n\n— Team YourWorld`,
+        };
+        const result = await sendReviewEmail({
+          eventKey: `payout-status:${data.requestId}:${data.action}`,
+          userId: payout.user_id,
           ...message,
         });
         emailSent = result.sent;
@@ -1585,7 +1616,7 @@ export const resolveAdminPayoutRequest = createServerFn({ method: "POST" })
         emailReason = "The creator notification could not be prepared or sent.";
       }
       if (!emailSent) {
-        console.warn("[payout-email] Transfer recorded, but notification was not sent.");
+        console.warn("[payout-email] Payout decision recorded, but notification was not sent.");
       }
     }
     return { ok: true, action: data.action, emailSent, emailReason };

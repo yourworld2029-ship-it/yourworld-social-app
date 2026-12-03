@@ -9,7 +9,7 @@ export type MonetizationEmailTemplate = {
 const activeEarningStreams = [
   {
     name: "Standard Videos (90s+)",
-    description: "Automated ad revenue share.",
+    description: "AdMob is currently test-only. Test ads do not generate creator earnings; live ad revenue sharing is not active.",
   },
   {
     name: "Shorts & Reels",
@@ -68,7 +68,7 @@ function buildHtml(input: {
         <div style="padding:24px 28px;font-size:15px;line-height:1.65">
           <p style="margin:0 0 16px">${input.introduction}</p>
           <div style="margin:20px 0;padding:18px;background:#fbf7ff;border:1px solid #eadcf8;border-radius:12px">
-            <h2 style="margin:0 0 10px;font-size:18px;color:#4b1680">Your active earning streams</h2>
+            <h2 style="margin:0 0 10px;font-size:18px;color:#4b1680">Earning options and availability</h2>
             <ul style="margin:0;padding-left:22px">${renderStreams()}</ul>
           </div>
           <div style="margin:20px 0;padding:18px;border:1px solid #e8e2f0;border-radius:12px">
@@ -99,7 +99,7 @@ export function buildMonetizationApprovalEmail(
     ];
     const text = [
       "Your channel has been marked eligible for the YourWorld creator monetization program.",
-      "Your active earning streams:",
+      "Earning options and availability:",
       ...activeEarningStreams.map(({ name, description }) => `- ${name}: ${description}`),
       "To set up your payout profile, go to App Profile > Settings > Monetization & Wallet.",
       "Complete the country-specific KYC form shown for your saved Country / Region:",
@@ -126,17 +126,16 @@ export function buildMonetizationApprovalEmail(
     };
   }
 
-  const subject =
-    "🎉 Congratulations! Your Monetization is Approved – Welcome to YourWorld Creator Program!";
+  const subject = "Your YourWorld monetization eligibility checklist";
   const rules = [
     "Minimum withdrawal threshold: ₹5,000 INR.",
     "Payout review window: 1st to 5th of every month.",
-    "Automated ad revenue share applies to eligible standard videos of 90 seconds or longer.",
+    "Eligibility does not activate paid ads or guarantee earnings. AdMob remains test-only until provider approval and a live revenue integration are completed.",
   ];
   const text = [
-    "Congratulations, Creator! 🚀",
-    "Your channel has officially been approved for the YourWorld Creator Monetization Program.",
-    "Your active earning streams:",
+    "Your creator eligibility checklist",
+    "Your channel has been marked eligible for the YourWorld Creator Monetization Program. This is not confirmation of active ads, verified KYC, earned revenue or a payout.",
+    "Earning options and availability:",
     ...activeEarningStreams.map(({ name, description }) => `- ${name}: ${description}`),
     "To receive your monthly earnings smoothly into your bank account, complete your KYC and payout profile in the app.",
     "Go to: App Profile > Settings > Monetization & Wallet",
@@ -151,9 +150,9 @@ export function buildMonetizationApprovalEmail(
     subject,
     text,
     html: buildHtml({
-      title: "Congratulations, Creator! 🚀",
+      title: "Your creator eligibility checklist",
       introduction:
-        "Your channel has officially been approved for the YourWorld Creator Monetization Program.",
+        "Your channel has been marked eligible for the YourWorld Creator Monetization Program. This is not confirmation of active ads, verified KYC, earned revenue or a payout.",
       kycHeading: "Action required: payout and KYC setup",
       kycInstructions:
         "To receive your monthly earnings smoothly into your bank account, complete your KYC and payout profile in the app.",

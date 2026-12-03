@@ -10,3 +10,9 @@ Email OTP 2FA is a second step after password validation: send the OTP only afte
 **Why:** Supabase does not expose a remote device's JWT to the browser that initiated revocation, and refresh-token revocation alone does not instantly invalidate an already-issued access token.
 
 **How to apply:** Keep session management server-authoritative through authenticated SECURITY DEFINER RPCs, explicitly deny `anon` execution, and keep passwords/OTP values out of persistence and logs.
+
+Do not treat a populated `email_confirmed_at` as proof of inbox ownership without checking whether Auth required email confirmation when the account was created. Enabling confirmation does not retroactively verify older automatically confirmed accounts.
+
+**Why:** The live Auth configuration allowed automatic email confirmation despite application rules referring to verified accounts. Changing that setting can secure future signups but cannot establish historical verification.
+
+**How to apply:** Verify provider settings and templates separately from application SMTP. Any historical-account reverification needs an explicitly approved rollout; do not bulk-reset confirmation flags or unexpectedly lock existing users out.
