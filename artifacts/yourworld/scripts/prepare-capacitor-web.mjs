@@ -43,14 +43,18 @@ async function copyLatestAndroidApkToWebOutput() {
   let entries;
   try { entries = await readdir(downloadsDir, { withFileTypes: true }); }
   catch (error) { if (error.code === "ENOENT") return; throw error; }
+  const testing = process.env.VITE_APK_CHANNEL === "testing";
+  const apkPattern = testing
+    ? /^yourworld-\d{8}T\d{6}Z-v\d+-debug\.apk$/i
+    : /^yourworld-\d{8}T\d{6}Z-v\d+-release-signed\.apk$/i;
   const latestApk = entries
-    .filter((entry) => entry.isFile() && /^yourworld-\d{8}T\d{6}Z-v\d+-release-signed\.apk$/i.test(entry.name))
+    .filter((entry) => entry.isFile() && apkPattern.test(entry.name))
     .map((entry) => entry.name)
     .sort((a, b) => Number(/-v(\d+)-/.exec(a)[1]) - Number(/-v(\d+)-/.exec(b)[1]) || a.localeCompare(b))
     .at(-1);
 
   if (!latestApk) {
-    console.info("[web] no production-signed Android APK found; skipping APK download staging");
+    console.info(`[web] no ${testing ? "testing" : "production-signed"} Android APK found; skipping APK download staging`);
     return;
   }
 

@@ -22,7 +22,8 @@ async function findLatestApk(build?: string) {
     .filter((entry) => {
       const match = timestampedApkPattern.exec(entry.name);
       return entry.isFile() && match && (!build || match[1] === build) &&
-        (process.env.NODE_ENV !== "production" || match[3] === "release-signed");
+        (process.env.VITE_APK_CHANNEL === "testing" ? match[3] === "debug" :
+          process.env.NODE_ENV !== "production" || match[3] === "release-signed");
     })
     .map((entry) => entry.name)
     .sort((a, b) => {
@@ -39,7 +40,7 @@ function registerApkDownload(routePath: string) {
       filename = await findLatestApk(typeof req.query.build === "string" ? req.query.build : undefined);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        res.status(503).json({ error: "An appropriate signed APK has not been staged" });
+        res.status(503).json({ error: "An installer has not been staged for the selected download channel" });
         return;
       }
       next(error);
@@ -47,24 +48,26 @@ function registerApkDownload(routePath: string) {
     }
 
     if (!filename) {
-      res.status(503).json({ error: "An appropriate signed APK has not been staged" });
+      res.status(503).json({ error: "An installer has not been staged for the selected download channel" });
       return;
     }
 
     const filePath = path.join(apkDownloadDir, filename);
     const buildId = timestampedApkPattern.exec(filename)?.[1] ?? "unknown";
+    const channel = filename.endsWith("-debug.apk") ? "testing" : "release";
     res.download(
       filePath,
-      APK_DOWNLOAD_FILENAME,
+      channel === "testing" ? "YourWorld-Testing.apk" : APK_DOWNLOAD_FILENAME,
       {
         headers: {
           "Content-Type": APK_CONTENT_TYPE,
-          "Content-Disposition": 'attachment; filename="YourWorld.apk"',
+          "Content-Disposition": `attachment; filename="${channel === "testing" ? "YourWorld-Testing.apk" : APK_DOWNLOAD_FILENAME}"`,
           "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0, no-transform",
           "Pragma": "no-cache",
           "Expires": "0",
           "X-APK-Build": buildId,
           "X-APK-Version-Code": timestampedApkPattern.exec(filename)?.[2] ?? "unknown",
+          "X-APK-Channel": channel,
         },
       },
       (error) => {

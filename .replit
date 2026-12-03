@@ -33,6 +33,7 @@ SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = "465"
 SMTP_USER = "Yourworldadmin3@gmail.com"
 SUPPORT_EMAIL = "Yourworld2029@gmail.com"
+VITE_APK_CHANNEL = "testing"
 
 [[ports]]
 localPort = 8080

@@ -72,15 +72,24 @@ installer instead of independent stale copies. Both the standalone web handler
 and API artifact support this; a production deployment no longer depends on
 mounting the separate API artifact just to serve its APK.
 
-Production accepts **only** timestamped `-release-signed.apk` files produced by
+By default, production accepts **only** timestamped `-release-signed.apk` files produced by
 the existing production signing identity. Missing output returns an explicit
 503 rather than silently shipping a debug build or the obsolete fixed APK.
 Development may serve a versioned Debug APK for internal testing.
 
+The owner explicitly selected a public **Testing APK** for this rollout.
+`VITE_APK_CHANNEL=testing` is the explicit build/runtime opt-in: both download
+handlers and the build stager select versioned Debug APKs only. The button,
+download filename and response channel identify the installer as testing.
+The deployment exclusion permits this rollout's exact testing file rather
+than every historical Debug APK. This is not permission to rotate or replace
+the established production signing identity. To return to official releases,
+remove this setting, rebuild, and stage a correctly signed release installer.
+
 The deployment exclusion permits the production-signed APK input, while
-excluding Debug APKs, Android caches and generated internal-test output. Git
+excluding other Debug APKs, Android caches and generated internal-test output. Git
 still excludes all APK binaries. The web build stages only the highest-version
-production-signed installer into its public output and strips all APKs from
+installer in the selected channel into its public output and strips all APKs from
 the Capacitor app's own web bundle.
 
 If signing secrets are absent, use the secure Secrets flow to restore the

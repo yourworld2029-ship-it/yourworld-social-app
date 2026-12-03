@@ -20,10 +20,11 @@
 # Uploaded review/test media is not referenced by the production app.
 /attached_assets/
 
-# Do not package generated debug APKs into deployments.
+# Exclude APK archives except signed releases and the explicitly approved testing installer.
 /artifacts/yourworld/public/downloads/*.apk
 /artifacts/yourworld/public/downloads/*.aab
 !/artifacts/yourworld/public/downloads/*-release-signed.apk
+!/artifacts/yourworld/public/downloads/yourworld-20261203T161116Z-v500-debug.apk
 /artifacts/yourworld/public/internal-test-downloads/
 /generated-artifacts/
 /artifacts/yourworld/android/.kotlin/
