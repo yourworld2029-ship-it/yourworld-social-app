@@ -26,8 +26,9 @@ Until then, do not claim that password-only API sign-in is blocked.
    Codes are sent by the existing application SMTP sender. This is separate
    from Supabase's dashboard SMTP configuration. The server creates the final
    Auth session only after successful challenge completion.
-5. Apply the migration to the confirmed runtime project via the user's manual
-   SQL workflow. Do not rerun or alter the earlier scheduler migrations.
+5. Apply the migration to the confirmed runtime project through the
+   owner-authorized SQL deployment path. Do not rerun or alter the earlier
+   scheduler migrations.
 6. In Supabase Authentication → Hooks, enable the **Custom Access Token**
    Postgres hook `public.yw_email_access_token_hook`.
    Do not replace an existing access-token hook without inspecting and combining
@@ -39,10 +40,25 @@ Until then, do not claim that password-only API sign-in is blocked.
    Verify a non-2FA account and owner-admin TOTP/AAL2 separately.
 
 Do not enable the hook before the matching server and app are available.
+Older APKs cannot complete new email-2FA sign-ins after this hook is enabled;
+arrange the matching app update before activation. Do not activate while
+application SMTP delivery remains unverified.
 Existing pre-migration sessions are intentionally allowed to refresh; this is
 a bounded rollout compatibility rule, not proof that those sessions passed a
 new challenge. New successful email challenges are bound to provider session
 IDs and remain valid when that session refreshes.
+
+### Current rollout state
+
+The owner authorized the agent to apply the preparation SQL. It was applied
+to the confirmed runtime project through the connected Supabase integration.
+Read-only checks confirmed the migration record, six private tables, denied
+client schema/table/function access, server-only challenge operations,
+Auth-service-only hook execution and the protected settings trigger.
+No existing users/content were deleted and the provider hook was **not**
+enabled. Application SMTP credentials are present, but actual new-code
+delivery is still unverified. The matching server and Testing APK 1.0.500
+await user-initiated publication before the controlled live tests.
 
 ## How the email gate works
 
