@@ -9,6 +9,14 @@ Direct Course/VIP earnings use the base price as the settlement base: buyers pay
 
 **How to apply:** Keep the database earning trigger/RPC authoritative for settlement, preserve creator-facing net-only labels, and require `terms_accepted_at` for both payout requests and payout-detail writes.
 
+## Ad-provider choice
+
+The user chose Google AdMob as the starting ad provider for YourWorld. Start with official test ads; estimated/client impression revenue must not directly become withdrawable earnings.
+
+**Why:** The user approved AdMob after being told that real serving, bank receipts and automatic disbursements require separate provider approvals and verification.
+
+**How to apply:** Preserve the 70/30 ad split. Do not represent an app bank-account form as completing AdMob payee verification, or claim automatic creator transfers without a separately approved payout integration.
+
 ## Creator payout statement presentation
 
 For now, use a simple payout email without a PDF, tax breakdown or platform share. Do not say the account was credited merely because an admin marked a manual transfer complete: say the payout was sent and bank processing may take time. Reserve credited wording for bank/provider-confirmed receipt.
