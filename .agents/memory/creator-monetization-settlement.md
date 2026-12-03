@@ -19,6 +19,12 @@ For now, use a simple payout email without a PDF, tax breakdown or platform shar
 
 ## Country-specific payout currency and manual USD processing
 
+Ad-revenue retry keys must identify a stable provider-specific creator/video allocation, not a fresh request or random attempt. A retry with different money, creator, video or currency must fail instead of crediting again.
+
+**Why:** The user requested protection against duplicate earnings and double payouts. A provider report can cover multiple creators/videos, so a whole-report ID alone is not necessarily a unique earning allocation.
+
+**How to apply:** Future ad-provider imports must use the keyed settlement path and preserve existing eligibility/split checks. Do not equate database duplicate protection with preventing a human from sending two separate manual bank transfers.
+
 Payout currency follows the saved profile country: India uses INR, non-India uses USD, and the wallet shows only the profile's currency. Earnings in another currency are not mixed into the displayed balance or silently converted. Payout requests use the fixed monthly 1st–5th window. USD transfers remain manual; an MFA-protected admin records an external transfer reference. No Stripe or automatic USD transfer provider is connected.
 
 **Why:** The user chose actual USD balances and dismissed connecting a payment integration, so the app must not imply automatic USD transfers or hide FX conversions.
