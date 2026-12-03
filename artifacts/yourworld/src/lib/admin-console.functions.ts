@@ -6,6 +6,7 @@ import { escapeEmailHtml, sendTransactionalEmail } from "@/lib/email.server";
 import { isUrgentChildSafetyReport } from "@/lib/moderation-policy";
 import { cloudflareStreamUidFromUrl } from "@/lib/cloudflare-stream-media";
 import { buildPayoutTransferEmail } from "@/lib/payout-transfer-email";
+import { deliverReviewEmail, sendReviewEmail } from "@/lib/review-email.server";
 
 type AdminClient = Awaited<ReturnType<typeof getAdminClient>>;
 type AdminRpcClient = {
@@ -1386,20 +1387,27 @@ export const reviewAdminInternationalPayoutKyc = createServerFn({ method: "POST"
     let emailReason = "Creator has no confirmed email address.";
     const { data: applicantAuth, error: applicantAuthError } =
       await admin.auth.admin.getUserById(data.userId);
-    if (applicantAuthError) {
+    if (applicantAuthError && data.action === "verified") {
       console.warn("[payout-kyc] Could not retrieve creator email for the review update.");
-    } else if (applicantAuth.user?.email && applicantAuth.user.email_confirmed_at) {
+    } else if (data.action === "rejected" || (applicantAuth.user?.email && applicantAuth.user.email_confirmed_at)) {
       const approved = data.action === "verified";
       const message = approved
         ? "Your international payout details have been approved. Future eligible payouts remain in USD and follow the monthly payout window."
         : `Your international payout details need changes before they can be approved. Reviewer note: ${data.reason}`;
-      const result = await sendTransactionalEmail({
-        to: applicantAuth.user.email,
+      const notice = {
         subject: approved
           ? "Your YourWorld payout KYC is approved"
           : "Action needed for your YourWorld payout KYC",
         text: message,
         html: `<p>${escapeEmailHtml(message)}</p><p>Open Monetization &amp; Wallet in YourWorld to review your details.</p><p>— YourWorld Creator Admin</p>`,
+      };
+      const result = approved ? await sendTransactionalEmail({
+        to: applicantAuth.user?.email,
+        ...notice,
+      }) : await sendReviewEmail({
+        eventKey: `international-kyc:${data.userId}:${crypto.randomUUID()}`,
+        userId: data.userId,
+        ...notice,
       });
       emailSent = result.sent;
       if (!result.sent) {
@@ -1408,6 +1416,104 @@ export const reviewAdminInternationalPayoutKyc = createServerFn({ method: "POST"
       }
     }
     return { userId: data.userId, reviewStatus: data.action, emailSent, emailReason };
+  });
+
+/** Read-only queue and review notices; never exposes account numbers or PAN. */
+export const getReviewEmailRecovery = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    try {
+      const admin = await requireOwnerAdmin(context);
+      const { data: indian, error: indiaError } = await admin.from("creator_payout_profiles")
+        .select("user_id,holder_name,kyc_status,kyc_review_reason,updated_at,bank_passbook_path,pan_card_path")
+        .eq("payout_currency", "INR")
+        .in("kyc_status", ["pending", "rejected", "verified"])
+        .not("bank_passbook_path", "eq", "")
+        .order("kyc_status")
+        .order("updated_at", { ascending: false }).limit(50);
+      const { data: notices, error: emailError } = await admin.from("review_email_outbox")
+        .select("id,subject,status,attempts,last_error,created_at")
+        .in("status", ["pending", "failed", "sending"])
+        .order("created_at", { ascending: false }).limit(50);
+      if (indiaError || emailError) {
+        return { indian: [], notices: [], error: "Review email recovery is unavailable. Apply migration 0146, then refresh." };
+      }
+      const userIds = (indian ?? []).map((row) => row.user_id);
+      const { data: countries, error: countryError } = userIds.length
+        ? await admin.from("profiles").select("id,country").in("id", userIds)
+        : { data: [], error: null };
+      if (countryError) return { indian: [], notices: [], error: "Could not verify applicant countries. Refresh to retry." };
+      const indiaIds = new Set((countries ?? [])
+        .filter((row) => ["india", "in"].includes((row.country ?? "").trim().toLowerCase()))
+        .map((row) => row.id));
+      return {
+        indian: (indian ?? []).filter((row) => indiaIds.has(row.user_id)),
+        notices: notices ?? [], error: "",
+      };
+    } catch (error) {
+      return { indian: [], notices: [], error: error instanceof Error ? error.message : "Could not load review emails." };
+    }
+  });
+
+export const rejectIndianPayoutDocuments = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) => z.object({
+    userId: z.string().uuid(),
+    reason: z.string().trim().min(3).max(2000),
+    updatedAt: z.string().datetime({ offset: true }),
+  }).parse(data))
+  .handler(async ({ data, context }) => {
+    try {
+      const admin = await requireOwnerAdmin(context);
+      const { data: noticeId, error } = await admin.rpc("reject_indian_payout_documents", {
+        p_user_id: data.userId,
+        p_admin_id: context.userId,
+        p_reason: data.reason,
+        p_expected_updated_at: data.updatedAt,
+      });
+      if (error) return { saved: false, emailSent: false, message: error.message };
+      // Decision, audit and queue entry are already committed atomically.
+      // Never report the decision as failed just because SMTP failed.
+      try {
+        const result = await deliverReviewEmail(String(noticeId));
+        return { saved: true, emailSent: result.sent, message: result.sent ? "" : result.reason };
+      } catch {
+        return { saved: true, emailSent: false, message: "Review saved; its email is in the recovery queue." };
+      }
+    } catch (error) {
+      return { saved: false, emailSent: false, message: error instanceof Error ? error.message : "Could not save the review." };
+    }
+  });
+
+export const retryReviewNotice = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) => z.object({ id: z.string().uuid() }).parse(data))
+  .handler(async ({ data, context }) => {
+    await requireOwnerAdmin(context);
+    try {
+      const result = await deliverReviewEmail(data.id);
+      return { sent: result.sent, message: result.sent ? "" : result.reason };
+    } catch {
+      return { sent: false, message: "The email could not be retried. Refresh to check its status." };
+    }
+  });
+
+export const openIndianReviewDocument = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data) => z.object({
+    userId: z.string().uuid(), kind: z.enum(["bank_passbook_path", "pan_card_path"]),
+  }).parse(data))
+  .handler(async ({ data, context }) => {
+    const admin = await requireOwnerAdmin(context);
+    const { data: row, error } = await admin.from("creator_payout_profiles")
+      .select("bank_passbook_path,pan_card_path").eq("user_id", data.userId).single();
+    const path = row?.[data.kind];
+    if (error || !path || !path.startsWith(`${data.userId}/`) || path.includes("..")) {
+      return { url: "", error: "An owner-scoped private document was not found." };
+    }
+    await writeAudit(admin, context, data.userId, "view_india_payout_document", "Bank/PAN review", { kind: data.kind });
+    const { data: signed, error: signError } = await admin.storage.from("documents").createSignedUrl(path, 60);
+    return { url: signed?.signedUrl ?? "", error: signError ? "Could not open the private document." : "" };
   });
 
 const resolvePayoutSchema = z

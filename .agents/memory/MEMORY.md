@@ -98,3 +98,4 @@
 - [Settings overlay viewport](settings-overlay-viewport.md) — portal full-screen Settings panels outside the transformed app scroller so they remain fixed and cover navigation.
 - [Replit preview diagnostics](replit-preview-diagnostics.md) — injected preview scripts and canceled screenshot requests can create dev-only hydration and SSR abort logs.
 - [Payout pause migration drift](payout-pause-migration-drift.md) — the live non-India payout block trigger is active although its migration is absent from Supabase migration history.
+- [Review email delivery safety](review-email-delivery-safety.md) — retry definite failures, but investigate uncertain SMTP outcomes before resending; never repeat a review or transfer.

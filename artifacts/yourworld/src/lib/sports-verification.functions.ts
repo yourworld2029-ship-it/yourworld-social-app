@@ -6,6 +6,7 @@ import {
   hasAdminConsoleAccess,
 } from "@/lib/admin-access-policy";
 import { escapeEmailHtml, sendTransactionalEmail } from "@/lib/email.server";
+import { sendReviewEmail } from "@/lib/review-email.server";
 import { buildPublicAppUrl } from "@/lib/public-app-url";
 import {
   buildVerificationApprovalEmail,
@@ -804,9 +805,9 @@ export const reviewSportsVerification = createServerFn({ method: "POST" })
     let emailReason = "Applicant has no confirmed email address.";
     const { data: applicantAuth, error: applicantAuthError } =
       await admin.auth.admin.getUserById(data.applicantUserId);
-    if (applicantAuthError) {
+    if (applicantAuthError && data.action === "approve") {
       console.warn("[sports-verification] Could not retrieve applicant email for status notice.");
-    } else if (applicantAuth.user?.email && applicantAuth.user.email_confirmed_at) {
+    } else if (data.action !== "approve" || (applicantAuth.user?.email && applicantAuth.user.email_confirmed_at)) {
       let subject = "";
       let text = "";
       let html = "";
@@ -839,8 +840,14 @@ export const reviewSportsVerification = createServerFn({ method: "POST" })
         text = message;
         html = `<p>${escapeEmailHtml(message)}</p><p>Open YourWorld to view your Sports Details.</p><p>— YourWorld Creator Admin</p>`;
       }
-      const result = await sendTransactionalEmail({
-        to: applicantAuth.user.email,
+      const result = data.action === "approve" ? await sendTransactionalEmail({
+        to: applicantAuth.user?.email,
+        subject,
+        text,
+        html,
+      }) : await sendReviewEmail({
+        eventKey: `sports:${data.applicantUserId}:${now}:${data.action}`,
+        userId: data.applicantUserId,
         subject,
         text,
         html,

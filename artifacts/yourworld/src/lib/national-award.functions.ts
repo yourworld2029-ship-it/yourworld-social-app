@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { hasAdminConsoleAccess } from "@/lib/admin-access-policy";
 import { escapeEmailHtml, sendTransactionalEmail } from "@/lib/email.server";
+import { sendReviewEmail } from "@/lib/review-email.server";
 import { buildVerificationApprovalEmail } from "@/lib/verification-approval-email";
 import { buildPublicAppUrl } from "@/lib/public-app-url";
 import {
@@ -1018,9 +1019,9 @@ export const reviewNationalAwardVerification = createServerFn({ method: "POST" }
     let emailReason = "Applicant has no confirmed email address.";
     const { data: applicantAuth, error: applicantAuthError } =
       await admin.auth.admin.getUserById(data.applicantUserId);
-    if (applicantAuthError) {
+    if (applicantAuthError && status === "approved") {
       console.warn("[national-award] Could not retrieve applicant email for the review update.");
-    } else if (applicantAuth.user?.email && applicantAuth.user.email_confirmed_at) {
+    } else if (status === "rejected" || (applicantAuth.user?.email && applicantAuth.user.email_confirmed_at)) {
       const approved = status === "approved";
       let subject = "Your YourWorld National Award verification needs attention";
       let text = `Your National Award Verification was not approved. Reviewer note: ${reason ?? "Please review your application in YourWorld."}`;
@@ -1039,8 +1040,14 @@ export const reviewNationalAwardVerification = createServerFn({ method: "POST" }
         text = approvalEmail.text;
         html = approvalEmail.html;
       }
-      const result = await sendTransactionalEmail({
-        to: applicantAuth.user.email,
+      const result = approved ? await sendTransactionalEmail({
+        to: applicantAuth.user?.email,
+        subject,
+        text,
+        html,
+      }) : await sendReviewEmail({
+        eventKey: `award:${data.applicantUserId}:${crypto.randomUUID()}`,
+        userId: data.applicantUserId,
         subject,
         text,
         html,

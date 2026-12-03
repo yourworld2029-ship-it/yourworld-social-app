@@ -10,6 +10,7 @@ import { useAdminAccess } from "@/lib/use-admin-access";
 import { useAuth } from "@/lib/auth-store";
 import { isAdminConsoleOwner } from "@/lib/admin-access-policy";
 import { AdMobTestPanel } from "@/components/yw/AdMobTestPanel";
+import { ReviewEmailRecovery } from "@/components/yw/ReviewEmailRecovery";
 import { describeAdminResponseShape, findAdminConsolePayload } from "@/lib/admin-console-response";
 import { readAdminConsoleApi } from "@/lib/admin-console-api";
 import { NationalAwardVerificationAdminPanel } from "./admin.national-awards";
@@ -1089,6 +1090,7 @@ function PayoutsTab({
       title="Monetization & Payout Review"
       description="Review monthly payout requests and place or release a payout hold. External transfers are entered manually after payment."
     >
+      <ReviewEmailRecovery refreshKey={refreshKey} mfaVerified={mfaVerified} />
       <InternationalPayoutKycQueue onVerifyMfa={onVerifyMfa} refreshKey={refreshKey} mfaVerified={mfaVerified} />
       <ManualPayoutQueue onVerifyMfa={onVerifyMfa} refreshKey={refreshKey} mfaVerified={mfaVerified} />
       <CreatorEarningHoldQueue onVerifyMfa={onVerifyMfa} refreshKey={refreshKey} mfaVerified={mfaVerified} />

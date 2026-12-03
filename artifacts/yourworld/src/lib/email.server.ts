@@ -8,7 +8,7 @@ type TransactionalEmail = Pick<
 
 export type TransactionalEmailResult =
   | { sent: true }
-  | { sent: false; reason: string };
+  | { sent: false; reason: string; deliveryUnknown?: boolean };
 
 export function escapeEmailHtml(value: string) {
   return value
@@ -60,7 +60,21 @@ export async function sendTransactionalEmail(
         ? String((error as { code?: unknown }).code ?? "SMTP_ERROR")
         : "SMTP_ERROR";
     console.error("[transactional-email] SMTP delivery failed", { code });
-    return { sent: false, reason: "Email delivery failed. Check the SMTP configuration." };
+    const responseCode =
+      error && typeof error === "object" && "responseCode" in error
+        ? Number(error.responseCode)
+        : 0;
+    // A timeout/drop may occur AFTER SMTP accepted DATA. Mark that outcome as
+    // uncertain rather than inviting a blind retry and duplicate mail.
+    const definitelyRejected = responseCode >= 400 ||
+      ["EAUTH", "EENVELOPE", "EDNS", "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED"].includes(code);
+    return {
+      sent: false,
+      reason: definitelyRejected
+        ? "Email was not accepted. Check the SMTP configuration."
+        : "Email delivery is uncertain. Check the sender's delivery records before retrying.",
+      deliveryUnknown: !definitelyRejected,
+    };
   } finally {
     transport.close();
   }
