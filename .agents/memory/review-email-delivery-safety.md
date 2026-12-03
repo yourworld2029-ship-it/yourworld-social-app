@@ -14,3 +14,13 @@ The same uncertainty applies to queue writes: a lost database response may follo
 **Why:** Otherwise the direct send and the already-saved background notice can both reach the recipient.
 
 **How to apply:** Restrict any temporary direct-send fallback to a definite missing-schema response during a manual migration rollout. A post-deletion receipt must only be queued after deletion succeeds and must not wait for SMTP before acknowledging successful deletion.
+
+Distinguish a stalled diagnostic runner from a failed SMTP connection.
+
+**Why:** Package-runner-wrapped authentication probes timed out without a result,
+while a direct Node authentication-only probe using the existing dependency
+succeeded. The timeout alone was not evidence of broken sender credentials.
+
+**How to apply:** Check the runner separately and use bounded authentication-only
+diagnostics without sending mail or printing credentials. Authentication success
+still does not prove message acceptance or inbox delivery.
