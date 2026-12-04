@@ -34,7 +34,10 @@ import {
 } from "@/components/yw/SportsProfile";
 import { SportsIdentityBadge } from "@/components/yw/SportsIdentityBadge";
 import { LazyVideoThumbnail } from "@/components/yw/LazyVideoThumbnail";
-import { canReadProfileVideoPreview } from "@/lib/video-preview-access";
+import {
+  canReadProfileVideoPreview,
+  canReadPublicVideoPreview,
+} from "@/lib/video-preview-access";
 import { ProfilePhotoViewer } from "@/components/yw/ProfilePhotoViewer";
 import { ShareSheet } from "@/components/yw/ShareSheet";
 import { ProfileLiveReplayVideos } from "@/components/yw/ProfileLiveReplayVideos";
@@ -708,6 +711,11 @@ function SavedLongVideoGrid({
         const creatorName =
           video.author.name.trim() ||
           (video.author.username ? `@${video.author.username}` : "YourWorld creator");
+        const canReadPreview = canReadPublicVideoPreview({
+          video_access: video.access,
+          price: video.price,
+          audience: video.audienceRestricted ? "close_friends" : null,
+        });
 
         return (
           <li
@@ -722,20 +730,21 @@ function SavedLongVideoGrid({
               className="flex min-w-0 flex-1 items-center gap-3 text-left"
             >
               <span className="relative aspect-video w-[40%] max-w-44 min-w-24 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
-                <span className="absolute inset-0 grid place-items-center bg-gradient-to-br from-violet-950 via-zinc-900 to-zinc-950">
-                  <Play className="h-6 w-6 fill-white text-white" aria-hidden="true" />
-                </span>
-                {video.thumbnailUrl ? (
-                  <img
-                    src={video.thumbnailUrl}
-                    alt=""
-                    loading="lazy"
-                    className="absolute inset-0 h-full w-full object-cover"
-                    onError={(event) => {
-                      event.currentTarget.style.display = "none";
-                    }}
-                  />
-                ) : null}
+                <LazyVideoThumbnail
+                  thumbnailUrl={video.thumbnailUrl}
+                  mediaUrl={canReadPreview ? video.mediaUrl : undefined}
+                  streamId={canReadPreview ? video.cloudflareStreamId : undefined}
+                  alt=""
+                  bucket="thumbnails"
+                  mediaBucket="videos"
+                  frameCacheKey={`saved-long-video:${video.id}`}
+                  frameCaptureTimeSeconds={1}
+                  allowFrameCapture={canReadPreview}
+                  avoidBlackFrames
+                  showFallbackIcon
+                  showFrameStatus={false}
+                  className="absolute inset-0"
+                />
                 {video.durationSeconds != null ? (
                   <span className="absolute bottom-1.5 right-1.5 rounded bg-black/80 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
                     {formatLongVideoDuration(video.durationSeconds)}
