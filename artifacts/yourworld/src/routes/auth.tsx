@@ -7,7 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Lock, Mail, ArrowRight } from "lucide-react";
+import { Lock, Mail, ArrowRight, LoaderCircle } from "lucide-react";
 import { toast } from "sonner";
 import { trackEvent } from "@/lib/analytics";
 import { PasswordSecurityModal } from "@/components/yw/PasswordSecurityModal";
@@ -21,6 +21,7 @@ type AuthSearch = {
   ref?: string;
   referralSignup?: boolean;
   socialSignup?: boolean;
+  nativeCallback?: "pending" | "complete" | "failed";
 };
 
 export const Route = createFileRoute("/auth")({
@@ -29,6 +30,12 @@ export const Route = createFileRoute("/auth")({
     ref: normalizeReferralCode(search.ref) ?? undefined,
     referralSignup: search.referral_signup === "1",
     socialSignup: search.social_signup === "1",
+    nativeCallback:
+      search.nativeCallback === "pending" ||
+      search.nativeCallback === "complete" ||
+      search.nativeCallback === "failed"
+        ? search.nativeCallback
+        : undefined,
   }),
   component: AuthPage,
 });
@@ -125,7 +132,13 @@ function signupMetadata(identifier: string, isEmail: boolean) {
 }
 
 function AuthPage() {
-  const { redirect, ref: referralCode, referralSignup, socialSignup } = Route.useSearch();
+  const {
+    redirect,
+    ref: referralCode,
+    referralSignup,
+    socialSignup,
+    nativeCallback,
+  } = Route.useSearch();
   const [mode, setMode] = useState<"signin" | "signup">(
     referralCode ? "signup" : "signin",
   );
@@ -135,6 +148,7 @@ function AuthPage() {
   const [confirmationPending, setConfirmationPending] = useState(false);
   const [confirmationCooldown, setConfirmationCooldown] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [nativeCallbackBusy, setNativeCallbackBusy] = useState(false);
   const [passwordRecoveryOpen, setPasswordRecoveryOpen] = useState(false);
   const navigate = useNavigate();
   const [acceptedPolicies, setAcceptedPolicies] = useState(false);
@@ -201,6 +215,15 @@ function AuthPage() {
   // Supabase persists password and OAuth sessions in the browser.
   useEffect(() => {
     let alive = true;
+    if (nativeCallback === "pending") {
+      setNativeCallbackBusy(true);
+      return () => { alive = false; };
+    }
+    if (nativeCallback === "failed") {
+      setNativeCallbackBusy(false);
+      return () => { alive = false; };
+    }
+    if (nativeCallback === "complete") setNativeCallbackBusy(true);
     void (async () => {
       try {
         const callbackUrl = new URL(window.location.href);
@@ -222,14 +245,21 @@ function AuthPage() {
         const { data } = await supabase.auth.getSession();
         if (alive && data.session) {
           await finishAuthentication(referralSignup, socialSignup);
+          if (alive && nativeCallback === "complete") {
+            setNativeCallbackBusy(false);
+          }
+        } else if (alive && nativeCallback === "complete") {
+          setNativeCallbackBusy(false);
+          toast.error("Google sign-in could not finish. Please try again.");
         }
       } catch (error) {
         console.error("[auth] Could not finish sign in", error);
+        if (alive && nativeCallback === "complete") setNativeCallbackBusy(false);
         if (alive) toast.error("We couldn't finish sign in. Please try again.");
       }
     })();
     return () => { alive = false; };
-  }, [navigate, redirect, referralCode, referralSignup, socialSignup]);
+  }, [navigate, redirect, referralCode, referralSignup, socialSignup, nativeCallback]);
 
   // Social Logins
   const handleSocialLogin = async (provider: "google" | "apple") => {
@@ -411,6 +441,25 @@ function AuthPage() {
       toast.error("Could not resend confirmation. Check your connection and try again.");
     } finally { setLoading(false); }
   };
+
+  if (
+    nativeCallbackBusy ||
+    nativeCallback === "pending" ||
+    nativeCallback === "complete"
+  ) {
+    return (
+      <div
+        className="flex min-h-screen w-full flex-col items-center justify-center gap-4 bg-slate-950 bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(120,119,198,0.3),rgba(255,255,255,0))] p-4 text-slate-100"
+        role="status"
+        aria-live="polite"
+      >
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-pink-500 to-purple-600 shadow-lg shadow-pink-500/20">
+          <LoaderCircle className="h-7 w-7 animate-spin text-white" />
+        </div>
+        <p className="text-sm text-slate-300">Signing you in to YourWorld…</p>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen w-full flex items-center justify-center bg-slate-950 bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(120,119,198,0.3),rgba(255,255,255,0))] p-4">

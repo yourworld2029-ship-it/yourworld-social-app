@@ -408,10 +408,13 @@ function RootComponent() {
           referralSignup: callback.referralSignup,
           socialSignup: callback.socialSignup,
         };
-        const navigateToAuth = (hash?: string) =>
+        const navigateToAuth = (
+          hash?: string,
+          nativeCallback?: "pending" | "complete" | "failed",
+        ) =>
           navigate({
             to: "/auth",
-            search: search as never,
+            search: { ...search, nativeCallback } as never,
             ...(hash ? { hash } : {}),
             replace: true,
           });
@@ -428,6 +431,7 @@ function RootComponent() {
         }
 
         try {
+          await navigateToAuth(undefined, "pending");
           if (callback.code) {
             const { error } = await supabase.auth.exchangeCodeForSession(callback.code);
             if (error) throw error;
@@ -437,12 +441,14 @@ function RootComponent() {
               refresh_token: callback.refreshToken,
             });
             if (error) throw error;
+          } else {
+            throw new Error("The sign-in callback did not include a session.");
           }
-          await navigateToAuth();
+          await navigateToAuth(undefined, "complete");
         } catch (error) {
           console.error("[appLinks] Could not complete the sign-in callback", error);
           toast.error("Google sign-in could not finish. Please try again.");
-          await navigateToAuth();
+          await navigateToAuth(undefined, "failed");
         }
       })().catch((error) => {
         console.error("[appLinks] Could not open the incoming app link", error);
