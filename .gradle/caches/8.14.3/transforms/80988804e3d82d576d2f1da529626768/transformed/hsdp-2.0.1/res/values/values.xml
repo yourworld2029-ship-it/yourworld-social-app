@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding='utf-8' standalone='no'?>
+<resources>
+<!-- java/com/google/android/apps/play/store/sdk/hsdp/res/values/colors.xml -->
+<eat-comment/>
+<color name="background_dark">#FF444444</color>
+<color name="background_light">#FFFFFFFF</color>
+<color name="dismiss_icon_grey_500">#9AA0A6</color>
+<color name="dismiss_icon_grey_700">#5F6368</color>
+<!-- java/com/google/android/apps/play/store/sdk/hsdp/res/values/dimens.xml -->
+<eat-comment/>
+<dimen name="sdk_hsdp_loading_ui_height">300dp</dimen>
+<!-- java/com/google/android/apps/play/store/sdk/hsdp/res/values/strings.xml -->
+<eat-comment/>
+<string name="dismiss_button_description" description="Accessibility description for a button that dismisses the Play Store loading ui. [CHAR LIMIT=NONE] ">sdk_loading_ui_dismiss_button</string>
+<!-- java/com/google/android/apps/play/store/sdk/hsdp/res/values/styles.xml -->
+<eat-comment/>
+<style name="Theme.HsdpServiceTransparent" parent="android:Theme">
+<item name="android:windowIsTranslucent">true</item>
+<item name="android:windowBackground">@android:color/transparent</item>
+<item name="android:windowContentOverlay">@null</item>
+<item name="android:windowNoTitle">true</item>
+<item name="android:windowIsFloating">true</item>
+<item name="android:backgroundDimEnabled">false</item>
+<item name="android:windowAnimationStyle">@null</item>
+</style>
+</resources>

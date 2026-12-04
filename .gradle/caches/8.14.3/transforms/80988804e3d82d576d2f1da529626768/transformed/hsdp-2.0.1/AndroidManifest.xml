@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.google.android.play.core.hsdp" >
+
+    <uses-sdk android:minSdkVersion="23" />
+
+    <queries>
+        <package android:name="com.android.vending" />
+    </queries>
+
+    <application>
+        <activity
+            android:name="com.google.android.play.core.hsdp.service.HsdpShimActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.HsdpServiceTransparent" >
+        </activity>
+    </application>
+
+</manifest>

@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 import { Capacitor } from "@capacitor/core";
 import { App } from "@capacitor/app";
+import { parseNativeAuthAppLink } from "@/lib/native-auth-app-link";
 import { cn } from "@/lib/utils";
 import { parseWatchShareUrl } from "@/lib/watch-links";
 
@@ -364,6 +365,7 @@ function RootComponent() {
 
     let disposed = false;
     let removeListener: (() => Promise<void>) | undefined;
+    const handledAuthUrls = new Set<string>();
     const openWatchLink = (url: string) => {
       const destination = parseWatchShareUrl(url);
       if (!destination) return;
@@ -387,15 +389,75 @@ function RootComponent() {
       }
     };
 
+    const openIncomingLink = (url: string) => {
+      void (async () => {
+        const callback = parseNativeAuthAppLink(
+          url,
+          import.meta.env["VITE_APP_URL"] || window.location.origin,
+        );
+        if (!callback) {
+          openWatchLink(url);
+          return;
+        }
+        if (handledAuthUrls.has(url)) return;
+        handledAuthUrls.add(url);
+
+        const search = {
+          redirect: callback.redirect,
+          ref: callback.ref,
+          referralSignup: callback.referralSignup,
+          socialSignup: callback.socialSignup,
+        };
+        const navigateToAuth = (hash?: string) =>
+          navigate({
+            to: "/auth",
+            search: search as never,
+            ...(hash ? { hash } : {}),
+            replace: true,
+          });
+
+        if (callback.errorDescription?.includes("YW_EMAIL_2FA_REQUIRED:")) {
+          await navigateToAuth(callback.hash);
+          return;
+        }
+
+        if (callback.errorDescription) {
+          toast.error("Google sign-in was not completed. Please try again.");
+          await navigateToAuth();
+          return;
+        }
+
+        try {
+          if (callback.code) {
+            const { error } = await supabase.auth.exchangeCodeForSession(callback.code);
+            if (error) throw error;
+          } else if (callback.accessToken && callback.refreshToken) {
+            const { error } = await supabase.auth.setSession({
+              access_token: callback.accessToken,
+              refresh_token: callback.refreshToken,
+            });
+            if (error) throw error;
+          }
+          await navigateToAuth();
+        } catch (error) {
+          console.error("[appLinks] Could not complete the sign-in callback", error);
+          toast.error("Google sign-in could not finish. Please try again.");
+          await navigateToAuth();
+        }
+      })().catch((error) => {
+        console.error("[appLinks] Could not open the incoming app link", error);
+      });
+    };
+
     void (async () => {
-      const listener = await App.addListener("appUrlOpen", ({ url }) => openWatchLink(url));
+      const listener = await App.addListener("appUrlOpen", ({ url }) => openIncomingLink(url));
       if (disposed) {
         await listener.remove();
         return;
       }
       removeListener = () => listener.remove();
       const launch = await App.getLaunchUrl();
-      if (!disposed && launch?.url) openWatchLink(launch.url);
+      if (!disposed && launch?.url) openIncomingLink(launch.url);
     })().catch((error) => {
       console.error("[appLinks] unable to register incoming link handler", error);
     });
