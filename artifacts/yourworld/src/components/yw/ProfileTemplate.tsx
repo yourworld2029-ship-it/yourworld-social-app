@@ -16,6 +16,7 @@ import {
   MoreVertical,
   Pin,
   Play,
+  RefreshCw,
   Settings,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -62,6 +63,7 @@ import {
   type NationalAwardPublicBadge,
 } from "@/lib/national-award";
 import { countProfileMediaRows, resolveProfilePostCount } from "@/lib/profile-posts";
+import { canRetryPendingVideoReview } from "@/lib/moderation-policy";
 import {
   announcePostDeletedFromRealtime,
   isPostDeleted,
@@ -120,6 +122,8 @@ export type ProfileTemplateProps = {
   onOpen: (post: DbPost) => void;
   onManage?: (post: DbPost) => void;
   onPostDeleted?: () => void;
+  onRetrySafetyReview?: (post: DbPost) => Promise<void> | void;
+  reviewingSafetyPostId?: string | null;
   onOpenDownload?: (video: DownloadedVideo) => void;
   onDeleteDownload?: (video: DownloadedVideo) => Promise<void> | void;
   onOpenDownloadAthlete?: (video: DownloadedVideo) => void;
@@ -183,6 +187,8 @@ export function ProfileTemplate({
   onOpen,
   onManage,
   onPostDeleted,
+  onRetrySafetyReview,
+  reviewingSafetyPostId = null,
   onOpenSavedVideo,
   onRemoveSavedVideo,
   selectedTab,
@@ -587,6 +593,8 @@ export function ProfileTemplate({
               eagerVideoThumbnails
               profileOwnerId={profile.id}
               allowPrivateOwnerPreview={isOwner}
+              onRetrySafetyReview={isOwner ? onRetrySafetyReview : undefined}
+              reviewingSafetyPostId={reviewingSafetyPostId}
             />
           ) : mediaLoading ? (
             <ProfileMediaSkeleton />
@@ -606,6 +614,8 @@ export function ProfileTemplate({
               eagerVideoThumbnails
               profileOwnerId={profile.id}
               allowPrivateOwnerPreview={isOwner}
+              onRetrySafetyReview={isOwner ? onRetrySafetyReview : undefined}
+              reviewingSafetyPostId={reviewingSafetyPostId}
             />
           ) : mediaLoading ? (
             <ProfileMediaSkeleton />
@@ -835,6 +845,8 @@ export function MediaGrid({
   eagerVideoThumbnails = false,
   profileOwnerId,
   allowPrivateOwnerPreview = false,
+  onRetrySafetyReview,
+  reviewingSafetyPostId = null,
 }: {
   items: {
     src: string;
@@ -849,6 +861,8 @@ export function MediaGrid({
   eagerVideoThumbnails?: boolean;
   profileOwnerId?: string;
   allowPrivateOwnerPreview?: boolean;
+  onRetrySafetyReview?: (post: DbPost) => Promise<void> | void;
+  reviewingSafetyPostId?: string | null;
 }) {
   return (
     <ul data-testid="grid-profile-media" className="grid grid-cols-3 gap-1.5 bg-transparent px-3 sm:px-4">
@@ -916,6 +930,27 @@ export function MediaGrid({
             <span className={`absolute right-1.5 ${onManage ? "top-10" : "top-1.5"} rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white`}>
               {formatDuration(it.post.duration_seconds)}
             </span>
+          ) : null}
+          {it.post?.kind === "reel" &&
+          onRetrySafetyReview &&
+          canRetryPendingVideoReview(it.post.review_status, it.post.review_note) ? (
+            <button
+              type="button"
+              aria-label="Retry this Reel’s safety check"
+              data-testid={`button-retry-video-review-${it.post.id}`}
+              disabled={reviewingSafetyPostId === it.post.id}
+              onClick={(event) => {
+                event.stopPropagation();
+                void onRetrySafetyReview(it.post!);
+              }}
+              className="absolute left-1.5 top-1.5 z-30 inline-flex h-7 items-center gap-1 rounded-full border border-amber-200/30 bg-black/80 px-2 text-[10px] font-semibold text-amber-100 backdrop-blur-sm disabled:opacity-70"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${reviewingSafetyPostId === it.post.id ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              {reviewingSafetyPostId === it.post.id ? "Checking" : "Check review"}
+            </button>
           ) : null}
           {it.post && onOpen && (it.post.kind === "reel" || it.post.kind === "video" || it.type?.startsWith("video")) ? (
             <>

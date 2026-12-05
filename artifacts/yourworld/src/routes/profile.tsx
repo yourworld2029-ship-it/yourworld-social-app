@@ -106,6 +106,8 @@ import {
   type MediaDownloadLease,
 } from "@/lib/media-concurrency";
 import { useAuth } from "@/lib/auth-store";
+import { reviewUploadedPublicVideoPost } from "@/lib/moderation.functions";
+import { canRetryPendingVideoReview } from "@/lib/moderation-policy";
 
 
 
@@ -235,6 +237,8 @@ function ProfilePage() {
   const [listTab, setListTab] = useState<"followers" | "following">("followers");
   const [manage, setManage] = useState<DbPost | null>(null);
   const [manageSaving, setManageSaving] = useState(false);
+  const [reviewingSafetyPostId, setReviewingSafetyPostId] = useState<string | null>(null);
+  const reviewingSafetyPostsRef = useRef(new Set<string>());
   const downloadQualityPost = downloadTarget as
     | (DbPost & {
         source_quality_tier?: string | null;
@@ -984,6 +988,37 @@ function ProfilePage() {
     verificationRequested: profile.verification_requested,
   };
 
+  const retrySafetyReview = async (post: DbPost) => {
+    if (
+      !userId ||
+      post.user_id !== userId ||
+      !canRetryPendingVideoReview(post.review_status, post.review_note) ||
+      reviewingSafetyPostsRef.current.has(post.id)
+    ) {
+      return;
+    }
+    reviewingSafetyPostsRef.current.add(post.id);
+    setReviewingSafetyPostId(post.id);
+    try {
+      const result = await reviewUploadedPublicVideoPost({
+        data: { postId: post.id },
+      });
+      if (result.status === "approved") {
+        toast.success("Safety check passed. This Reel is now public.");
+      } else {
+        toast.info("This Reel still needs review and remains hidden.");
+      }
+      void reload();
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Couldn't retry the Reel safety check.",
+      );
+    } finally {
+      reviewingSafetyPostsRef.current.delete(post.id);
+      setReviewingSafetyPostId(null);
+    }
+  };
+
   const saveSportsDetails = async (draft: SportsProfileDraft) => {
     if (!sportsProfile) return;
     if (
@@ -1197,6 +1232,8 @@ function ProfilePage() {
          void navigate({ to: "/profile", search: { connections: "following" }, replace: true });
        }}
       onEditProfile={() => setEditOpen(true)}
+      onRetrySafetyReview={retrySafetyReview}
+      reviewingSafetyPostId={reviewingSafetyPostId}
       onOpen={openViewer}
       onManage={openManage}
       onPostDeleted={refreshPostCount}

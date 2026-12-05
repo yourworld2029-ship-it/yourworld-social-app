@@ -190,6 +190,8 @@ export type DbPost = {
   comments_off?: boolean | null;
   pinned?: boolean | null;
   archived?: boolean | null;
+  review_status?: string | null;
+  review_note?: string | null;
   mentions?: string[] | null;
   tagged_user_ids?: string[] | null;
   category?: string | null;
