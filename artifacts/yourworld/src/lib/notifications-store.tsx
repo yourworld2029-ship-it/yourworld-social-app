@@ -35,6 +35,10 @@ import {
   writeNotificationState,
   type NotificationReadState,
 } from "@/lib/notification-read-state";
+import {
+  assertNotificationQuerySucceeded,
+  notificationFetchRetryDelay,
+} from "@/lib/notification-fetch";
 const liveDb = supabase as unknown as {
   from: (table: "likes" | "comments" | "posts" | "messages" | "moments" | "follows") => ReturnType<typeof supabase.from>;
 };
@@ -186,14 +190,16 @@ function normalizeNotificationKind(value: string): NotificationKind {
 
 /** Builds the whole notification feed from real database activity. */
 async function fetchEvents(): Promise<NotificationEvent[]> {
-  const { data: auth } = await supabase.auth.getUser();
+  const { data: auth, error: authError } = await supabase.auth.getUser();
+  assertNotificationQuerySucceeded("account", authError);
   const me = auth.user?.id;
   if (!me) return [];
 
-  const { data: myPostRows } = await liveDb
+  const { data: myPostRows, error: postsError } = await liveDb
     .from("posts")
     .select("id,kind,thumbnail_url,media_url,video_url,media_type,cloudflare_stream_uid,cloudflare_stream_id")
     .eq("user_id", me);
+  assertNotificationQuerySucceeded("posts", postsError);
   const myPosts = ((myPostRows ?? []) as {
     id: string;
     kind: string;
@@ -226,7 +232,7 @@ async function fetchEvents(): Promise<NotificationEvent[]> {
             .neq("user_id", me)
             .order("created_at", { ascending: false })
             .limit(40)
-        : Promise.resolve({ data: [] }),
+        : Promise.resolve({ data: [], error: null }),
       postIds.length
         ? liveDb
             .from("comments")
@@ -235,7 +241,7 @@ async function fetchEvents(): Promise<NotificationEvent[]> {
             .neq("user_id", me)
             .order("created_at", { ascending: false })
             .limit(40)
-        : Promise.resolve({ data: [] }),
+        : Promise.resolve({ data: [], error: null }),
       liveDb
         .from("follows")
         .select("id,follower_id,created_at")
@@ -263,6 +269,17 @@ async function fetchEvents(): Promise<NotificationEvent[]> {
         .select("blocked_id" as never)
         .eq("blocker_id" as never, me),
     ]);
+  for (const [source, error] of [
+    ["likes", likes.error],
+    ["comments", comments.error],
+    ["follows", follows.error],
+    ["messages", dms.error],
+    ["stored notifications", momentNotifications.error],
+    ["conversation preferences", conversationPreferences.error],
+    ["blocked accounts", userBlocks.error],
+  ] as const) {
+    assertNotificationQuerySucceeded(source, error);
+  }
 
   const mutedConversationIds = new Set(
     ((conversationPreferences.data ?? []) as unknown as {
@@ -900,6 +917,9 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     };
   }, []);
   const [removedIds, setRemovedIds] = useState<string[]>([]);
+  const notificationRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const notificationRetryAttempt = useRef(0);
+  const reloadRef = useRef<() => void>(() => undefined);
   const prefs = useMemo(
     () => preferencesForNotifications(preferences.notificationPreferences),
     [preferences.notificationPreferences],
@@ -908,16 +928,30 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
     const owner = currentUserId.current;
+    if (notificationRetryTimer.current) {
+      clearTimeout(notificationRetryTimer.current);
+      notificationRetryTimer.current = null;
+    }
     try {
       const next = await fetchEvents();
       if (generation === loadGeneration.current && owner === currentUserId.current) {
+        notificationRetryAttempt.current = 0;
         setEvents(next);
         setEventsOwner(owner);
       }
     } catch (error) {
       console.error("Unable to load notifications", error);
+      if (generation !== loadGeneration.current || owner !== currentUserId.current) return;
+      const delay = notificationFetchRetryDelay(notificationRetryAttempt.current);
+      if (delay === null) return;
+      notificationRetryAttempt.current += 1;
+      notificationRetryTimer.current = setTimeout(() => {
+        notificationRetryTimer.current = null;
+        if (owner === currentUserId.current) reloadRef.current();
+      }, delay);
     }
   }, []);
+  reloadRef.current = () => void load();
 
   const syncPendingReads = useCallback(() => {
     if (!userId) return;
@@ -995,9 +1029,14 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     setEvents([]);
     setRemovedIds([]);
     setReadState(readNotificationState(userId, user?.user_metadata?.[NOTIFICATION_SEEN_METADATA_KEY]));
+    notificationRetryAttempt.current = 0;
     syncPendingReads();
     window.addEventListener("online", syncPendingReads);
-    return () => window.removeEventListener("online", syncPendingReads);
+    return () => {
+      window.removeEventListener("online", syncPendingReads);
+      if (notificationRetryTimer.current) clearTimeout(notificationRetryTimer.current);
+      notificationRetryTimer.current = null;
+    };
   }, [userId, syncPendingReads]);
 
   useEffect(() => {
