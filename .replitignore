@@ -27,6 +27,7 @@
 !/artifacts/yourworld/public/downloads/yourworld-20261204T135726Z-v503-debug.apk
 !/artifacts/yourworld/public/downloads/yourworld-20261204T140258Z-v504-debug.apk
 !/artifacts/yourworld/public/downloads/yourworld-*-v505-debug.apk
+!/artifacts/yourworld/public/downloads/yourworld-*-v506-debug.apk
 /artifacts/yourworld/public/internal-test-downloads/
 /generated-artifacts/
 /artifacts/yourworld/android/.kotlin/

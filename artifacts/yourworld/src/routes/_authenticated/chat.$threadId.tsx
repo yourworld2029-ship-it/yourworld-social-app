@@ -5113,7 +5113,7 @@ function NativeChatThreadPage() {
       <div
         id="chat-input-bar"
         data-testid="chat-input-bar"
-        className="relative z-40 mt-auto flex shrink-0 flex-col gap-2 border-t border-zinc-800/80 bg-zinc-950 px-3 pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)] pt-3"
+        className="relative z-40 mt-auto flex shrink-0 flex-col gap-2 border-t border-zinc-800/80 bg-zinc-950 px-3 pb-[calc(max(env(safe-area-inset-bottom,0px),28px)+0.75rem)] pt-3"
       >
         {replyTo && (
           <div className="flex w-full items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/80 px-3 py-2">
