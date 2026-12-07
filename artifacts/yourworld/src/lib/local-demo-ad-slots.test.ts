@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { interleaveLocalDemoAds } from "./local-demo-ad-slots";
+import {
+  interleaveLocalDemoAds,
+  isLocalDemoAdBoundary,
+  LOCAL_MOMENT_DEMO_INTERVAL,
+} from "./local-demo-ad-slots";
 
 test("local demo ads appear after each eighth eligible video", () => {
   const videos = Array.from({ length: 19 }, (_, index) => ({
@@ -33,4 +37,11 @@ test("local demo ad interval rejects invalid values", () => {
     () => interleaveLocalDemoAds(["video"], 0, (item) => item),
     /positive integer/,
   );
+});
+
+test("Moment demo boundary is reached after every seventh real Moment", () => {
+  assert.equal(isLocalDemoAdBoundary(6, LOCAL_MOMENT_DEMO_INTERVAL), false);
+  assert.equal(isLocalDemoAdBoundary(7, LOCAL_MOMENT_DEMO_INTERVAL), true);
+  assert.equal(isLocalDemoAdBoundary(14, LOCAL_MOMENT_DEMO_INTERVAL), true);
+  assert.equal(isLocalDemoAdBoundary(0, LOCAL_MOMENT_DEMO_INTERVAL), false);
 });

@@ -42,6 +42,14 @@ import {
   ProtectedCanvasText,
   ProtectedCanvasVideoMirror,
 } from "@/components/yw/ProtectedCanvasContent";
+import {
+  LocalDemoAd,
+  useDebugLocalDemoAdsEnabled,
+} from "@/components/yw/LocalDemoAd";
+import {
+  isLocalDemoAdBoundary,
+  LOCAL_MOMENT_DEMO_INTERVAL,
+} from "@/lib/local-demo-ad-slots";
 
 function releaseMomentMedia(media: HTMLMediaElement | null | undefined) {
   if (!media) return;
@@ -147,6 +155,11 @@ function MomentViewRoute() {
   const [index, setIndex] = useState(0);
   const [progress, setProgress] = useState(0);
   const boundaryHandledRef = useRef<string | null>(null);
+  const [showLocalMomentDemo, setShowLocalMomentDemo] = useState(false);
+  const demoAdsEnabled = useDebugLocalDemoAdsEnabled();
+  const momentsSinceDemoRef = useRef(0);
+  const lastCountedMomentIdRef = useRef<string | null>(null);
+  const pendingMomentAdvanceRef = useRef<(() => void) | null>(null);
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
   const [liked, setLiked] = useState(false);
@@ -171,13 +184,29 @@ function MomentViewRoute() {
   const syncedMomentIdRef = useRef<string | null>(null);
 
   const current = items[index] ?? selected ?? null;
+  const selectedMomentId = selected?.id ?? null;
+  useEffect(() => {
+    if (demoAdsEnabled !== true || !current?.id) return;
+    const selectedId = selectedMomentId === null ? null : String(selectedMomentId);
+    if (
+      selectedId &&
+      String(current.id) !== selectedId &&
+      syncedMomentIdRef.current !== selectedId
+    ) {
+      return;
+    }
+    const momentId = String(current.id);
+    if (lastCountedMomentIdRef.current === momentId) return;
+    lastCountedMomentIdRef.current = momentId;
+    momentsSinceDemoRef.current += 1;
+  }, [current?.id, demoAdsEnabled, selectedMomentId]);
+
   const likedByCurrentUser = Boolean(
     user?.id &&
       current?.viewers.some(
         (viewer) => viewer.userId === user.id && viewer.liked,
       ),
   );
-  const selectedMomentId = selected?.id ?? null;
   const sharedReelHlsUrl =
     current?.sharedContent?.kind === "reel" &&
     current.media &&
@@ -218,6 +247,29 @@ function MomentViewRoute() {
     [navigate],
   );
 
+  const showMomentDemoBeforeAdvance = useCallback(
+    (resume: () => void) => {
+      if (demoAdsEnabled !== true) {
+        resume();
+        return;
+      }
+      momentsSinceDemoRef.current = 0;
+      pendingMomentAdvanceRef.current = resume;
+      videoRef.current?.pause();
+      musicRef.current?.pause();
+      setShowLocalMomentDemo(true);
+    },
+    [demoAdsEnabled],
+  );
+
+  const completeLocalMomentDemo = useCallback(() => {
+    if (!showLocalMomentDemo) return;
+    setShowLocalMomentDemo(false);
+    const resume = pendingMomentAdvanceRef.current;
+    pendingMomentAdvanceRef.current = null;
+    resume?.();
+  }, [showLocalMomentDemo]);
+
   const submitMomentReport = async () => {
     if (!current?.author?.id || !user?.id || !reportReason || reportSubmitting) return;
     setReportSubmitting(true);
@@ -239,7 +291,7 @@ function MomentViewRoute() {
     }
   };
 
-  const openGroup = useCallback(
+  const openGroupImmediately = useCallback(
     (dir: 1 | -1) => {
       if (replying) return;
       if (groupIndex < 0) {
@@ -257,24 +309,75 @@ function MomentViewRoute() {
     [groupIndex, groups, navigate, close, replying],
   );
 
-  const goNext = useCallback(() => {
-    if (replying || replyFocused) return;
+  const openGroup = useCallback(
+    (dir: 1 | -1) => {
+      if (showLocalMomentDemo || pendingMomentAdvanceRef.current) return;
+      if (
+        dir === 1 &&
+        demoAdsEnabled === true &&
+        isLocalDemoAdBoundary(
+          momentsSinceDemoRef.current,
+          LOCAL_MOMENT_DEMO_INTERVAL,
+        )
+      ) {
+        showMomentDemoBeforeAdvance(() => openGroupImmediately(1));
+        return;
+      }
+      openGroupImmediately(dir);
+    },
+    [
+      demoAdsEnabled,
+      openGroupImmediately,
+      showLocalMomentDemo,
+      showMomentDemoBeforeAdvance,
+    ],
+  );
+
+  const advanceOneMoment = useCallback(() => {
     setProgress(0);
     if (index < items.length - 1) {
       setIndex(index + 1);
       return;
     }
     openGroup(1);
-  }, [index, items.length, openGroup, replyFocused, replying]);
+  }, [index, items.length, openGroup]);
+
+  const goNext = useCallback(() => {
+    if (
+      replying ||
+      replyFocused ||
+      showLocalMomentDemo ||
+      pendingMomentAdvanceRef.current
+    ) return;
+    if (
+      demoAdsEnabled === true &&
+      isLocalDemoAdBoundary(
+        momentsSinceDemoRef.current,
+        LOCAL_MOMENT_DEMO_INTERVAL,
+      )
+    ) {
+      showMomentDemoBeforeAdvance(advanceOneMoment);
+      return;
+    }
+    advanceOneMoment();
+  }, [
+    advanceOneMoment,
+    demoAdsEnabled,
+    replyFocused,
+    replying,
+    showLocalMomentDemo,
+    showMomentDemoBeforeAdvance,
+  ]);
 
   const goPrev = useCallback(() => {
+    if (showLocalMomentDemo) return;
     setProgress(0);
     if (index > 0) {
       setIndex(index - 1);
       return;
     }
     openGroup(-1);
-  }, [index, openGroup]);
+  }, [index, openGroup, showLocalMomentDemo]);
 
   // reset per-moment state + mark viewed
   useEffect(() => {
@@ -304,7 +407,15 @@ function MomentViewRoute() {
 
   // photo / text timer
   useEffect(() => {
-    if (!current || current.kind === "video" || paused || replying || replyFocused || showViewers) return;
+    if (
+      !current ||
+      current.kind === "video" ||
+      paused ||
+      replying ||
+      replyFocused ||
+      showViewers ||
+      showLocalMomentDemo
+    ) return;
     const span =
       current.trim?.end && current.trim.end > 0
         ? current.trim.end * 1000
@@ -320,7 +431,15 @@ function MomentViewRoute() {
       });
     }, TICK);
     return () => clearInterval(id);
-  }, [current, paused, replyFocused, replying, showViewers, goNext]);
+  }, [
+    current,
+    paused,
+    replyFocused,
+    replying,
+    showViewers,
+    showLocalMomentDemo,
+    goNext,
+  ]);
 
 
   // pause / resume media
@@ -328,8 +447,8 @@ function MomentViewRoute() {
     const v = videoRef.current;
     const a = musicRef.current;
     playbackBlockedRef.current =
-      paused || replying || replyFocused || showViewers;
-    if (paused || replying || replyFocused || showViewers) {
+      paused || replying || replyFocused || showViewers || showLocalMomentDemo;
+    if (paused || replying || replyFocused || showViewers || showLocalMomentDemo) {
       v?.pause();
       a?.pause();
     } else {
@@ -354,6 +473,7 @@ function MomentViewRoute() {
     playSharedReel,
     replyFocused,
     replying,
+    showLocalMomentDemo,
     showViewers,
   ]);
 
@@ -410,7 +530,13 @@ function MomentViewRoute() {
     a.volume = Math.min(1, Math.max(0, current.musicVolume ?? (current.kind === "video" ? 0.35 : 0.8)));
     const start = Math.max(0, current.musicStart ?? current.audioStartTime ?? 0);
     a.currentTime = start;
-    if (!paused && !replying && !replyFocused && !showViewers) {
+    if (
+      !paused &&
+      !replying &&
+      !replyFocused &&
+      !showViewers &&
+      !showLocalMomentDemo
+    ) {
       void a.play().catch(() => {
         if (!muted) {
           a.muted = true;
@@ -439,6 +565,7 @@ function MomentViewRoute() {
     paused,
     replyFocused,
     replying,
+    showLocalMomentDemo,
     showViewers,
   ]);
 
@@ -1318,6 +1445,13 @@ function MomentViewRoute() {
               </div>
             </section>
           </div>
+        ) : null}
+        {showLocalMomentDemo && demoAdsEnabled === true ? (
+          <LocalDemoAd
+            placement="moment"
+            afterCount={LOCAL_MOMENT_DEMO_INTERVAL}
+            onComplete={completeLocalMomentDemo}
+          />
         ) : null}
       </div>
     </div>
