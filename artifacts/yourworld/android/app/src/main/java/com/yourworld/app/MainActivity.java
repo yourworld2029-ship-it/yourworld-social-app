@@ -3,6 +3,7 @@ package com.yourworld.app;
 import android.app.PictureInPictureParams;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.content.pm.ApplicationInfo;
 import android.graphics.Color;
 import android.media.AudioManager;
 import android.os.Build;
@@ -25,6 +26,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.core.view.ViewCompat;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.Plugin;
 import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
@@ -72,7 +74,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SystemVideoPipPlugin.class);
         registerPlugin(VideoBrightnessPlugin.class);
         registerPlugin(LiveScreenOrientationPlugin.class);
-        registerPlugin(AdMobTestPlugin.class);
+        registerDebugAdMobTestPlugin();
         super.onCreate(savedInstanceState);
         // The APK already contains a prerendered feed shell. Release against
         // the first visible committed document; do not queue JavaScript behind
@@ -110,6 +112,18 @@ public class MainActivity extends BridgeActivity {
                 WebView.HitTestResult hit = webView.getHitTestResult();
                 return hit == null || hit.getType() != WebView.HitTestResult.EDIT_TEXT_TYPE;
             });
+        }
+    }
+
+    private void registerDebugAdMobTestPlugin() {
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        try {
+            Class<? extends Plugin> pluginClass = Class
+                    .forName("com.yourworld.app.AdMobTestPlugin")
+                    .asSubclass(Plugin.class);
+            registerPlugin(pluginClass);
+        } catch (ClassNotFoundException | LinkageError error) {
+            Log.w("YourWorldAdMobTest", "Debug-only AdMob test plugin is unavailable.", error);
         }
     }
 

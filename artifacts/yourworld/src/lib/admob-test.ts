@@ -8,7 +8,11 @@ type AdMobTestPlugin = {
 const AdMobTest = registerPlugin<AdMobTestPlugin>("AdMobTest");
 
 export function canUseAndroidAdMobTest() {
-  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
+  return (
+    Capacitor.isNativePlatform() &&
+    Capacitor.getPlatform() === "android" &&
+    Capacitor.isPluginAvailable("AdMobTest")
+  );
 }
 
 export async function showAndroidAdMobTestInterstitial() {

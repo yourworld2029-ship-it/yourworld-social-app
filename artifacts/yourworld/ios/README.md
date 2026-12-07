@@ -42,3 +42,10 @@ permission prompt and native feature. Generate and inspect Xcode's privacy
 report before submitting; the checked-in manifest is based on the current
 app's account, social, media, location-sharing, support, and monetization
 behavior, and does not replace the owner's App Store Connect privacy answers.
+
+For HTTPS OAuth return links, the App target includes the deployed app domain
+as an Associated Domain. Set the server-side `APPLE_TEAM_ID` value to the
+10-character Apple Developer Team ID and publish the web app so
+`/.well-known/apple-app-site-association` can serve the matching app identifier.
+Then enable the Associated Domains capability for the same App ID in the Apple
+Developer account before making the signed iOS archive.

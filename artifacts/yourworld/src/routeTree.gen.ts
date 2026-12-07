@@ -34,6 +34,7 @@ import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as Verify2faRouteImport } from './routes/verify-2fa'
 import { Route as WalletRouteImport } from './routes/wallet'
+import { Route as DotwellKnownAppleAppSiteAssociationRouteImport } from './routes/[.]well-known.apple-app-site-association'
 import { Route as AdminCopyrightReportsRouteImport } from './routes/admin.copyright-reports'
 import { Route as AdminNationalAwardsRouteImport } from './routes/admin.national-awards'
 import { Route as AdminSportsVerificationRouteImport } from './routes/admin.sports-verification'
@@ -180,6 +181,12 @@ const WalletRoute = WalletRouteImport.update({
   path: '/wallet',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DotwellKnownAppleAppSiteAssociationRoute =
+  DotwellKnownAppleAppSiteAssociationRouteImport.update({
+    id: '/.well-known/apple-app-site-association',
+    path: '/.well-known/apple-app-site-association',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const AdminCopyrightReportsRoute = AdminCopyrightReportsRouteImport.update({
   id: '/copyright-reports',
   path: '/copyright-reports',
@@ -312,6 +319,7 @@ export interface FileRoutesByFullPath {
   '/terms': typeof TermsRouteWithChildren
   '/verify-2fa': typeof Verify2faRoute
   '/wallet': typeof WalletRoute
+  '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/admin/copyright-reports': typeof AdminCopyrightReportsRoute
   '/admin/national-awards': typeof AdminNationalAwardsRoute
   '/admin/sports-verification': typeof AdminSportsVerificationRoute
@@ -358,6 +366,7 @@ export interface FileRoutesByTo {
   '/terms': typeof TermsRouteWithChildren
   '/verify-2fa': typeof Verify2faRoute
   '/wallet': typeof WalletRoute
+  '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/admin/copyright-reports': typeof AdminCopyrightReportsRoute
   '/admin/national-awards': typeof AdminNationalAwardsRoute
   '/admin/sports-verification': typeof AdminSportsVerificationRoute
@@ -407,6 +416,7 @@ export interface FileRoutesById {
   '/terms': typeof TermsRouteWithChildren
   '/verify-2fa': typeof Verify2faRoute
   '/wallet': typeof WalletRoute
+  '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/admin/copyright-reports': typeof AdminCopyrightReportsRoute
   '/admin/national-awards': typeof AdminNationalAwardsRoute
   '/admin/sports-verification': typeof AdminSportsVerificationRoute
@@ -456,6 +466,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/verify-2fa'
     | '/wallet'
+    | '/.well-known/apple-app-site-association'
     | '/admin/copyright-reports'
     | '/admin/national-awards'
     | '/admin/sports-verification'
@@ -502,6 +513,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/verify-2fa'
     | '/wallet'
+    | '/.well-known/apple-app-site-association'
     | '/admin/copyright-reports'
     | '/admin/national-awards'
     | '/admin/sports-verification'
@@ -550,6 +562,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/verify-2fa'
     | '/wallet'
+    | '/.well-known/apple-app-site-association'
     | '/admin/copyright-reports'
     | '/admin/national-awards'
     | '/admin/sports-verification'
@@ -599,6 +612,7 @@ export interface RootRouteChildren {
   TermsRoute: typeof TermsRouteWithChildren
   Verify2faRoute: typeof Verify2faRoute
   WalletRoute: typeof WalletRoute
+  DotwellKnownAppleAppSiteAssociationRoute: typeof DotwellKnownAppleAppSiteAssociationRoute
   DownloadsDownloadIdRoute: typeof DownloadsDownloadIdRoute
   LiveStreamIdRoute: typeof LiveStreamIdRoute
   LiveCreateRoute: typeof LiveCreateRoute
@@ -788,6 +802,13 @@ declare module '@tanstack/react-router' {
       path: '/wallet'
       fullPath: '/wallet'
       preLoaderRoute: typeof WalletRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/.well-known/apple-app-site-association': {
+      id: '/.well-known/apple-app-site-association'
+      path: '/.well-known/apple-app-site-association'
+      fullPath: '/.well-known/apple-app-site-association'
+      preLoaderRoute: typeof DotwellKnownAppleAppSiteAssociationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/copyright-reports': {
@@ -1018,6 +1039,8 @@ const rootRouteChildren: RootRouteChildren = {
   TermsRoute: TermsRouteWithChildren,
   Verify2faRoute: Verify2faRoute,
   WalletRoute: WalletRoute,
+  DotwellKnownAppleAppSiteAssociationRoute:
+    DotwellKnownAppleAppSiteAssociationRoute,
   DownloadsDownloadIdRoute: DownloadsDownloadIdRoute,
   LiveStreamIdRoute: LiveStreamIdRoute,
   LiveCreateRoute: LiveCreateRoute,

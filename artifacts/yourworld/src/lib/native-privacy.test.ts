@@ -189,6 +189,51 @@ test("privacy disclosures name observed data, fingerprinting purposes, and activ
   }
 });
 
+test("AdMob test tools and demo identifiers are excluded from Android release builds", () => {
+  const gradle = readFileSync(
+    new URL("../../android/app/build.gradle", import.meta.url),
+    "utf8",
+  );
+  const mainManifest = readFileSync(
+    new URL("../../android/app/src/main/AndroidManifest.xml", import.meta.url),
+    "utf8",
+  );
+  const debugManifest = readFileSync(
+    new URL("../../android/app/src/debug/AndroidManifest.xml", import.meta.url),
+    "utf8",
+  );
+  const activity = readFileSync(
+    new URL("../../android/app/src/main/java/com/yourworld/app/MainActivity.java", import.meta.url),
+    "utf8",
+  );
+  const debugPlugin = readFileSync(
+    new URL("../../android/app/src/debug/java/com/yourworld/app/AdMobTestPlugin.java", import.meta.url),
+    "utf8",
+  );
+  const client = readFileSync(new URL("./admob-test.ts", import.meta.url), "utf8");
+
+  assert.match(debugPlugin, /@CapacitorPlugin\(name = "AdMobTest"\)/);
+  assert.match(gradle, /debugImplementation ['"]com\.google\.android\.gms:play-services-ads:/);
+  assert.match(gradle, /debugImplementation ['"]com\.google\.android\.ump:user-messaging-platform:/);
+  assert.doesNotMatch(gradle, /implementation ['"]com\.google\.android\.gms:play-services-ads:/);
+  assert.doesNotMatch(gradle, /implementation ['"]com\.google\.android\.ump:user-messaging-platform:/);
+  assert.doesNotMatch(mainManifest, /com\.google\.android\.gms\.ads\.APPLICATION_ID/);
+  assert.match(debugManifest, /ca-app-pub-3940256099942544~3347511713/);
+  assert.match(activity, /ApplicationInfo\.FLAG_DEBUGGABLE\) == 0\) return/);
+  assert.match(client, /Capacitor\.isPluginAvailable\("AdMobTest"\)/);
+});
+
+test("iOS privacy manifest does not claim address-book, purchase-history, or diagnostic collection", () => {
+  const manifest = readFileSync(
+    new URL("../../ios/App/App/PrivacyInfo.xcprivacy", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    manifest,
+    /NSPrivacyCollectedDataType(?:Contacts|PurchaseHistory|OtherDiagnosticData)/,
+  );
+});
+
 test("generated dependency inventory contains complete direct Android license texts", () => {
   const generatorPath = new URL("../../scripts/generate-open-source-licenses.mjs", import.meta.url).pathname;
   const appDirectory = new URL("../..", import.meta.url).pathname;

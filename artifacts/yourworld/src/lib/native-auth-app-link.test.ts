@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseNativeAuthAppLink } from "./native-auth-app-link";
+import { createAppleAppSiteAssociation } from "./apple-app-site-association";
 
 const appUrl = "https://your-world-social-app--yourworld2029.replit.app";
 
@@ -54,4 +55,20 @@ test("native auth app-link parser rejects other origins and unrelated routes", (
     null,
   );
   assert.equal(parseNativeAuthAppLink("not-a-url", appUrl), null);
+});
+
+test("Apple app-site association binds only the configured app and auth/video paths", () => {
+  assert.deepEqual(createAppleAppSiteAssociation("abc123xy90"), {
+    applinks: {
+      apps: [],
+      details: [
+        {
+          appIDs: ["ABC123XY90.com.yourworld.app"],
+          components: [{ "/": "/auth" }, { "/": "/watch/*" }],
+        },
+      ],
+    },
+  });
+  assert.equal(createAppleAppSiteAssociation(undefined), null);
+  assert.equal(createAppleAppSiteAssociation("wrong"), null);
 });
