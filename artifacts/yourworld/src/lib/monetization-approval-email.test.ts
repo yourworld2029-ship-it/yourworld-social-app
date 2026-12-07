@@ -43,12 +43,11 @@ test("INR eligibility email preserves India payout requirements without claiming
 });
 
 for (const currency of ["INR", "USD"] as const) {
-  test(`${currency} email explicitly describes ads as test-only in text and HTML`, () => {
+  test(`${currency} email says production placements are inactive`, () => {
     const email = buildMonetizationApprovalEmail(currency);
     for (const body of [email.text, email.html]) {
-      assert.match(body, /AdMob is currently test-only/);
-      assert.match(body, /Test ads do not generate creator earnings/);
-      assert.match(body, /live ad revenue sharing is not active/);
+      assert.match(body, /Production AdMob IDs are configured, but live placements remain inactive/);
+      assert.match(body, /Debug-only demo ads do not generate creator earnings/);
       assert.doesNotMatch(body, /Automated ad revenue share|monetization is approved|guaranteed (?:income|earnings|payout)/i);
     }
   });

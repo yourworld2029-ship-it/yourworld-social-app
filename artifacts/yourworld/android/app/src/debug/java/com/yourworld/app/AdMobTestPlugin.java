@@ -15,7 +15,6 @@ import com.google.android.gms.ads.AdError;
 import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.FullScreenContentCallback;
 import com.google.android.gms.ads.LoadAdError;
-import com.google.android.gms.ads.MobileAds;
 import com.google.android.gms.ads.interstitial.InterstitialAd;
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
 import com.google.android.ump.ConsentInformation;
@@ -33,7 +32,6 @@ public final class AdMobTestPlugin extends Plugin {
             "ca-app-pub-3940256099942544/1033173712";
 
     private PluginCall activeCall;
-    private boolean mobileAdsInitialized;
 
     @PluginMethod
     public void showTestInterstitial(PluginCall call) {
@@ -139,19 +137,17 @@ public final class AdMobTestPlugin extends Plugin {
     }
 
     private void initializeAndLoad(Activity activity, PluginCall call) {
-        if (mobileAdsInitialized) {
-            loadTestInterstitial(activity, call);
-            return;
-        }
-        try {
-            MobileAds.initialize(activity, initializationStatus -> {
-                mobileAdsInitialized = true;
-                activity.runOnUiThread(() -> loadTestInterstitial(activity, call));
-            });
-        } catch (RuntimeException error) {
-            Log.w(TAG, "Google Mobile Ads failed to initialize for a test request.", error);
-            finishError(call, "Google test ads could not be initialized.");
-        }
+        AdMobSdkInitializer.initializeIfAllowed(
+                activity,
+                UserMessagingPlatform.getConsentInformation(activity),
+                initialized -> {
+                    if (!initialized) {
+                        finishError(call, "Google test ads could not be initialized.");
+                        return;
+                    }
+                    loadTestInterstitial(activity, call);
+                }
+        );
     }
 
     private void loadTestInterstitial(Activity activity, PluginCall call) {

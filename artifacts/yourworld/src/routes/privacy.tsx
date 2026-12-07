@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { historyBackLink } from "@/lib/navigation";
+import { ADMOB_ANDROID_CONFIG } from "@/lib/admob-config";
 
 export const Route = createFileRoute("/privacy")({
   head: () => ({
@@ -213,12 +214,15 @@ function PrivacyPage() {
             </li>
             <li>
               <strong>Google Mobile Ads and Google UMP</strong> are included in the Android app for
-              an owner-admin-only, manually started test ad. The SDK is not initialized and no ads
-              load during ordinary app use. Before the test request, UMP checks whether a privacy
-              choice is required and presents the applicable form. When the test is requested,
-              Google may process device/app information, IP address, approximate location,
-              diagnostics, advertising IDs, and test-ad request/impression data. The test ad does
-              not generate creator earnings or a payout.
+              consent management and future advertising. On Android launch, UMP refreshes the
+              consent status and displays any required choice form. Google Mobile Ads initializes
+              only when UMP says ad requests are allowed. The release app ID is{" "}
+              <code className="break-all">{ADMOB_ANDROID_CONFIG.appId}</code>; live ad placements are currently disabled,
+              so ordinary app screens do not request or display ads. The Debug-only Admin test
+              uses Google&apos;s official demo IDs and requires an explicit tap. Google may process
+              app/device information, IP address, approximate location, advertising IDs and
+              diagnostics for consent and SDK operation; an explicit demo test may also produce
+              test-ad request/impression data, which does not create creator earnings.
             </li>
             <li>
               <strong>SMTP email delivery</strong> for transactional messages sent by the YourWorld
@@ -338,26 +342,35 @@ function PrivacyPage() {
 
         <Section title="10. Advertising — Google AdMob">
           <p>
-            YourWorld's Android build includes the Google Mobile Ads SDK and Google UMP only for an
-            owner-admin test tool. No ad SDK initialization, ad request, or ad display occurs in
-            ordinary app use. The owner must open Admin Console, complete MFA, and explicitly start
-            the test. The tool uses Google's published demo app and interstitial IDs; these test ads
-            are not live placements and do not create ad revenue or creator wallet credits.
+            YourWorld&apos;s Android release is configured with Google Mobile Ads and UMP. The
+            AdMob app ID is{" "}
+            <code className="break-all">{ADMOB_ANDROID_CONFIG.appId}</code>. The configured ad units are:
+            {" "}
+            Banner <code className="break-all">{ADMOB_ANDROID_CONFIG.adUnits.banner}</code>,
+            Interstitial{" "}
+            <code className="break-all">{ADMOB_ANDROID_CONFIG.adUnits.interstitial}</code>,
+            Rewarded Interstitial{" "}
+            <code className="break-all">{ADMOB_ANDROID_CONFIG.adUnits.rewardedInterstitial}</code>,
+            and Rewarded{" "}
+            <code className="break-all">{ADMOB_ANDROID_CONFIG.adUnits.rewarded}</code>. These IDs are configuration only:
+            every live placement is inactive, and no screen requests or displays these production
+            ads while placement rules are being finalized and approved.
           </p>
           <p>
-            Before the test request, UMP checks the stored privacy status and presents any consent
-            form required by the device's current message configuration. A privacy-options form is
-            made available when UMP reports that it is required. When the SDK is initialized for a
-            requested test, Google may process device/app information, IP address, approximate
-            location, diagnostics, advertising IDs (such as Android Advertising ID), and test-ad
-            impressions or interactions for delivery, measurement, security, and fraud prevention.
+            On each native Android app launch, UMP refreshes the device&apos;s consent status and
+            presents any required consent message before Google Mobile Ads can initialize. The SDK
+            initializes only if UMP reports that ad requests are allowed; this initialization does
+            not load a live ad. Android users can reopen the UMP privacy-options form in Settings
+            when Google says the form is required. The web preview does not initialize either SDK.
           </p>
           <p>
-            Live or personalized ads are not enabled. Before serving ads to regular users, YourWorld
-            must complete provider and app approval, put appropriate consent and privacy choices
-            into the user experience, update the relevant disclosures and store declarations, and
-            separately approve any ad placement. Users can manage advertising-ID and ad-privacy
-            controls through their device settings.
+            Google may process app/device information, IP address, approximate location,
+            advertising IDs (such as Android Advertising ID), and diagnostics to provide consent
+            management and operate its SDK. The owner-admin test tool is available only in Debug,
+            uses Google&apos;s official demo app/interstitial IDs, and runs only after an explicit
+            tap and the UMP check. These test ads do not create creator earnings or wallet credits.
+            Production ad requests, including personalized ads, remain disabled until placement
+            rules and required provider/store approvals are finalized.
           </p>
         </Section>
       </div>

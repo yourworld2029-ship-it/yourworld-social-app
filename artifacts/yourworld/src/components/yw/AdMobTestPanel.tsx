@@ -6,6 +6,7 @@ import {
   showAndroidAdMobPrivacyOptions,
   showAndroidAdMobTestInterstitial,
 } from "@/lib/admob-test";
+import { ADMOB_ANDROID_CONFIG } from "@/lib/admob-config";
 
 export function AdMobTestPanel() {
   const [busy, setBusy] = useState<"ad" | "privacy" | null>(null);
@@ -45,11 +46,12 @@ export function AdMobTestPanel() {
             <Smartphone size={19} />
           </span>
           <div>
-            <p className="text-sm font-semibold text-white">Google AdMob · test only</p>
+            <p className="text-sm font-semibold text-white">Google AdMob · live placements off</p>
             <p className="mt-1 text-xs leading-5 text-zinc-400">
-              This button uses Google&apos;s official demo app and interstitial IDs. It asks UMP
-              for any required privacy choice first. It never serves a real ad or adds money to
-              a creator&apos;s wallet.
+              The release app and ad-unit IDs are configured, but no live placement is loaded on
+              any screen. This explicit Debug-only test button uses Google&apos;s official demo
+              interstitial ID and checks UMP first; it cannot create a live impression or wallet
+              earning.
             </p>
           </div>
         </div>
@@ -81,7 +83,30 @@ export function AdMobTestPanel() {
       </div>
 
       <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
-        <h2 className="text-sm font-semibold text-white">What must be completed in AdMob</h2>
+        <h2 className="text-sm font-semibold text-white">Configured Android AdMob IDs</h2>
+        <p className="mt-1 text-xs leading-5 text-zinc-400">
+          These production IDs are stored in the Android release configuration. Placement loading
+          remains off until its rules are finalized and approved.
+        </p>
+        <dl className="mt-4 grid gap-2 text-xs">
+          <div className="flex flex-wrap justify-between gap-2">
+            <dt className="text-zinc-400">App ID</dt>
+            <dd className="break-all font-mono text-zinc-200">{ADMOB_ANDROID_CONFIG.appId}</dd>
+          </div>
+          {Object.entries(ADMOB_ANDROID_CONFIG.adUnits).map(([name, id]) => (
+            <div key={name} className="flex flex-wrap justify-between gap-2">
+              <dt className="capitalize text-zinc-400">{name.replace(/([A-Z])/g, " $1")}</dt>
+              <dd className="break-all font-mono text-zinc-200">{id}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-3 text-xs font-semibold text-amber-200">
+          Placement status: {ADMOB_ANDROID_CONFIG.livePlacementsEnabled ? "ACTIVE" : "INACTIVE"}
+        </p>
+      </div>
+
+      <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
+        <h2 className="text-sm font-semibold text-white">AdMob account readiness</h2>
         <p className="mt-1 text-xs leading-5 text-zinc-400">
           Adding your bank details inside YourWorld cannot activate Google payments. Complete
           the provider&apos;s own account, app-review, identity and payment steps first.
@@ -91,7 +116,7 @@ export function AdMobTestPanel() {
           <li>Register YourWorld Android in AdMob and complete its app/store readiness review.</li>
           <li>Publish the verified app-ads.txt file at the developer website AdMob accepts.</li>
           <li>Complete AdMob identity, address, tax and bank/payment verification.</li>
-          <li>Only after approval, replace demo IDs and separately approve where real ads may appear.</li>
+          <li>Finalize and approve placement rules before enabling any production ad unit. The production IDs are already configured but remain inactive.</li>
           <li>Creator transfers still need received/finalized revenue, reconciliation and a separate payout process.</li>
         </ol>
         <div className="mt-4 flex flex-wrap gap-4 text-xs">

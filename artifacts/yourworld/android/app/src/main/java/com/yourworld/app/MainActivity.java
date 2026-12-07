@@ -74,6 +74,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SystemVideoPipPlugin.class);
         registerPlugin(VideoBrightnessPlugin.class);
         registerPlugin(LiveScreenOrientationPlugin.class);
+        registerPlugin(AdMobConsentPlugin.class);
         registerDebugAdMobTestPlugin();
         super.onCreate(savedInstanceState);
         // The APK already contains a prerendered feed shell. Release against
@@ -130,6 +131,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        AdMobConsentManager.requestConsentAndInitialize(this);
         appForeground = true;
         if (videoFullscreenImmersive) {
             applyVideoFullscreenImmersiveMode();

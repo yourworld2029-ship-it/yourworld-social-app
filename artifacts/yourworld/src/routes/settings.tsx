@@ -30,6 +30,8 @@ import {
 } from "@/lib/daily-usage";
 import { useAppLanguage } from "@/lib/app-language";
 import { useAppTheme, type AppTheme } from "@/lib/app-theme";
+import { showAndroidAdPrivacyOptions } from "@/lib/admob-consent";
+import { isNativeAndroid } from "@/lib/native-privacy";
 
 export const Route = createFileRoute("/settings")({
   head: () => ({
@@ -123,6 +125,20 @@ function SettingsPage() {
   const [blockedAccountsError, setBlockedAccountsError] = useState(false);
   const [unblockingId, setUnblockingId] = useState<string | null>(null);
   const [hiddenWordDraft, setHiddenWordDraft] = useState("");
+  const [adPrivacyBusy, setAdPrivacyBusy] = useState(false);
+
+  const openAndroidAdPrivacyOptions = async () => {
+    if (adPrivacyBusy) return;
+    setAdPrivacyBusy(true);
+    try {
+      const result = await showAndroidAdPrivacyOptions();
+      if (!result.required) toast.message(t("adsPrivacyNotRequired"));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Google privacy choices could not be opened.");
+    } finally {
+      setAdPrivacyBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (panel !== "about") return;
@@ -648,6 +664,13 @@ function SettingsPage() {
             hint={t("commentsHiddenWordsHint")}
             onClick={() => setPanel("comments-hidden-words")}
           />
+          {isNativeAndroid() ? (
+            <Row
+              label={t("adsPrivacyOptions")}
+              hint={adPrivacyBusy ? t("adsPrivacyOpening") : t("adsPrivacyOptionsHint")}
+              onClick={() => void openAndroidAdPrivacyOptions()}
+            />
+          ) : null}
         </Panel>
       )}
 

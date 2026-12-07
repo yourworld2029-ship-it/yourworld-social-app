@@ -9,6 +9,11 @@ import {
   createCaptureMonitoringQueue,
   shouldHideAndroidChatUntilSecure,
 } from "./native-privacy";
+import { canManageAndroidAdPrivacy } from "./admob-consent";
+
+test("Android UMP controls stay unavailable in the web preview", () => {
+  assert.equal(canManageAndroidAdPrivacy(), false);
+});
 
 test("actual native capture teardown stays idempotent even when all Android removals throw", () => {
   const plugin = readFileSync(new URL("../../android/app/src/main/java/com/yourworld/app/PrivacyBridgePlugin.java", import.meta.url), "utf8");
@@ -181,6 +186,9 @@ test("privacy disclosures name observed data, fingerprinting purposes, and activ
     "Google Gemini",
     "selected video frames",
     "Firebase Cloud Messaging",
+    "Google Mobile Ads and Google UMP",
+    "consent status and displays any required choice form",
+    "live ad placements are currently disabled",
     "Gmail SMTP",
     "Replit-injected Umami analytics",
     "EU/UK Privacy Rights Request",
@@ -189,7 +197,7 @@ test("privacy disclosures name observed data, fingerprinting purposes, and activ
   }
 });
 
-test("AdMob test tools and demo identifiers are excluded from Android release builds", () => {
+test("production AdMob IDs are configured while live placements stay disabled", () => {
   const gradle = readFileSync(
     new URL("../../android/app/build.gradle", import.meta.url),
     "utf8",
@@ -198,12 +206,28 @@ test("AdMob test tools and demo identifiers are excluded from Android release bu
     new URL("../../android/app/src/main/AndroidManifest.xml", import.meta.url),
     "utf8",
   );
-  const debugManifest = readFileSync(
-    new URL("../../android/app/src/debug/AndroidManifest.xml", import.meta.url),
+  const mainResources = readFileSync(
+    new URL("../../android/app/src/main/res/values/admob.xml", import.meta.url),
+    "utf8",
+  );
+  const debugResources = readFileSync(
+    new URL("../../android/app/src/debug/res/values/admob.xml", import.meta.url),
     "utf8",
   );
   const activity = readFileSync(
     new URL("../../android/app/src/main/java/com/yourworld/app/MainActivity.java", import.meta.url),
+    "utf8",
+  );
+  const consentManager = readFileSync(
+    new URL("../../android/app/src/main/java/com/yourworld/app/AdMobConsentManager.java", import.meta.url),
+    "utf8",
+  );
+  const sdkInitializer = readFileSync(
+    new URL("../../android/app/src/main/java/com/yourworld/app/AdMobSdkInitializer.java", import.meta.url),
+    "utf8",
+  );
+  const consentPlugin = readFileSync(
+    new URL("../../android/app/src/main/java/com/yourworld/app/AdMobConsentPlugin.java", import.meta.url),
     "utf8",
   );
   const debugPlugin = readFileSync(
@@ -211,16 +235,37 @@ test("AdMob test tools and demo identifiers are excluded from Android release bu
     "utf8",
   );
   const client = readFileSync(new URL("./admob-test.ts", import.meta.url), "utf8");
+  const config = readFileSync(new URL("./admob-config.ts", import.meta.url), "utf8");
 
   assert.match(debugPlugin, /@CapacitorPlugin\(name = "AdMobTest"\)/);
-  assert.match(gradle, /debugImplementation ['"]com\.google\.android\.gms:play-services-ads:/);
-  assert.match(gradle, /debugImplementation ['"]com\.google\.android\.ump:user-messaging-platform:/);
-  assert.doesNotMatch(gradle, /implementation ['"]com\.google\.android\.gms:play-services-ads:/);
-  assert.doesNotMatch(gradle, /implementation ['"]com\.google\.android\.ump:user-messaging-platform:/);
-  assert.doesNotMatch(mainManifest, /com\.google\.android\.gms\.ads\.APPLICATION_ID/);
-  assert.match(debugManifest, /ca-app-pub-3940256099942544~3347511713/);
+  assert.match(gradle, /implementation ['"]com\.google\.android\.gms:play-services-ads:/);
+  assert.match(gradle, /implementation ['"]com\.google\.android\.ump:user-messaging-platform:/);
+  assert.doesNotMatch(gradle, /debugImplementation ['"]com\.google\.android\.gms:play-services-ads:/);
+  assert.doesNotMatch(gradle, /debugImplementation ['"]com\.google\.android\.ump:user-messaging-platform:/);
+  assert.match(mainManifest, /com\.google\.android\.gms\.ads\.APPLICATION_ID/);
+  assert.match(mainManifest, /@string\/admob_app_id/);
+  assert.match(mainResources, /ca-app-pub-2963166533214717~1882840450/);
+  assert.match(mainResources, /ca-app-pub-2963166533214717\/4525702707/);
+  assert.match(mainResources, /ca-app-pub-2963166533214717\/6681092756/);
+  assert.match(mainResources, /ca-app-pub-2963166533214717\/6613964946/);
+  assert.match(mainResources, /ca-app-pub-2963166533214717\/3536054661/);
+  assert.match(debugResources, /ca-app-pub-3940256099942544~3347511713/);
   assert.match(activity, /ApplicationInfo\.FLAG_DEBUGGABLE\) == 0\) return/);
   assert.match(client, /Capacitor\.isPluginAvailable\("AdMobTest"\)/);
+  assert.match(activity, /AdMobConsentManager\.requestConsentAndInitialize\(this\)/);
+  assert.match(consentManager, /requestConsentInfoUpdate/);
+  assert.match(consentManager, /loadAndShowConsentFormIfRequired/);
+  assert.match(consentManager, /consent\.canRequestAds\(\)/);
+  assert.match(sdkInitializer, /MobileAds\.initialize/);
+  assert.match(consentPlugin, /showPrivacyOptionsForm/);
+  assert.match(debugPlugin, /ca-app-pub-3940256099942544\/1033173712/);
+  assert.doesNotMatch(debugPlugin, /ca-app-pub-2963166533214717\//);
+  assert.match(config, /livePlacementsEnabled: false/);
+  assert.match(config, /ca-app-pub-2963166533214717~1882840450/);
+  assert.match(config, /ca-app-pub-2963166533214717\/4525702707/);
+  assert.match(config, /ca-app-pub-2963166533214717\/6681092756/);
+  assert.match(config, /ca-app-pub-2963166533214717\/6613964946/);
+  assert.match(config, /ca-app-pub-2963166533214717\/3536054661/);
 });
 
 test("iOS privacy manifest does not claim address-book, purchase-history, or diagnostic collection", () => {
@@ -267,6 +312,8 @@ test("generated dependency inventory contains complete direct Android license te
     "androidx.activity:activity",
     "androidx.fragment:fragment",
     "androidx.webkit:webkit",
+    "com.google.android.gms:play-services-ads",
+    "com.google.android.ump:user-messaging-platform",
     "com.google.firebase:firebase-messaging",
     "io.ionic.libs:ionfilesystem-android",
     "org.apache.cordova:framework",

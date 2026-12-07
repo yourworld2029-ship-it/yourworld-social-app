@@ -9,7 +9,7 @@ export type MonetizationEmailTemplate = {
 const activeEarningStreams = [
   {
     name: "Standard Videos (90s+)",
-    description: "AdMob is currently test-only. Test ads do not generate creator earnings; live ad revenue sharing is not active.",
+    description: "Production AdMob IDs are configured, but live placements remain inactive. Debug-only demo ads do not generate creator earnings.",
   },
   {
     name: "Shorts & Reels",
@@ -130,7 +130,7 @@ export function buildMonetizationApprovalEmail(
   const rules = [
     "Minimum withdrawal threshold: ₹5,000 INR.",
     "Payout review window: 1st to 5th of every month.",
-    "Eligibility does not activate paid ads or guarantee earnings. AdMob remains test-only until provider approval and a live revenue integration are completed.",
+    "Eligibility does not activate paid ads or guarantee earnings. Production ad placements remain inactive until provider approval, placement rules, and a live revenue integration are completed.",
   ];
   const text = [
     "Your creator eligibility checklist",

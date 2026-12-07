@@ -59,7 +59,7 @@
 - [Capacitor Android wrapper](capacitor-android-wrapper.md) — preserve Start's SPA shell, `cap sync android` after web builds, and package with JDK 21 plus an installed SDK.
 - [Native server-function deployment alignment](native-server-function-deployment.md) — publish the matching hosted handler before sharing APKs that call changed server functions.
 - [Apple universal-link setup](apple-universal-links.md) — iOS OAuth app links need the matching Apple Team ID in AASA, the Associated Domains entitlement, and that capability enabled in the Apple account.
-- [Debug-only AdMob testing](debug-only-admob.md) — keep demo AdMob IDs, SDK dependencies, and test plugins out of Play release builds; the owner chose to retain them only for Debug.
+- [AdMob IDs and placement gate](admob-id-placement-gate.md) — configure production IDs and UMP in Android Release, but keep live placements off until explicitly approved.
 - [Admin RPC error serialization](admin-rpc-error-serialization.md) — production server-function exceptions can become opaque Seroval errors; keep Admin reads on structured JSON responses with the same authorization checks.
 - [YourWorld Debug APK delivery](yourworld-debug-apk-delivery.md) — share a fresh Debug APK link and increment Android version metadata so each app update is identifiable.
 - [Capacitor native detection](capacitor-native-detection.md) — `window.Capacitor` also exists in browsers; use native platform signals and wait for client resolution before gating routes.
