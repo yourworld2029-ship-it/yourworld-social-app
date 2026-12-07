@@ -17,6 +17,10 @@ import { deleteDirectThreads, hiddenThreadIds, loadHiddenDirectThreads } from "@
 import { useChatNames } from "@/lib/chat-names";
 import { useSecretChats } from "@/lib/secret-chats";
 import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
+import {
+  LocalDemoAd,
+  useDebugLocalDemoAdsEnabled,
+} from "@/components/yw/LocalDemoAd";
 import { SendToYourWorldChatSheet } from "@/components/yw/SendToYourWorldChatSheet";
 import { ProtectedCanvasText } from "@/components/yw/ProtectedCanvasContent";
 import { formatChatRelativeTime } from "@/lib/chat-time";
@@ -136,6 +140,7 @@ function ChatListPage() {
 
 function NativeChatListPage() {
   const { user } = useAuth();
+  const demoAdsEnabled = useDebugLocalDemoAdsEnabled();
   const authUserId = user?.id ?? null;
   // Paint the cached list immediately, then refresh from the network.
   const [threadsOwnerId, setThreadsOwnerId] = useState<string | null>(() => {
@@ -1012,6 +1017,10 @@ function NativeChatListPage() {
           </>
         )}
       </div>
+
+      {demoAdsEnabled && !selecting ? (
+        <LocalDemoAd placement="chat-banner" />
+      ) : null}
 
       <div className="mb-3 flex gap-2 border-b border-zinc-800">
         {([

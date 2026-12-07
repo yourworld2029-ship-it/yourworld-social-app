@@ -5,6 +5,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FeedVideoShelfPreview } from "@/components/yw/FeedVideoShelfPreview";
 import { FeedVideoTray } from "@/components/yw/FeedVideoTray";
 import { LongVideoCard } from "@/components/yw/LongVideoCard";
+import {
+  LocalDemoAd,
+  useDebugLocalDemoAdsEnabled,
+} from "@/components/yw/LocalDemoAd";
 import { LazyVideoThumbnail } from "@/components/yw/LazyVideoThumbnail";
 import {
   FeedVideoAutoplayProvider,
@@ -46,6 +50,10 @@ import {
 } from "@/lib/home-short-video-recommendations";
 import { HomeAnnouncements } from "@/components/yw/announcements/HomeAnnouncements";
 import { loadPublishedAnnouncements } from "@/lib/announcements.data";
+import {
+  interleaveLocalDemoAds,
+  LOCAL_DEMO_AD_INTERVAL,
+} from "@/lib/local-demo-ad-slots";
 
 type FeedItem =
   | {
@@ -58,9 +66,15 @@ type FeedItem =
       kind: "vertical-shelf";
       key: string;
       videos: LongVideo[];
+    }
+  | {
+      kind: "local-demo-ad";
+      key: string;
+      afterCount: number;
     };
 
 function estimateFeedItemHeight(item: FeedItem) {
+  if (item.kind === "local-demo-ad") return 340;
   if (item.kind === "vertical-shelf") {
     const viewportWidth = typeof window === "undefined" ? 402 : window.innerWidth;
     const shelfCardWidth = Math.max(0, Math.min(viewportWidth, 512) - 52) / 2;
@@ -216,8 +230,30 @@ const HomeVideoFeed = React.memo(function HomeVideoFeed({
   isFetchingNextPage,
 }: HomeVideoFeedProps) {
   const navigate = useNavigate();
+  const demoAdsEnabled = useDebugLocalDemoAdsEnabled();
+  const displayFeedItems = React.useMemo(
+    () =>
+      interleaveLocalDemoAds(
+        feedItems,
+        LOCAL_DEMO_AD_INTERVAL,
+        (item) => item.key,
+        (item) => demoAdsEnabled === true && item.kind === "standard",
+      ).map((slot): FeedItem => {
+        if (slot.kind === "content") return slot.item;
+        return {
+          kind: "local-demo-ad",
+          key: slot.key,
+          afterCount: slot.afterCount,
+        };
+      }),
+    [demoAdsEnabled, feedItems],
+  );
   const renderFeedItem = React.useCallback(
     (item: FeedItem) => {
+      if (item.kind === "local-demo-ad") {
+        return <LocalDemoAd placement="feed" afterCount={item.afterCount} />;
+      }
+
       if (item.kind === "vertical-shelf") {
         return (
           <FeedVideoTray
@@ -249,7 +285,7 @@ const HomeVideoFeed = React.memo(function HomeVideoFeed({
     <FeedVideoAutoplayProvider disabled={feedAutoplayDisabled}>
       {({ activeVideoId }) => {
         const pinnedKey = activeVideoId
-          ? feedItems.find(
+          ? displayFeedItems.find(
               (item) =>
                 item.kind === "standard" && item.video.id === activeVideoId,
             )?.key ?? null
@@ -293,7 +329,7 @@ const HomeVideoFeed = React.memo(function HomeVideoFeed({
               </div>
             ) : hydrated && !loading && feedItems.length > 0 ? (
               <VirtualizedFeedWindow
-                items={feedItems}
+                items={displayFeedItems}
                 pinnedKey={pinnedKey}
                 estimateHeight={estimateFeedItemHeight}
                 renderItem={renderFeedItem}

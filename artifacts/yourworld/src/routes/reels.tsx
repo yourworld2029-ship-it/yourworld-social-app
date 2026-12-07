@@ -38,6 +38,10 @@ import {
 } from "lucide-react";
 import { ProfileAvatar } from "@/components/yw/ProfileAvatar";
 import {
+  LocalDemoAd,
+  useDebugLocalDemoAdsEnabled,
+} from "@/components/yw/LocalDemoAd";
+import {
   ProtectedCanvasImage,
   ProtectedCanvasVideoMirror,
 } from "@/components/yw/ProtectedCanvasContent";
@@ -87,6 +91,10 @@ import {
   type VideoQualityTier,
 } from "@/lib/video-quality";
 import { trackEvent } from "@/lib/analytics";
+import {
+  interleaveLocalDemoAds,
+  LOCAL_DEMO_AD_INTERVAL,
+} from "@/lib/local-demo-ad-slots";
 import { deleteMyPost } from "@/lib/profile-data";
 import { supabase } from "@/integrations/supabase/client";
 import { isLongVideoRow, isReelRow } from "@/lib/long-video-utils";
@@ -262,6 +270,7 @@ function ReelsList() {
   activeRef.current = active;
   // Start with sound on, and keep the viewer's choice as the active reel changes.
   const [reelsMuted, setReelsMuted] = useState(false);
+  const demoAdsEnabled = useDebugLocalDemoAdsEnabled();
   const nodes = useRef<(HTMLElement | null)[]>([]);
   const initialTargetPositionedRef = useRef(false);
   const initialFocusIdRef = useRef<string | null>(initialId ?? null);
@@ -511,17 +520,37 @@ function ReelsList() {
   }), [collaboratorByPostId, collaboratorProfileById, reelRows]);
 
   const items = live;
-  const itemIdentity = JSON.stringify(items.map(({ reel }) => reel.id));
-  const nextItem = items[active + 1];
+  const displayItems = useMemo(
+    () =>
+      interleaveLocalDemoAds(
+        items,
+        LOCAL_DEMO_AD_INTERVAL,
+        (item) => item.reel.id,
+        () => demoAdsEnabled === true && !scoped,
+      ).map((slot) =>
+        slot.kind === "content"
+          ? {
+              kind: "reel" as const,
+              key: slot.item.reel.id,
+              item: slot.item,
+              contentIndex: slot.contentIndex,
+            }
+          : slot,
+      ),
+    [demoAdsEnabled, items],
+  );
+  const itemIdentity = JSON.stringify(displayItems.map(({ key }) => key));
+  const nextItem = displayItems[active + 1];
+  const nextReel = nextItem?.kind === "reel" ? nextItem.item : null;
   const nextMediaUrl =
-    !nextItem?.isPending &&
-    nextItem?.access === "public" &&
-    nextItem.mediaType?.toLowerCase().startsWith("video")
-      ? nextItem.mediaUrl
+    !nextReel?.isPending &&
+    nextReel?.access === "public" &&
+    nextReel.mediaType?.toLowerCase().startsWith("video")
+      ? nextReel.mediaUrl
       : null;
   const nextMediaPostId =
-    nextMediaUrl && nextItem?.access === "public" ? nextItem.reel.id : null;
-  const nextMediaBucket = nextItem?.mediaBucket ?? "reels";
+    nextMediaUrl && nextReel?.access === "public" ? nextReel.reel.id : null;
+  const nextMediaBucket = nextReel?.mediaBucket ?? "reels";
   useEffect(() => {
     if (active < 0 || !nextMediaUrl) return;
     const activeVideo =
@@ -547,8 +576,15 @@ function ReelsList() {
       initialFocusIdRef.current = initialId ?? null;
       initialTargetPositionedRef.current = !initialId;
     }
-    if (!initialId || loading || initialTargetPositionedRef.current) return;
-    const targetIndex = reelRows.findIndex((reel) => reel.id === initialId);
+    if (
+      !initialId ||
+      loading ||
+      demoAdsEnabled === null ||
+      initialTargetPositionedRef.current
+    ) return;
+    const targetIndex = displayItems.findIndex(
+      (item) => item.kind === "reel" && item.item.reel.id === initialId,
+    );
     if (targetIndex < 0) return;
     setActive(targetIndex);
     const frame = requestAnimationFrame(() => {
@@ -558,7 +594,7 @@ function ReelsList() {
       initialTargetPositionedRef.current = true;
     });
     return () => cancelAnimationFrame(frame);
-  }, [initialId, loading, reelRows]);
+  }, [demoAdsEnabled, displayItems, initialId, loading]);
 
   useEffect(() => {
     const scroller = document.getElementById("yw-reels-scroller");
@@ -644,9 +680,43 @@ function ReelsList() {
 
   return (
     <>
-      {items.map(({ reel, author, likedByMe, mediaUrl, mediaType, mediaBucket, thumbnailUrl, access, sourcePost, collaborator, isPending }, i) => (
+      {displayItems.map((entry, i) => {
+        if (entry.kind === "demo-ad") {
+          return (
+            <section
+              key={entry.key}
+              data-light-theme-surface="reel-player"
+              data-index={i}
+              ref={(el) => {
+                nodes.current[i] = el;
+              }}
+              className="relative h-[calc(100dvh-4.75rem)] w-full snap-start snap-always overflow-hidden [contain:layout_paint_size] [content-visibility:auto]"
+            >
+              {i === active ? (
+                <LocalDemoAd placement="reel" afterCount={entry.afterCount} />
+              ) : null}
+            </section>
+          );
+        }
+
+        const {
+          reel,
+          author,
+          likedByMe,
+          mediaUrl,
+          mediaType,
+          mediaBucket,
+          thumbnailUrl,
+          access,
+          sourcePost,
+          collaborator,
+          isPending,
+        } = entry.item;
+        const reelIndex = entry.contentIndex;
+
+        return (
         <section
-          key={reel.id}
+          key={entry.key}
           data-light-theme-surface="reel-player"
           data-index={i}
           ref={(el) => {
@@ -684,9 +754,9 @@ function ReelsList() {
                   void queryClient.invalidateQueries({ queryKey: ["social-posts"] });
                   void targetedMedia.reload();
                 }}
-                commentsDisabled={!!reelRows[i]?.comments_off}
-                hideLikeCount={!!reelRows[i]?.hide_like_count}
-                hideShareCount={!!reelRows[i]?.hide_share_count}
+                commentsDisabled={!!reelRows[reelIndex]?.comments_off}
+                hideLikeCount={!!reelRows[reelIndex]?.hide_like_count}
+                hideShareCount={!!reelRows[reelIndex]?.hide_share_count}
                 initialCommentsOpen={focusComments && reel.id === initialId && i === active}
                 initialCommentId={
                   focusComments && reel.id === initialId ? commentId : undefined
@@ -740,7 +810,8 @@ function ReelsList() {
               />
             )}
         </section>
-      ))}
+        );
+      })}
     </>
   );
 }
