@@ -3,6 +3,14 @@ name: Creator monetization settlement
 description: Server-authoritative creator revenue splits, buyer surcharge, payout TDS, and agreement gating.
 ---
 
+## YourWorld Social ownership
+
+The user states that YourWorld Social is their sole proprietorship and that the enterprise has Udyam registration under the YourWorld Social name.
+
+**Why:** AdMob and payout setup must distinguish the app's trade name from the individual's verified legal payee name.
+
+**How to apply:** Do not assume the Udyam trade name means a separate company or partnership. Keep Google payment identity aligned with the selected AdMob account type and verified bank beneficiary.
+
 Direct Course/VIP earnings use the base price as the settlement base: buyers pay an additional 2% gateway surcharge, creators receive 80%, and the platform receives 20%. Ads and view revenue use a 70% creator / 30% platform split. Payout requests use the creator share as the threshold balance and deduct 1% TDS under Section 194-O exactly once.
 
 **Why:** Creator-facing balances must not expose platform cuts or accidentally reduce the creator share with buyer gateway fees or duplicate TDS.
