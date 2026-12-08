@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { mediaApiUrl } from "@/lib/media-api-url";
 
 export type AdminConsoleReadOperation =
   | "console"
@@ -25,15 +26,7 @@ export async function readAdminConsoleApi<T>(
     throw new Error("Your session has expired. Sign in again and retry.");
   }
 
-  const appOrigin =
-    typeof window !== "undefined" && window.location.origin === "https://localhost"
-      ? import.meta.env.VITE_APP_URL
-      : window.location.origin;
-  if (!appOrigin) {
-    throw new Error("The Admin Console service URL is not configured.");
-  }
-
-  const response = await fetch(new URL("/admin-console-data", appOrigin), {
+  const response = await fetch(mediaApiUrl("/admin-console-data"), {
     method: "POST",
     credentials: "omit",
     headers: {
