@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, copyFile, mkdir, opendir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, copyFile, mkdir, opendir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -194,32 +194,50 @@ async function main() {
   const javaHome = java21Env.JAVA_HOME;
   if (!javaHome) throw new Error("Could not determine the JDK 21 home directory.");
 
+  const localKeystorePath = path.resolve(appDir, "../../.local/yourworld-android-signing/upload-key.jks");
+  const configuredKeystorePath = process.env.ANDROID_RELEASE_KEYSTORE_PATH?.trim();
+  const localKeystoreExists = await access(localKeystorePath).then(() => true).catch(() => false);
+  const sourceKeystorePath = configuredKeystorePath || (localKeystoreExists ? localKeystorePath : "");
   const releaseSecrets = {
     keystoreBase64: process.env.ANDROID_RELEASE_KEYSTORE_BASE64,
     keystorePassword: process.env.ANDROID_RELEASE_KEYSTORE_PASSWORD,
-    keyAlias: process.env.ANDROID_RELEASE_KEY_ALIAS,
+    keyAlias: process.env.ANDROID_RELEASE_KEY_ALIAS || "yourworld-upload",
     keyPassword: process.env.ANDROID_RELEASE_KEY_PASSWORD,
   };
-  if (Object.values(releaseSecrets).some((value) => !value?.trim())) {
+  if (
+    (!sourceKeystorePath && !releaseSecrets.keystoreBase64?.trim()) ||
+    !releaseSecrets.keystorePassword?.trim() ||
+    !releaseSecrets.keyAlias?.trim() ||
+    !releaseSecrets.keyPassword?.trim()
+  ) {
     throw new Error(
-      "A production-signed Android build requires the existing release keystore and signing secrets. " +
+      "A production-signed Android build requires a release keystore and signing secrets. " +
       "Add them through Replit Secrets; this build will not fall back to the debug key.",
     );
-  }
-  const encodedKeystore = releaseSecrets.keystoreBase64.replace(/\s/g, "");
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encodedKeystore)) {
-    throw new Error("ANDROID_RELEASE_KEYSTORE_BASE64 is not valid Base64.");
-  }
-  const keystoreBytes = Buffer.from(encodedKeystore, "base64");
-  if (keystoreBytes.length === 0) {
-    throw new Error("ANDROID_RELEASE_KEYSTORE_BASE64 did not contain a keystore file.");
   }
   const temporaryKeystorePath = path.join(
     tmpdir(),
     `yourworld-release-${process.pid}-${Date.now()}.jks`,
   );
-  await writeFile(temporaryKeystorePath, keystoreBytes, { mode: 0o600, flag: "wx" });
-  keystoreBytes.fill(0);
+  if (sourceKeystorePath) {
+    const resolvedSourceKeystorePath = path.resolve(sourceKeystorePath);
+    if (!(await stat(resolvedSourceKeystorePath)).isFile()) {
+      throw new Error("ANDROID_RELEASE_KEYSTORE_PATH must point to a keystore file.");
+    }
+    await copyFile(resolvedSourceKeystorePath, temporaryKeystorePath);
+    await chmod(temporaryKeystorePath, 0o600);
+  } else {
+    const encodedKeystore = releaseSecrets.keystoreBase64.replace(/\s/g, "");
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encodedKeystore)) {
+      throw new Error("ANDROID_RELEASE_KEYSTORE_BASE64 is not valid Base64.");
+    }
+    const keystoreBytes = Buffer.from(encodedKeystore, "base64");
+    if (keystoreBytes.length === 0) {
+      throw new Error("ANDROID_RELEASE_KEYSTORE_BASE64 did not contain a keystore file.");
+    }
+    await writeFile(temporaryKeystorePath, keystoreBytes, { mode: 0o600, flag: "wx" });
+    keystoreBytes.fill(0);
+  }
 
   // This project may pin org.gradle.java.home to an older JDK in gradle.properties.
   // Override it for this build so Gradle's compiler toolchain also uses JDK 21.

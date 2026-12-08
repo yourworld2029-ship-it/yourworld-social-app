@@ -3,11 +3,11 @@ name: Production Android signing continuity
 description: Preserve the established YourWorld Android release certificate across APK builds and updates.
 ---
 
-Build and deliver production APKs only with the user's existing production signing identity. Never generate or rotate a key, and never treat an unsigned or debug-signed APK as a production release.
+Build and deliver production Android releases only with the established signing identity. A new initial Play upload key was created after the user confirmed no earlier AAB had been uploaded; reuse that exact keystore for every future AAB. Never regenerate or rotate it, and never treat an unsigned or debug-signed build as a production release.
 
-**Why:** Android updates must be signed with the same certificate as existing installations; a different signing identity can prevent users from updating.
+**Why:** Android updates must retain a consistent signing identity. The upload key also needs to match the key registered with Play Console; Play App Signing manages the separate app-signing key.
 
-**How to apply:** If the existing signing material is unavailable, build debug variants only for internal verification, do not stage them as public downloads, and request the existing signing material through Replit Secrets before producing a release APK.
+**How to apply:** Keep the approved upload keystore and its password secrets. If that signing material is unavailable, stop and use Play Console's upload-key reset process rather than generating another key. Request any existing user-owned signing material through Replit Secrets.
 
 Exception for the current email-security rollout: the user explicitly chose
 “Testing APK” for the public download, rather than an official signed release.
