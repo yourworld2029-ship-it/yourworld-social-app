@@ -30,7 +30,6 @@ import {
   reviewUserReport,
   updateAccountRestriction,
   updatePayoutHold,
-  listAdminCreatorEarningHolds,
   releaseAdminCreatorEarningHold,
   type AdminReferralLeaderboardEntry,
   type AdminConsoleData,
@@ -1112,7 +1111,6 @@ function CreatorEarningHoldQueue({
   refreshKey: number;
   mfaVerified: boolean;
 }) {
-  const getHolds = useServerFn(listAdminCreatorEarningHolds);
   const releaseHold = useServerFn(releaseAdminCreatorEarningHold);
   const [holds, setHolds] = useState<AdminCreatorEarningHold[]>([]);
   const [reasons, setReasons] = useState<Record<string, string>>({});
@@ -1127,7 +1125,9 @@ function CreatorEarningHoldQueue({
     }
     setLoading(true);
     try {
-      const result = await getHolds({});
+      const result = await readAdminConsoleApi<{ holds: AdminCreatorEarningHold[] }>(
+        "creatorEarningHolds",
+      );
       setHolds(result.holds ?? []);
     } catch (error) {
       setHolds([]);
@@ -1137,7 +1137,7 @@ function CreatorEarningHoldQueue({
     } finally {
       setLoading(false);
     }
-  }, [getHolds, mfaVerified, onVerifyMfa]);
+  }, [mfaVerified, onVerifyMfa]);
 
   useEffect(() => {
     void load();

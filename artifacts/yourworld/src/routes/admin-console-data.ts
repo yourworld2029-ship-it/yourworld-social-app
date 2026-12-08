@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
   listAdminConsole,
+  listAdminCreatorEarningHolds,
   listAdminInternationalPayoutKyc,
   listAdminPayoutRequests,
   listAdminReferralLeaderboard,
@@ -19,6 +20,7 @@ const readOperations = {
   sportsVerification: listSportsVerificationApplications,
   awardVerification: listNationalAwardVerificationApplications,
   referralLeaderboard: listAdminReferralLeaderboard,
+  creatorEarningHolds: listAdminCreatorEarningHolds,
 } satisfies Record<AdminConsoleReadOperation, unknown>;
 
 function messageFromError(error: unknown): string {
