@@ -10,12 +10,26 @@ type Job = {
   url: string;
   cacheKey: string;
   signal: AbortSignal;
-  done: (frame: string | null) => void;
+  done: (frame: string | null, durationSeconds?: number | null) => void;
   timeSeconds: number;
   avoidBlackFrames: boolean;
 };
 const jobs: Job[] = [];
 let running = false;
+const videoDurations = new Map<string, number>();
+
+function normalizedMediaKey(url: string) {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return url.split("#", 1)[0] ?? url;
+  }
+}
+
+export function getVideoDurationSeconds(url: string) {
+  return videoDurations.get(normalizedMediaKey(url)) ?? null;
+}
 
 /** Paused metadata/seeks to requested poster frames, serialized across visible cards. */
 export function requestVideoFirstFrame(

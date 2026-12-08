@@ -10,6 +10,7 @@ import {
   isHlsRequestTimeout,
 } from "@/lib/video-hls-config";
 import { cloudflareStreamPosterUrl } from "@/lib/cloudflare-stream-media";
+import { isPublicFreeMediaRow } from "@/lib/offline-media-cache";
 import {
   cacheVideoPoster,
   getVideoPoster,
@@ -49,6 +50,7 @@ import {
   LazyVideoThumbnail,
   VIDEO_POSTER_FALLBACK,
 } from "@/components/yw/LazyVideoThumbnail";
+import { hasBlackVideoPoster } from "@/lib/video-poster-blank";
 import { ShareSheet } from "@/components/yw/ShareSheet";
 import { CommentsSheet } from "@/components/yw/CommentsSheet";
 import { useAuth, useResumeAuthAction } from "@/lib/auth-store";
@@ -500,9 +502,11 @@ function ReelsList() {
       }).quality_urls ?? undefined,
       durationSeconds: p.duration_seconds,
       createdAt: p.created_at,
-      thumbnailUrl:
-        (p as typeof p & { audience?: string | null }).audience === "everyone"
-        ? p.thumbnail_url ?? cloudflareStreamPosterUrl(p.media_url, p.cloudflare_stream_id ?? p.cloudflare_stream_uid) ?? null
+      thumbnailUrl: isPublicFreeMediaRow(p as unknown as Record<string, unknown>)
+        ? p.thumbnail_url ?? cloudflareStreamPosterUrl(
+            p.media_url,
+            p.cloudflare_stream_id ?? p.cloudflare_stream_uid,
+          ) ?? null
         : p.thumbnail_url ?? null,
     } satisfies Reel,
     author: p.author,
@@ -511,9 +515,11 @@ function ReelsList() {
     mediaType: p.media_type,
     access: canReadPublicVideoPreview(p) ? "public" : "restricted",
     mediaBucket: (p.kind === "reel" ? "reels" : "videos") as "reels" | "videos",
-      thumbnailUrl:
-        (p as typeof p & { audience?: string | null }).audience === "everyone"
-        ? p.thumbnail_url ?? cloudflareStreamPosterUrl(p.media_url, p.cloudflare_stream_id ?? p.cloudflare_stream_uid) ?? null
+      thumbnailUrl: isPublicFreeMediaRow(p as unknown as Record<string, unknown>)
+        ? p.thumbnail_url ?? cloudflareStreamPosterUrl(
+            p.media_url,
+            p.cloudflare_stream_id ?? p.cloudflare_stream_uid,
+          ) ?? null
         : p.thumbnail_url ?? null,
     isPending: p.id.startsWith("optimistic-reel-"),
     };
@@ -1264,9 +1270,18 @@ export function ReelMedia({
         {...({ loading: active ? "eager" : "lazy" } as const)}
         onError={handleError}
         onLoadedData={(event) => {
-          const generated = cacheVideoPoster(event.currentTarget, url);
+          const video = event.currentTarget;
+          const generated = hasBlackVideoPoster(video) ? null : cacheVideoPoster(video, url);
           if (generated) setGeneratedPoster(generated);
           setFrameReady(true);
+        }}
+        onTimeUpdate={(event) => {
+          const video = event.currentTarget;
+          if (video.currentTime >= 0.25 && !hasBlackVideoPoster(video)) {
+            const generated = cacheVideoPoster(video, url);
+            if (generated) setGeneratedPoster(generated);
+          }
+          onTimeUpdate?.(event);
         }}
         onLoadedMetadata={onLoadedMetadata}
         onTimeUpdate={onTimeUpdate}

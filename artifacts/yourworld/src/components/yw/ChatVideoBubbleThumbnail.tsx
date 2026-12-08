@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Play } from "lucide-react";
+import { requestVideoFirstFrame } from "@/lib/video-first-frame";
+import { getVideoPoster, subscribeVideoPoster } from "@/lib/video-prefetch";
 
 function formatVideoDuration(value: number) {
   if (!Number.isFinite(value) || value < 0) return "0:00";
@@ -141,40 +143,57 @@ export function ChatVideoBubbleThumbnail({
   posterUrl?: string | null;
   uploadProgress?: number;
 }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const [poster, setPoster] = useState<string | null>(posterUrl ?? null);
+  const containerRef = useRef<HTMLSpanElement>(null);
+  const [nearViewport, setNearViewport] = useState(false);
+  const [posterState, setPosterState] = useState<{ src: string; poster: string | null }>(
+    () => ({ src, poster: posterUrl ?? getVideoPoster(src) }),
+  );
+  const poster = posterState.src === src
+    ? posterState.poster
+    : posterUrl ?? getVideoPoster(src);
   const [duration, setDuration] = useState(0);
 
   useEffect(() => {
-    let alive = true;
-    setPoster(null);
+    setPosterState({ src, poster: posterUrl ?? getVideoPoster(src) });
     setDuration(0);
-    const video = videoRef.current;
-    if (!video) return;
-    video.load();
-    void captureBrightPoster(video, () => alive).then((captured) => {
-      if (alive && captured) setPoster(captured);
-      if (alive && Number.isFinite(video.duration)) setDuration(video.duration);
-    });
-    return () => {
-      alive = false;
-      video.pause();
-    };
-  }, [mimeType, src]);
+    return subscribeVideoPoster(src, (captured) =>
+      setPosterState((current) =>
+        current.src === src ? { src, poster: captured } : current,
+      ),
+    );
+  }, [posterUrl, src]);
 
   useEffect(() => {
-    const video = videoRef.current;
-    return () => {
-      video?.pause();
-      video?.removeAttribute("src");
-      video?.querySelectorAll("source").forEach((source) => source.removeAttribute("src"));
-      video?.load();
-    };
+    const element = containerRef.current;
+    if (!element) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => setNearViewport(entry.isIntersecting),
+      { rootMargin: "280px", threshold: 0 },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
-    setPoster(posterUrl ?? null);
-  }, [posterUrl]);
+    if (!nearViewport || poster) return;
+    const controller = new AbortController();
+    requestVideoFirstFrame(
+      src,
+      controller.signal,
+      (frame, nextDuration) => {
+        if (controller.signal.aborted) return;
+        if (frame) setPosterState({ src, poster: frame });
+        if (nextDuration && Number.isFinite(nextDuration)) setDuration(nextDuration);
+      },
+      0.5,
+      src,
+    );
+    return () => controller.abort();
+  }, [nearViewport, poster, src]);
 
   const progress =
     typeof uploadProgress === "number"
@@ -183,24 +202,7 @@ export function ChatVideoBubbleThumbnail({
   const circumference = 2 * Math.PI * 15;
 
   return (
-    <span className="relative block aspect-video w-full overflow-hidden bg-black">
-      <video
-        ref={videoRef}
-        muted
-        playsInline
-        preload="metadata"
-        controls={false}
-        aria-hidden="true"
-        poster={poster ?? undefined}
-        onLoadedMetadata={(event) => {
-          const video = event.currentTarget;
-          const nextDuration = video.duration;
-          if (Number.isFinite(nextDuration)) setDuration(nextDuration);
-        }}
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-0"
-      >
-        <source src={src} type={mimeType || "video/mp4"} />
-      </video>
+    <span ref={containerRef} className="relative block aspect-video w-full overflow-hidden bg-black">
       {poster ? (
         <img
           src={poster}

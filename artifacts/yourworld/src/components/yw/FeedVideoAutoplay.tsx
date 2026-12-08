@@ -44,6 +44,7 @@ import {
   LazyVideoThumbnail,
   VIDEO_POSTER_FALLBACK,
 } from "@/components/yw/LazyVideoThumbnail";
+import { hasBlackVideoPoster } from "@/lib/video-poster-blank";
 
 const FEED_MUTE_STORAGE_KEY = "yourworld.feed-video-muted";
 const NORMAL_VISIBILITY_RATIO = 0.5;
@@ -815,10 +816,19 @@ export function FeedVideoPreview({
         }}
         onTimeUpdate={(event) => {
           const player = event.currentTarget;
+          if (
+            player.currentTime >= 0.25 &&
+            !hasBlackVideoPoster(player)
+          ) {
+            cacheVideoPoster(player, video.mediaUrl);
+          }
           const captureAt = Number.isFinite(player.duration)
             ? Math.min(2.5, Math.max(0, player.duration - 0.1))
             : 2.5;
-          if (player.currentTime >= captureAt) cacheVideoPoster(player, video.mediaUrl);
+          if (
+            player.currentTime >= captureAt &&
+            !hasBlackVideoPoster(player)
+          ) cacheVideoPoster(player, video.mediaUrl);
         }}
         onEmptied={() => {
           setVideoReady(false);
