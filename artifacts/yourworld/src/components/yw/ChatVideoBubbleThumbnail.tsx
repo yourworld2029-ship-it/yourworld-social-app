@@ -3,6 +3,8 @@ import { Play } from "lucide-react";
 import { requestVideoFirstFrame } from "@/lib/video-first-frame";
 import { getVideoPoster, subscribeVideoPoster } from "@/lib/video-prefetch";
 
+const preserveAuthorizedChatMediaUrl = (url: string) => Promise.resolve(url);
+
 function formatVideoDuration(value: number) {
   if (!Number.isFinite(value) || value < 0) return "0:00";
   const seconds = Math.floor(value);
@@ -134,7 +136,6 @@ export async function generateChatVideoPoster(file: Blob): Promise<string | null
 
 export function ChatVideoBubbleThumbnail({
   src,
-  mimeType,
   posterUrl,
   uploadProgress,
 }: {
@@ -191,6 +192,8 @@ export function ChatVideoBubbleThumbnail({
       },
       0.5,
       src,
+      false,
+      preserveAuthorizedChatMediaUrl,
     );
     return () => controller.abort();
   }, [nearViewport, poster, src]);

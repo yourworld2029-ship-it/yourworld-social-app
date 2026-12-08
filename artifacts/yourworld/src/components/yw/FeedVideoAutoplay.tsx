@@ -25,6 +25,7 @@ import {
   cacheVideoPoster,
   cacheResolvedVideoCover,
   cancelPendingVideoPrefetches,
+  getVideoPoster,
 } from "@/lib/video-prefetch";
 import { cloudflareStreamPosterUrl } from "@/lib/cloudflare-stream-media";
 import {
@@ -811,24 +812,21 @@ export function FeedVideoPreview({
         loop
         preload="metadata"
         aria-label={video.title}
-        onLoadedData={() => {
-          setVideoReady(true);
+        onLoadedData={(event) => {
+          if (!hasBlackVideoPoster(event.currentTarget)) setVideoReady(true);
         }}
         onTimeUpdate={(event) => {
           const player = event.currentTarget;
           if (
+            !videoReady &&
             player.currentTime >= 0.25 &&
             !hasBlackVideoPoster(player)
           ) {
-            cacheVideoPoster(player, video.mediaUrl);
+            setVideoReady(true);
+            if (!getVideoPoster(video.mediaUrl)) {
+              cacheVideoPoster(player, video.mediaUrl);
+            }
           }
-          const captureAt = Number.isFinite(player.duration)
-            ? Math.min(2.5, Math.max(0, player.duration - 0.1))
-            : 2.5;
-          if (
-            player.currentTime >= captureAt &&
-            !hasBlackVideoPoster(player)
-          ) cacheVideoPoster(player, video.mediaUrl);
         }}
         onEmptied={() => {
           setVideoReady(false);

@@ -1271,20 +1271,29 @@ export function ReelMedia({
         onError={handleError}
         onLoadedData={(event) => {
           const video = event.currentTarget;
-          const generated = hasBlackVideoPoster(video) ? null : cacheVideoPoster(video, url);
+          const blackOpeningFrame = hasBlackVideoPoster(video);
+          const generated = getVideoPoster(url) || blackOpeningFrame
+            ? null
+            : cacheVideoPoster(video, url);
           if (generated) setGeneratedPoster(generated);
-          setFrameReady(true);
+          if (!blackOpeningFrame) setFrameReady(true);
         }}
         onTimeUpdate={(event) => {
           const video = event.currentTarget;
-          if (video.currentTime >= 0.25 && !hasBlackVideoPoster(video)) {
-            const generated = cacheVideoPoster(video, url);
-            if (generated) setGeneratedPoster(generated);
+          if (
+            !frameReady &&
+            video.currentTime >= 0.25 &&
+            !hasBlackVideoPoster(video)
+          ) {
+            setFrameReady(true);
+            if (!getVideoPoster(url)) {
+              const generated = cacheVideoPoster(video, url);
+              if (generated) setGeneratedPoster(generated);
+            }
           }
           onTimeUpdate?.(event);
         }}
         onLoadedMetadata={onLoadedMetadata}
-        onTimeUpdate={onTimeUpdate}
         onEnded={onEnded}
         className={`${className} opacity-0`}
       />

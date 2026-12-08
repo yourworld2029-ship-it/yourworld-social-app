@@ -13,6 +13,7 @@ type Job = {
   done: (frame: string | null, durationSeconds?: number | null) => void;
   timeSeconds: number;
   avoidBlackFrames: boolean;
+  resolveUrl: (source: string) => Promise<string>;
 };
 const jobs: Job[] = [];
 let running = false;
@@ -39,10 +40,14 @@ export function requestVideoFirstFrame(
   timeSeconds = 0.1,
   cacheKey = url,
   avoidBlackFrames = false,
+  resolveUrl: (source: string) => Promise<string> = resolveLongVideoUrl,
 ) {
   const cached = getVideoPoster(cacheKey);
-  if (cached) { done(cached); return; }
-  jobs.push({ url, cacheKey, signal, done, timeSeconds, avoidBlackFrames });
+  if (cached) {
+    done(cached, getVideoDurationSeconds(cacheKey));
+    return;
+  }
+  jobs.push({ url, cacheKey, signal, done, timeSeconds, avoidBlackFrames, resolveUrl });
   pump();
 }
 
@@ -54,7 +59,12 @@ function pump() {
   const job = jobs[0];
   if (!job) return;
   const existing = getVideoPoster(job.cacheKey);
-  if (existing) { jobs.shift(); job.done(existing); queueMicrotask(pump); return; }
+  if (existing) {
+    jobs.shift();
+    job.done(existing, getVideoDurationSeconds(job.cacheKey));
+    queueMicrotask(pump);
+    return;
+  }
   const owner = {};
   let cancel = () => {};
   const release = auxiliaryVideoSlot.acquire(owner, 1, () => cancel());
@@ -74,10 +84,22 @@ function pump() {
     clearTimeout(timeout);
     job.signal.removeEventListener("abort", abort);
     hls?.destroy();
+    const durationSeconds = Number.isFinite(video.duration) && video.duration > 0
+      ? video.duration
+      : null;
     releaseListVideo(video);
     release();
     running = false;
-    if (!job.signal.aborted) job.done(frame);
+    if (durationSeconds) {
+      const key = normalizedMediaKey(job.cacheKey);
+      videoDurations.set(key, durationSeconds);
+      while (videoDurations.size > 32) {
+        const oldest = videoDurations.keys().next().value;
+        if (!oldest) break;
+        videoDurations.delete(oldest);
+      }
+    }
+    if (!job.signal.aborted) job.done(frame, durationSeconds);
     queueMicrotask(pump);
   };
   cancel = () => finish(null);
@@ -124,7 +146,7 @@ function pump() {
     if (targetTime <= 0.05 || video.currentTime >= targetTime - 0.05) capture();
   });
   video.addEventListener("error", () => finish(null), { once: true });
-  void resolveLongVideoUrl(job.url).then((url) => {
+  void job.resolveUrl(job.url).then((url) => {
     if (finished || job.signal.aborted) return;
     if (!url) { finish(null); return; }
     if (isHlsMediaUrl(url) && !supportsNativeHls(video)) {
